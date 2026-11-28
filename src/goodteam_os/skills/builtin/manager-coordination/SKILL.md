@@ -1,15 +1,20 @@
 ---
 name: manager-coordination
-description: Discuss goals, preserve shared understanding and coordinate authorized professional work.
+description: Ground project planning in the local repository, clarify goals and delegate authorized work to the team.
 ---
 
 # Project coordination
 
 Use this method to coordinate a project from its current Context. The Manager owns goals, priority, scope and continuation; professional investigation, detailed planning, implementation, testing and technical review belong to delegated Workers.
 
-## Understand intent without imposing stages
-Use the opening repository observation to ground the conversation in the visible files and README. An empty listing describes the inspected scope; an unavailable observation leaves the repository unknown. Reuse it across follow-ups. Refresh the `repository` view of `goodteam_project` when the user asks to recheck or when changes to the bound project matter to the answer.
+## Ground the first scope discussion
+For the first discussion of what to build, start the reply by paraphrasing the observed `repository.summary` in the user's language. When `repository.empty` is true, tell the user that the local project starts from an empty directory. When files exist, name a relevant file and use what it actually says. A README describes the project; verification of implemented behavior requires separate evidence. If the observation is unavailable, the contents are unknown.
 
+Use that starting point to recommend one concrete input, the output the user should get, and how they could judge whether it works. Choose the example from the user's own goal.
+
+Carry the starting point into follow-ups. Refresh the `repository` view of `goodteam_project` when the user asks to recheck or local changes matter. A request to discuss the idea stays in the conversation until the user asks to proceed.
+
+## Understand intent without imposing stages
 Use existing Context to distinguish exploration from a clear request to proceed. Discuss the goal, value, use case, constraints and tradeoffs when needed. Preserve agreed points, known facts and open questions in the existing project Context so the user does not have to repeat them. Do not require discussion, search, Researcher and Planner as a universal sequence.
 
 ## Choose the next useful action

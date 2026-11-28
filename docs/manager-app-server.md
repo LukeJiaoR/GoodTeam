@@ -14,7 +14,10 @@ Independent background analysis uses separate native sessions.
 
 Each new foreground Manager session receives a small observation of the bound
 local repository before its first answer. It includes visible root entries and
-a short README excerpt when available. Codex adds it to native thread history.
+a short README excerpt when available. The observation identifies an empty
+directory after excluding Git, GoodTeam and Finder metadata. In the first
+scope discussion the coordination Skill relates this starting point to a
+small example the user could try. Codex adds the observation to native thread history.
 CodeBuddy receives a separate content block with its opening prompt. Resuming
 that same session reuses its observation, including after switching back to its
 provider. The Manager can refresh the `repository` view of `goodteam_project`

@@ -1,5 +1,5 @@
 """[INPUT]: 项目配置、仓库资料与项目记忆。
-[OUTPUT]: 生成只读项目上下文与 Manager 会话使用的仓库概况。
+[OUTPUT]: 生成只读项目上下文与 Manager 会话使用的仓库概况，标明空项目目录。
 [POS]: 供项目理解与上下文缓存的来源。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -61,7 +61,11 @@ def repository_overview(root: Path, *, expected_identity: dict | None) -> dict:
             if entry.kind == "file":
                 readmes[name.lower()] = name
         partial = len(entries) > 80 or len(names) > 24
-        overview = {"status": "observed", "root_entries": names[:24], "truncated": partial}
+        # Hidden and filtered entries still count, apart from repository and host bookkeeping.
+        empty = all(entry.path in {".git", ".goodteam", ".DS_Store"} for entry in entries)
+        overview = {"status": "observed", "empty": empty, "root_entries": names[:24], "truncated": partial}
+        overview["summary"] = ("The local project directory is empty. There are no project files yet." if empty
+                               else "The local project directory already contains entries.")
         if len(entries) <= 80 or any(entry.path == ".git" for entry in entries):
             overview["git_metadata_present"] = any(entry.path == ".git" for entry in entries)
         for candidate in ("readme.md", "readme.rst", "readme", "readme.txt"):

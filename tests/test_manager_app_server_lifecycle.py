@@ -150,10 +150,12 @@ def test_repository_context_belongs_to_the_native_conversation(runtime, tmp_path
     monkeypatch.setenv("GOODTEAM_STATE_DIR", str(native.workspace / "operator-state"))
     monkeypatch.setenv("GOODTEAM_TASK_INPUT_STATE_DIR", str(tmp_path_factory.mktemp("protected")))
     first = native.run(logical_id="first", text="Discuss the first version.", context="")
-    (native.root / "README.md").write_text("Turn novels into screenplays.\npassword=secret-value")
     (native.root / ".env").write_text("hidden")
     native.run(logical_id="second", text="What should we prioritize?", context="")
     tools = ManagerTools(native, logical_id="second", background=False)
+    hidden_only = tools.call("goodteam_project", {"view": "repository"}, call_id="hidden", logical_ids=["second"])
+    assert hidden_only["repository"]["root_entries"] == [] and hidden_only["repository"]["empty"] is False
+    (native.root / "README.md").write_text("Turn novels into screenplays.\npassword=secret-value")
     refreshed = tools.call("goodteam_project", {"view": "repository"}, call_id="refresh", logical_ids=["second"])
     assert "screenplays" in refreshed["repository"]["readme"]["excerpt"]
     assert "secret-value" not in json.dumps(refreshed) and ".env" not in refreshed["repository"]["root_entries"]
@@ -168,8 +170,9 @@ def test_repository_context_belongs_to_the_native_conversation(runtime, tmp_path
     def repository(params):
         item, = params["items"]
         return json.loads(item["content"][0]["text"].split("\n", 1)[1])["repository"]
-    assert repository(observations[0]) == {
-        "status": "observed", "root_entries": [], "truncated": False, "git_metadata_present": False}
+    initial = repository(observations[0])
+    assert initial["status"] == "observed" and initial["empty"] and initial["root_entries"] == []
+    assert initial["truncated"] is False and initial["git_metadata_present"] is False
     assert repository(observations[1]) == refreshed["repository"]
     starts = [row["params"] for row in records if row.get("method") == "turn/start"]
     assert [p["input"] for p in starts[:3]] == [[{"type": "text", "text": text}] for text in (

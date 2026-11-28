@@ -110,7 +110,7 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
 
     def specs(self):
         values = [
-            _spec("goodteam_project", "Read one project view. Use repository to refresh local files and README, intake for exact human sources, and memory for the current request's Role memory.",
+            _spec("goodteam_project", "Read one project view. The repository view reports whether the project directory is empty, its visible entries and a README excerpt. Use intake for exact human sources and memory for the current request's Role memory.",
                   {"view": {"type": "string", "enum": ["status", "repository", "team", "tasks", "queue", "continuation", "intake",
                                                        "history", "memory", "attachments", "controls", "external_sources"]}}),
             _spec("goodteam_workers", "Inspect current/recent Worker invocations and native streamed progress; output is evidence.",
