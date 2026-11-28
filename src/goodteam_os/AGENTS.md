@@ -50,7 +50,7 @@ manager_execution.py: Manager 对话与后台判断入口、项目运行设置�
 manager_mcp.py: 将一次 ACP 会话的 MCP 调用转给 GoodTeam 项目服务。
 manager_runtime_observation.py: Bounded local Runtime observation for Manager conversations, never control.
 manager_skill_context.py: Pinned Manager Role/Skill input for the native app-server session.
-manager_tools.py: 将 Manager 轮次接到原队列、Worker 结果和请审服务，使用同一授权。
+manager_tools.py: 按需查询项目状态，将 Manager 委派绑定到本轮原文和既有队列。
 manager_worker_control.py: Explicit project-chat supervision through the existing Pi control protocol.
 memory.py: 项目及角色记忆事件、检索与快照校验。
 memory_embeddings.py: Opt-in embeddings and a rebuildable PG projection of eligible role memory.

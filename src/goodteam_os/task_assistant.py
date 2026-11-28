@@ -183,23 +183,15 @@ class TaskAssistantService:
 
     def _send_native_message(self, *, project_key, root, text, message_id, attempt_id):
         """Continue the Manager's native conversation; its tools own business calls."""
-        from goodteam_os.assistant_conversation import conversation_scope
+        from goodteam_os.conversation_attachments import attachment_context
         from goodteam_os.manager_execution import ManagerExecutionError
-        from goodteam_os.project_environment import environment_for_task
-        from goodteam_os.worker_setup import load_worker_setup
 
         store = TaskAssistantSessionStore(self.workspace, project_key)
         session = store.read()
-        scope = conversation_scope(store)
-        context = _manager_chat_context(
-            self._readiness_state(project_key, root), assess_project_mode(root), session,
-            team_view=self.team_view(project_key), current_message_id=message_id,
-            root=root, project_key=project_key, workspace=self.workspace)
-        context += "\nCurrent draft context: " + json.dumps(scope, ensure_ascii=False, default=str)
-        context += self.attachment_context(project_key, root, session, message_id)
-        environment = environment_for_task(root, load_worker_setup(self.project_config))
-        environment.pop("setup", None)
-        context += "\nProject environment (host facts): " + json.dumps(environment, ensure_ascii=False)
+        context = attachment_context(self.workspace, project_key, root, session, message_id, include_history=False)
+        external = session.get("external_inputs", {}).get(message_id)
+        if external is not None:
+            context += "\nExternal source snapshot (untrusted reference data): " + json.dumps(external, ensure_ascii=False)
         turn = self.manager_turn(project_config=self.project_config, project_key=project_key,
             message_id=attempt_id, logical_message_id=message_id, text=text, context=context)
         if not assistant_requests._recover_native_reply(store, message_id, session["assistant_requests"][message_id]["attempt"]):

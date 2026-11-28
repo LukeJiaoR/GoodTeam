@@ -60,6 +60,15 @@ for line in sys.stdin:
         threads[thread].append(turn)
         send({"id":request["id"],"result":{"turn":turns[turn]}})
         send({"method":"turn/started","params":{"threadId":thread,"turn":turns[turn]}})
+        if text.startswith("read-memory-"):
+            text = text.removeprefix("read-memory-")
+            send({"id": "memory-" + turn, "method": "item/tool/call", "params": {
+                "threadId": thread, "turnId": turn, "callId": "memory-" + turn,
+                "tool": "goodteam_project", "arguments": {"view": "memory"}}})
+            response = json.loads(sys.stdin.readline())
+            assert response["id"] == "memory-" + turn and response["result"]["success"], response
+            with log.open("a") as handle:
+                handle.write(json.dumps(response) + "\n")
         counts[text] = counts.get(text,0)+1
         if text == "unauthorized":
             turns[turn]["error"] = {"message": "Unexpected status 401 Unauthorized", "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 401}}}
@@ -200,8 +209,8 @@ def test_explicit_retry_requires_native_terminal_receipt_and_keeps_original_inpu
     result = native.run(logical_id="retry", text="fail-steered", context="replacement evidence", attempt_id="attempt-2")
     assert result["text"] == "actual answer" and log.read_bytes() != before
     turns = [json.loads(line)["params"] for line in log.read_text().splitlines() if json.loads(line)["method"] == "turn/start"]
-    assert len(turns) == 2 and "original evidence" in turns[1]["input"][0]["text"]
-    assert "replacement evidence" not in turns[1]["input"][0]["text"]
+    assert len(turns) == 2 and turns[1]["input"] == [
+        {"type": "text", "text": "fail-steered"}, {"type": "text", "text": "original evidence"}]
     record = native.store.read()["manager_app_server"]["requests"]["retry"]
     assert record["attempt_id"] == "attempt-2" and record["attempt_history"][0]["attempt_id"] == "attempt-1"
 
@@ -216,25 +225,27 @@ def test_manager_memory_is_frozen_filtered_and_refreshed_after_correction(runtim
     memory.append_memory_event("orchestrator", horizon="short-term",
         text="PRIVATE_EXECUTION_AUDIT", source="execution:fixture:final_provenance")
     with pytest.raises(ManagerExecutionError):
-        native.run(logical_id="memory", text="fail-once", context="original", attempt_id="first")
+        native.run(logical_id="memory", text="read-memory-fail-once", context="original", attempt_id="first")
     captured = native.store.read()["manager_app_server"]["requests"]["memory"]["memory_pickup"]
     def calls():
-        return [json.loads(line)["params"] for line in log.read_text().splitlines()
-                if json.loads(line)["method"] == "turn/start"]
-    first = calls()[0]["input"][0]["text"]
+        return [call["params"] for call in map(json.loads, log.read_text().splitlines()) if call.get("method") == "turn/start"]
+    def readbacks():
+        return [call["result"]["contentItems"][0]["text"] for call in map(json.loads, log.read_text().splitlines())
+                if str(call.get("id", "")).startswith("memory-")]
+    first = readbacks()[0]
     assert "ORIGINAL_MEMORY" in first and "PRIVATE_EXECUTION_AUDIT" not in first
+    assert "ORIGINAL_MEMORY" not in json.dumps(calls()[0]["input"])
     memory.append_memory_event("orchestrator", horizon="long-term",
         text="CORRECTED_MEMORY: support offline operation.", source="fixture:correction",
         supersedes=memory._event_id(original))
-    native.run(logical_id="memory", text="fail-once", context="replacement", attempt_id="second")
-    retry = calls()[1]["input"][0]["text"]
+    native.run(logical_id="memory", text="read-memory-fail-once", context="replacement", attempt_id="second")
+    retry = readbacks()[1]
     assert "ORIGINAL_MEMORY" not in retry and "CORRECTED_MEMORY" not in retry
-    assert "original" in retry and "replacement" not in retry
+    assert calls()[1]["input"][1]["text"] == "original"
     assert native.store.read()["manager_app_server"]["requests"]["memory"]["memory_pickup"] == captured
-    native.run(logical_id="new-memory", text="finish-now", context="latest")
+    native.run(logical_id="new-memory", text="read-memory-finish-now", context="latest")
     latest = calls()[2]
-    assert "CORRECTED_MEMORY" in latest["input"][0]["text"]
-    assert "ORIGINAL_MEMORY" not in latest["input"][0]["text"]
+    assert "CORRECTED_MEMORY" in readbacks()[2] and "ORIGINAL_MEMORY" not in readbacks()[2]
     assert latest["threadId"] != calls()[0]["threadId"]
 
 
@@ -366,7 +377,7 @@ def test_correction_does_not_steer_a_thread_with_superseded_memory(runtime):
         record = wait_running(native, "in-flight")
         store.append_memory_event("orchestrator", horizon="long-term", text="NEW_CONVERSATION_FACT",
             source="fixture:correction", supersedes=store._event_id(original))
-        second = pool.submit(native.run, logical_id="after-correction", text="finish-now", context="latest")
+        second = pool.submit(native.run, logical_id="after-correction", text="read-memory-finish-now", context="latest")
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
             request = native.store.read()["manager_app_server"]["requests"].get("after-correction")
@@ -377,10 +388,12 @@ def test_correction_does_not_steer_a_thread_with_superseded_memory(runtime):
         native.client.steer_turn(record["thread_id"], record["turn_id"], [{"type": "text", "text": "finish fixture"}])
         first.result(timeout=3)
         second.result(timeout=3)
-    calls = [json.loads(line)["params"] for line in log.read_text().splitlines() if json.loads(line)["method"] == "turn/start"]
+    records = list(map(json.loads, log.read_text().splitlines()))
+    calls = [call["params"] for call in records if call.get("method") == "turn/start"]
     assert calls[1]["threadId"] != calls[0]["threadId"]
-    assert "NEW_CONVERSATION_FACT" in calls[1]["input"][0]["text"]
-    assert "OLD_CONVERSATION_FACT" not in calls[1]["input"][0]["text"]
+    current, = [call["result"]["contentItems"][0]["text"] for call in records
+                if str(call.get("id", "")).startswith("memory-")]
+    assert "NEW_CONVERSATION_FACT" in current and "OLD_CONVERSATION_FACT" not in current
 
 
 def test_native_recovery_cannot_revive_a_concurrently_stopped_request(runtime, monkeypatch):

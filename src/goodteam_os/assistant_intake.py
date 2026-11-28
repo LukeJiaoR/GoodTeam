@@ -37,6 +37,19 @@ def intake_source_messages(session, *, current_message_id=""):
     return messages
 
 
+def native_intake_sources(session, logical_ids):
+    """Read the intake window as of the last accepted input in this native turn."""
+    timeline = session.get("timeline", [])
+    current = set(logical_ids)
+    for index in range(len(timeline) - 1, -1, -1):
+        item = timeline[index]
+        if item.get("actor") == "user" and item.get("message_id") in current:
+            sources = intake_source_messages({**session, "timeline": timeline[:index + 1]},
+                                            current_message_id=item["message_id"])
+            return [row for row in sources if row["message_id"] not in session.get("external_inputs", {})]
+    return []
+
+
 def resolve_intake_sources(session, message_id, intake):
     """Resolve model-selected IDs to exact human text before any draft mutation."""
     if not intake:

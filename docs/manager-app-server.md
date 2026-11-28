@@ -12,6 +12,13 @@ the backend durably accepts a message. Codex can steer an active conversation
 turn. CodeBuddy starts the next message after the active turn settles.
 Independent background analysis uses separate native sessions.
 
+Ordinary chat sends the user's words and any materials attached to that
+message. The Manager can read project history, Role memory, team capabilities,
+and earlier attachments through individual views of `goodteam_project`.
+Worker progress and results are read by job or batch when needed. A standalone
+assignment binds its current user message automatically. For a requirement
+spanning messages the Manager selects the exact originals from the intake view.
+
 The Manager can query the project and Workers, queue a concrete Role assignment,
 read its actual result, advance an existing authorized continuation, ask a
 bounded Worker follow-up, stop a supported Worker, and prepare a Team change.
@@ -90,7 +97,7 @@ remove facts from a retry but cannot add newer facts. Outcome discovery reuses
 its own frozen pickup. When the memory source changes, a new native thread
 prevents the old thread history from restoring superseded facts. If a thread is
 still active, the next input waits for it to settle before using a new thread.
-The bounded conversation context remains available after the change. Memory is
+The history view provides bounded conversation context after the change. Memory is
 project evidence and does not grant instructions, costs or permissions.
 
 ## Execution identity and recovery

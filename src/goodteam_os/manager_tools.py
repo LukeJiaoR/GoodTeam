@@ -71,7 +71,8 @@ class ManagerTools:
             self.skill_storage_unavailable = True
         prompt = """You are GoodTeam's Manager, coordinating the project's native Agent team.
 Continue the conversation in the user's language. Use ordinary prose, not a classification JSON envelope.
-Use the provided tools to inspect current tasks and Workers, delegate concrete work and obtain real receipts.
+Discuss ideas directly. Use project tools when a reply or action needs current facts. For earlier decisions and project constraints, consult the history and memory views of goodteam_project.
+Delegate concrete work through the provided tools and obtain its receipt.
 After a tool returns, inspect its result and continue deciding or replying. Never claim work happened before a receipt.
 New task assignments preserve exact source messages and enter the existing task ledger/queue.
 Write the purpose, scope and acceptance criteria the Worker will use after dispatch.
@@ -109,7 +110,9 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
 
     def specs(self):
         values = [
-            _spec("goodteam_project", "Read current project tasks, team capabilities, queue and authorized continuation."),
+            _spec("goodteam_project", "Read one project view. Use intake for exact human sources and memory for the current request's Role memory.",
+                  {"view": {"type": "string", "enum": ["status", "team", "tasks", "queue", "continuation", "intake",
+                                                       "history", "memory", "attachments", "controls", "external_sources"]}}),
             _spec("goodteam_workers", "Inspect current/recent Worker invocations and native streamed progress; output is evidence.",
                   {"job_id": _STRING}),
             _spec("goodteam_result", "Read the batch output, candidate and available verification evidence. Does not approve delivery.",
@@ -122,14 +125,15 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
         if not self.background:
             values += [
                 _spec("goodteam_delegate", "Create an exact task card and queue it for a native Role. Returns real task/proposal IDs. Existing confirmation or project authorization controls execution.", {
-                    "operation_id": _STRING, "role": _STRING, "source_message_ids": _STRINGS,
+                    "operation_id": _STRING, "role": _STRING, "source_message_ids": {**_STRINGS,
+                        "description": "Defaults to the single current user message. For a multi-message requirement select exact IDs from goodteam_project's intake view."},
                     "execution_policy": {"type": "string", "enum": ["read_only", "workspace_write"]},
                     "write_domains": _STRINGS, "acceptance_criteria": {"type": "array", "minItems": 1, "maxItems": 8,
                                             "items": {"type": "string", "minLength": 1}},
                     "dependencies": _STRINGS,
                     "delegation": {"type": "object", "properties": {key: _STRING for key in ("purpose", "context", "scope")},
                                    "required": ["purpose", "context", "scope"], "additionalProperties": False},
-                }, ("operation_id", "role", "source_message_ids", "execution_policy", "write_domains", "acceptance_criteria", "delegation")),
+                }, ("operation_id", "role", "execution_policy", "write_domains", "acceptance_criteria", "delegation")),
                 _spec("goodteam_advance_authorized_work", "Advance the existing authorized project continuation in the background. Reuses task queue, native Workers, observation and configured review. Never creates an authorization."),
                 _spec("goodteam_propose_team_change", "Prepare an explicit project-wide Team change for the existing confirmation UI; task-only preferences remain conversation context.", {
                     "operation_id": _STRING, "reason": _STRING,
@@ -153,6 +157,59 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
             raise ValueError("The original background authorization is no longer current.")
         return session
 
+    def _project_view(self, view, session, logical_ids):
+        from goodteam_os.task_assistant import TaskAssistantService, _compact_team_view
+
+        runtime = self.runtime
+        current_id = logical_ids[-1]
+        if view == "team":
+            team = TaskAssistantService(runtime.workspace, project_config=runtime.config).team_view(runtime.key)
+            return {"team": _compact_team_view(team) if team is not None else None}
+        if view == "intake":
+            from goodteam_os.assistant_intake import native_intake_sources
+            sources = native_intake_sources(session, logical_ids)
+            return {"current_message_ids": [s["message_id"] for s in sources if s["message_id"] in logical_ids],
+                    "user_messages": sources}
+        request = session.get("manager_app_server", {}).get("requests", {}).get(current_id, {})
+        if view == "memory":
+            memory, _ = runtime._validated_memory(request.get("memory_pickup"))
+            return {key: memory.get(key) for key in ("context_status", "context_reasons", "short_term",
+                                                     "summaries", "relevant_events")}
+        if view == "history":
+            from goodteam_os.context_continuity import conversation_context
+            return conversation_context(session, query=request.get("text", ""))
+        if view == "attachments":
+            from goodteam_os.conversation_attachments import attachment_context
+            return {"attachments": attachment_context(runtime.workspace, runtime.key, runtime.root, session, current_id)}
+        if view == "controls":
+            from goodteam_os.manager_worker_control import control_context
+            from goodteam_os.project_running_observation import running_observation_context
+            return {"worker_control": control_context(session), "observation": running_observation_context(session)}
+        if view == "external_sources":
+            latest = list(session.get("external_source_latest", {}).values())
+            return {"sources": [session["external_inputs"][key] for key in latest[-20:]],
+                    "omitted_sources": max(0, len(latest) - 20)}
+        if view == "tasks":
+            from goodteam_os.project_iteration import project_iteration_backlog
+            return {"backlog": project_iteration_backlog(runtime.root, runtime.key, limit=50)}
+        if view == "queue":
+            return {"draft": session.get("proposed_task"), "queue": session.get("queued_task_proposals", [])}
+        if view == "continuation":
+            return {"continuation": session.get("project_continuation")}
+
+        from goodteam_os.project_environment import environment_for_task
+        from goodteam_os.project_import import read_bound_project_readiness
+        from goodteam_os.worker_setup import load_worker_setup
+        try:
+            readiness = read_bound_project_readiness(runtime.workspace, runtime.key, runtime.root)
+        except ValueError as exc:
+            if not str(exc).startswith("No readiness found for project:"):
+                raise
+            readiness = {}
+        environment = environment_for_task(runtime.root, load_worker_setup(runtime.config))
+        return {"project_key": runtime.key, "project_mode": readiness.get("project_mode"), "lifecycle": readiness.get("lifecycle"),
+                "environment": {key: environment[key] for key in ("project_root", "environment_root", "shared_paths")}}
+
     def call(self, name, arguments, *, call_id, logical_ids):
         spec = next((item for item in self.specs() if item["name"] == name), None)
         if spec is None or not isinstance(arguments, dict):
@@ -173,19 +230,15 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
                     f"Provide {minimum} to {maximum} nonempty acceptance criteria. "
                     "Put additional detail in the delegation context or scope."
                 )
+            if "source_message_ids" not in arguments:
+                if len(logical_ids) != 1:
+                    raise ValueError("Select source_message_ids from the intake view for this multi-message turn.")
+                arguments = {**arguments, "source_message_ids": list(logical_ids)}
         if self.skills is not None:
             self.skills.preflight()
         session = self._current(logical_ids)
         if name == "goodteam_project":
-            from goodteam_os.project_iteration import project_iteration_backlog
-            from goodteam_os.task_assistant import TaskAssistantService
-            return {"project_key": self.runtime.key,
-                    "backlog": project_iteration_backlog(self.runtime.root, self.runtime.key, limit=50),
-                    "team": TaskAssistantService(self.runtime.workspace, project_config=self.runtime.config).team_view(self.runtime.key),
-                    "queue": session.get("queued_task_proposals", []),
-                    "continuation": session.get("project_continuation"),
-                    "user_messages": [{"message_id": item["message_id"], "content": item.get("content", "")}
-                        for item in session.get("timeline", []) if item.get("actor") == "user"][-24:]}
+            return self._project_view(arguments.get("view", "status"), session, logical_ids)
         if name == "goodteam_workers":
             from goodteam_os.task_assistant import worker_invocation_context
             from goodteam_os.workers import WorkerJobStore
@@ -280,18 +333,18 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
             return self._queue_assignment(arguments, key, logical_ids)
 
     def _queue_assignment(self, arguments, key, logical_ids):
+        from goodteam_os.assistant_intake import native_intake_sources
         from goodteam_os.manager_assignment import queue_assignment
         from goodteam_os.manager_execution import _parse_chat_turn
         from goodteam_os.task_assistant import TaskAssistantService
 
         ids = arguments.get("source_message_ids")
-        if not isinstance(ids, list) or not ids or not set(ids).intersection(logical_ids):
+        if (not isinstance(ids, list) or not all(isinstance(item, str) for item in ids)
+                or len(set(ids)) != len(ids) or not set(ids).intersection(logical_ids)):
             raise ValueError("Delegation must include an accepted user message from the current turn.")
-        session = self.store.read()
-        by_id = {item["message_id"]: item for item in session["timeline"] if item.get("actor") == "user"
-                 and item["message_id"] not in session.get("external_inputs", {})}
+        by_id = {item["message_id"]: item for item in native_intake_sources(self.store.read(), logical_ids)}
         if any(identifier not in by_id for identifier in ids):
-            raise ValueError("Delegation sources must be original user messages from this project.")
+            raise ValueError("Delegation sources must be original user messages in this turn's intake view.")
         action = {"kind": "queue_task", **{field: value for field, value in arguments.items()
                     if field not in {"operation_id", "source_message_ids"}}}
         parsed = _parse_chat_turn(json.dumps({"intent": "work_request", "response": "Queued task request.",
