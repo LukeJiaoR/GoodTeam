@@ -1,5 +1,5 @@
 """[INPUT]: Manager 请求、项目状态、批次结果、既有队列与授权服务。
-[OUTPUT]: Manager 终止与请审规则、工具描述、委派校验错误与业务回执。
+[OUTPUT]: Manager 项目与仓库视图、工具描述、委派校验错误与业务回执。
 [POS]: 接入项目工具。Skill 存储不可用时保留只读对话。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -110,8 +110,8 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
 
     def specs(self):
         values = [
-            _spec("goodteam_project", "Read one project view. Use intake for exact human sources and memory for the current request's Role memory.",
-                  {"view": {"type": "string", "enum": ["status", "team", "tasks", "queue", "continuation", "intake",
+            _spec("goodteam_project", "Read one project view. Use repository to refresh local files and README, intake for exact human sources, and memory for the current request's Role memory.",
+                  {"view": {"type": "string", "enum": ["status", "repository", "team", "tasks", "queue", "continuation", "intake",
                                                        "history", "memory", "attachments", "controls", "external_sources"]}}),
             _spec("goodteam_workers", "Inspect current/recent Worker invocations and native streamed progress; output is evidence.",
                   {"job_id": _STRING}),
@@ -157,11 +157,39 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
             raise ValueError("The original background authorization is no longer current.")
         return session
 
+    def _readiness(self):
+        from goodteam_os.project_import import read_bound_project_readiness
+
+        runtime = self.runtime
+        try:
+            return read_bound_project_readiness(runtime.workspace, runtime.key, runtime.root)
+        except ValueError as exc:
+            if str(exc) != f"No readiness found for project: {runtime.key}":
+                raise
+            return {}
+
+    def repository_context(self):
+        from goodteam_os.repository_context import repository_overview
+
+        runtime = self.runtime
+        result = {"project_key": runtime.key, "project_root": str(runtime.root)}
+        try:
+            readiness = self._readiness()
+            if readiness:
+                result.update(project_mode=readiness.get("project_mode"), lifecycle=readiness.get("lifecycle"))
+            result["repository"] = repository_overview(runtime.root,
+                expected_identity=readiness["root_identity"] if readiness else None)
+        except (OSError, ValueError, KeyError, TypeError):
+            result["repository"] = {"status": "unavailable"}
+        return result
+
     def _project_view(self, view, session, logical_ids):
         from goodteam_os.task_assistant import TaskAssistantService, _compact_team_view
 
         runtime = self.runtime
         current_id = logical_ids[-1]
+        if view == "repository":
+            return self.repository_context()
         if view == "team":
             team = TaskAssistantService(runtime.workspace, project_config=runtime.config).team_view(runtime.key)
             return {"team": _compact_team_view(team) if team is not None else None}
@@ -198,14 +226,8 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
             return {"continuation": session.get("project_continuation")}
 
         from goodteam_os.project_environment import environment_for_task
-        from goodteam_os.project_import import read_bound_project_readiness
         from goodteam_os.worker_setup import load_worker_setup
-        try:
-            readiness = read_bound_project_readiness(runtime.workspace, runtime.key, runtime.root)
-        except ValueError as exc:
-            if not str(exc).startswith("No readiness found for project:"):
-                raise
-            readiness = {}
+        readiness = self._readiness()
         environment = environment_for_task(runtime.root, load_worker_setup(runtime.config))
         return {"project_key": runtime.key, "project_mode": readiness.get("project_mode"), "lifecycle": readiness.get("lifecycle"),
                 "environment": {key: environment[key] for key in ("project_root", "environment_root", "shared_paths")}}

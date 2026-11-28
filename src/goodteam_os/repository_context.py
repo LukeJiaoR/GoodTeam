@@ -1,5 +1,5 @@
 """[INPUT]: 项目配置、仓库资料与项目记忆。
-[OUTPUT]: 生成只读项目上下文。
+[OUTPUT]: 生成只读项目上下文与 Manager 会话使用的仓库概况。
 [POS]: 供项目理解与上下文缓存的来源。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -38,6 +38,45 @@ GENERATED_TAKEOVER_DOC_NAMES = {
     "takeover.md",
     "takeover-context.md",
 }
+
+
+def repository_overview(root: Path, *, expected_identity: dict | None) -> dict:
+    """Read visible root entries and a short README excerpt without walking the tree."""
+    from goodteam_os._repository_content_policy import redact_observation_text, reject_sensitive_path
+    from goodteam_os.repository_access import AnchoredRepository, DEFAULT_IGNORED_DIRECTORIES, RepositoryAccessError
+
+    with AnchoredRepository(root, expected_identity=expected_identity) as repository:
+        entries = repository.list_directory("", max_entries=81)
+        names = []
+        readmes = {}
+        for entry in entries[:80]:
+            name = entry.path
+            if name.startswith(".") or name in DEFAULT_IGNORED_DIRECTORIES or entry.kind not in {"file", "directory"}:
+                continue
+            try:
+                reject_sensitive_path(name)
+            except RepositoryAccessError:
+                continue
+            names.append(redact_observation_text(name, limit=120)[0] + ("/" if entry.kind == "directory" else ""))
+            if entry.kind == "file":
+                readmes[name.lower()] = name
+        partial = len(entries) > 80 or len(names) > 24
+        overview = {"status": "observed", "root_entries": names[:24], "truncated": partial}
+        if len(entries) <= 80 or any(entry.path == ".git" for entry in entries):
+            overview["git_metadata_present"] = any(entry.path == ".git" for entry in entries)
+        for candidate in ("readme.md", "readme.rst", "readme", "readme.txt"):
+            if candidate in readmes:
+                path = readmes[candidate]
+                try:
+                    content = repository.read_text(path, max_bytes=4096)
+                except RepositoryAccessError:
+                    overview["readme"] = {"path": path, "status": "unavailable"}
+                else:
+                    excerpt, _, clipped = redact_observation_text(content.text, limit=1000)
+                    overview["readme"] = {"path": path, "excerpt": excerpt, "truncated": clipped or content.truncated}
+                break
+        repository.verify_root()
+        return overview
 
 
 def collect_project_context(

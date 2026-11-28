@@ -102,6 +102,8 @@ for line in sys.stdin:
         if method == "thread/start":
             assert "goodteam_delegate" in {item["name"] for item in params["dynamicTools"]}
         result = {"thread": {"id": thread, "status": {"type": "idle"}}}
+    elif method == "thread/inject_items":
+        result = {}
     elif method == "turn/start":
         counter += 1
         turn = "assignment-turn-" + str(counter)
@@ -140,13 +142,16 @@ for line in sys.stdin:
     method, params = request["method"], request["params"]
     if method == "initialize":
         assert params["clientCapabilities"] == {}
-        result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
+        result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True,
+                  "promptCapabilities": {"embeddedContext": True}}}
     elif method == "session/new":
         server, = params["mcpServers"]
         assert server["name"] == "goodteam"
         result = {"sessionId": "assignment-acp"}
     elif method == "session/prompt":
-        assert len(params["prompt"]) == 1 and "Current project context" not in params["prompt"][0]["text"]
+        user, context = params["prompt"]
+        assert user == {"type": "text", "text": "请委派 Research 读取 README。"}
+        assert context["type"] == "resource" and "original.txt" in context["resource"]["text"]
         with subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as peer:
             assert mcp(peer, "initialize")["serverInfo"]["name"] == "goodteam"

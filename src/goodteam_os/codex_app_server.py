@@ -1,5 +1,5 @@
 """[INPUT]: Codex app-server 子进程、事件回调与工具回调。
-[OUTPUT]: 原生线程、执行轮次和 JSONL 连接状态。
+[OUTPUT]: 原生线程、会话上下文、执行轮次和 JSONL 连接状态。
 [POS]: Manager 原生会话的双向传输层，不拥有业务状态。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -197,6 +197,17 @@ class CodexAppServer:
 
     def resume_thread(self, thread_id: str, **params) -> dict:
         return self.request("thread/resume", {**params, "threadId": thread_id})
+
+    def attach_repository_context(self, thread_id: str, text: str) -> list[dict]:
+        """Seed native history. Older peers can carry the observation as a separate input block."""
+        message = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
+        try:
+            self.request("thread/inject_items", {"threadId": thread_id, "items": [message]})
+        except CodexAppServerRejected as exc:
+            if exc.error.get("code") != -32601:
+                raise
+            return [{"type": "text", "text": text}]
+        return []
 
     def read_thread(self, thread_id: str, **params) -> dict:
         return self.request("thread/read", {**params, "threadId": thread_id})

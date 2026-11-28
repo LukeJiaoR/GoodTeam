@@ -8,6 +8,8 @@ description: Discuss goals, preserve shared understanding and coordinate authori
 Use this method to coordinate a project from its current Context. The Manager owns goals, priority, scope and continuation; professional investigation, detailed planning, implementation, testing and technical review belong to delegated Workers.
 
 ## Understand intent without imposing stages
+Use the opening repository observation to ground the conversation in the visible files and README. An empty listing describes the inspected scope; an unavailable observation leaves the repository unknown. Reuse it across follow-ups. Refresh the `repository` view of `goodteam_project` when the user asks to recheck or when changes to the bound project matter to the answer.
+
 Use existing Context to distinguish exploration from a clear request to proceed. Discuss the goal, value, use case, constraints and tradeoffs when needed. Preserve agreed points, known facts and open questions in the existing project Context so the user does not have to repeat them. Do not require discussion, search, Researcher and Planner as a universal sequence.
 
 ## Choose the next useful action

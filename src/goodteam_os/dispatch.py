@@ -166,10 +166,10 @@ def dispatch_tracks(
             capture_defaults = not any(history.find_job_by_idempotency_key(
                 f"direct-job:{registered_scope[1]}:{logical_id}:{index}") for index in range(len(tracks)))
         if saved is None and capture_defaults:
-            from goodteam_os.service import service_state_dir
+            from goodteam_os.service import task_input_state_dir
             from goodteam_os.skills.task_locks import TaskSkillIdentity
             from goodteam_os.skills.task_service import ProjectTaskSkillService
-            if (Path(service_state_dir()) / "skills/task-locks").exists():
+            if (Path(task_input_state_dir()) / "skills/task-locks").exists():
                 prior = ProjectTaskSkillService(registered_scope[0], registered_scope[1],
                     worker_roots=(project_root,)).locks.find_task(
                     task=TaskSkillIdentity("direct_task", registered_scope[1], logical_id),
@@ -308,11 +308,11 @@ def _dispatch_tracks(
         # A historical capture keeps its exact inventory; only new tasks scope
         # methods to the Roles they actually dispatch. capture_task_start still
         # validates the original confirmation before replaying that receipt.
-        from goodteam_os.service import service_state_dir
+        from goodteam_os.service import task_input_state_dir
         from goodteam_os.skills.task_service import ProjectTaskSkillService
 
         previous = None
-        if (Path(service_state_dir()).expanduser().resolve() / "skills" / "task-locks").exists():
+        if (Path(task_input_state_dir()).expanduser().resolve() / "skills" / "task-locks").exists():
             previous = ProjectTaskSkillService(workspace, key, worker_roots=(project_root,)).locks.find_task(
                 task=task_identity, command_key=command_key)
             if previous is not None:

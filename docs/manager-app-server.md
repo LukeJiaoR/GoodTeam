@@ -12,6 +12,14 @@ the backend durably accepts a message. Codex can steer an active conversation
 turn. CodeBuddy starts the next message after the active turn settles.
 Independent background analysis uses separate native sessions.
 
+Each new foreground Manager session receives a small observation of the bound
+local repository before its first answer. It includes visible root entries and
+a short README excerpt when available. Codex adds it to native thread history.
+CodeBuddy receives a separate content block with its opening prompt. Resuming
+that same session reuses its observation, including after switching back to its
+provider. The Manager can refresh the `repository` view of `goodteam_project`
+when current files matter. Read failures are recorded as unavailable.
+
 Ordinary chat sends the user's words and any materials attached to that
 message. The Manager can read project history, Role memory, team capabilities,
 and earlier attachments through individual views of `goodteam_project`.

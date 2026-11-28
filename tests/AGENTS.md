@@ -44,7 +44,7 @@ test_greenfield_recovery.py: Representative regressions from the real StockFlow 
 test_init.py: 验证 init 的行为。
 test_legacy_launch_routes.py: 验证已退役的写入口返回 404，历史操作记录仍可读取。
 test_iteration_context_inputs.py: Representative continuity, complete-prompt budget and planner replay contracts.
-test_manager_app_server_lifecycle.py: 验证 Manager 原生请求、并发控制、角色记忆与只读对话回退。
+test_manager_app_server_lifecycle.py: 验证 Manager 原生会话的首次仓库读取、并发控制、角色记忆与只读回退。
 test_manager_assignment.py: 验证 Codex 与 CodeBuddy 的 Manager 工具使用原确认队列。
 test_manager_completion.py: Completed native replies retain their exact thread/turn identity across restart.
 test_manager_completion_planning.py: Native planning replay keeps the original billable turn and input binding.

@@ -32,7 +32,7 @@ class ProjectTaskSkillService:
 
     def __init__(self, workspace: Path, project_key: str, *, worker_roots: tuple[Path, ...] = (),
                  supported_loaders: frozenset[str] = frozenset()):
-        from goodteam_os.service import service_state_dir
+        from goodteam_os.service import task_input_state_dir
         from goodteam_os.project_runtime import normalize_project_key
         from goodteam_os.team_control_plane import TeamControlPlaneStore
 
@@ -47,7 +47,7 @@ class ProjectTaskSkillService:
         self.project_key = project_key
         self.workspace = Path(workspace).expanduser().resolve()
         roots = tuple(dict.fromkeys((self.workspace, *(Path(root).expanduser().resolve() for root in worker_roots))))
-        operator_root = Path(service_state_dir()).expanduser().resolve()
+        operator_root = Path(task_input_state_dir()).expanduser().resolve()
         if any(operator_root.is_relative_to(root) for root in roots):
             raise SkillError("unsafe_store_root", "Operator Skill state cannot be inside a Worker-writable root.")
         self.team = TeamControlPlaneStore(self.workspace, project_key)

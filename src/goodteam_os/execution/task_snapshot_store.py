@@ -56,9 +56,9 @@ def _correction_present(root):
 
 
 def _project_bucket(project_root: Path) -> Path:
-    from goodteam_os.service import service_state_dir
+    from goodteam_os.service import task_input_state_dir
 
-    return Path(service_state_dir()).expanduser().resolve() / "execution-inputs" / digest(
+    return Path(task_input_state_dir()).expanduser().resolve() / "execution-inputs" / digest(
         str(Path(project_root).resolve()).encode("utf-8"))
 
 
@@ -81,10 +81,10 @@ def _storage_errors():
 
 class TaskSnapshotStore:
     def __init__(self, *, workspace: Path, project_key: str, worker_root: Path):
-        from goodteam_os.service import service_state_dir
+        from goodteam_os.service import task_input_state_dir
 
         workspace, worker_root = Path(workspace).resolve(), Path(worker_root).resolve()
-        operator = Path(service_state_dir()).expanduser().resolve()
+        operator = Path(task_input_state_dir()).expanduser().resolve()
         if any(operator.is_relative_to(root) for root in (workspace, worker_root)):
             raise TaskInputError("task_input_unsafe_store_root")
         self.scope = digest(canonical_bytes({"workspace": str(workspace), "project_key": project_key,

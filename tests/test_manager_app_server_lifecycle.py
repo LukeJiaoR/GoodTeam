@@ -1,5 +1,5 @@
 """[INPUT]: 离线 JSONL 运行时、Manager 会话与角色记忆。
-[OUTPUT]: 原生会话、并发控制、停止与记忆快照回归检查。
+[OUTPUT]: 原生会话仓库概况、并发控制、停止与记忆快照回归检查。
 [POS]: 覆盖 Manager app-server 的请求生命周期。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -48,6 +48,8 @@ for line in sys.stdin:
     elif method == "thread/resume":
         threads.setdefault(params["threadId"], [])
         result = {"thread":{"id":params["threadId"]}}
+    elif method == "thread/inject_items":
+        assert params["threadId"] in threads
     elif method == "thread/read":
         result = {"thread":{"id":params["threadId"], "turns":[turns[t] for t in threads[params["threadId"]]]}}
     elif method == "turn/start":
@@ -138,6 +140,43 @@ def test_chat_survives_blocked_skill_storage(runtime, monkeypatch):
     assert {tool["name"] for tool in thread["dynamicTools"]} == {
         "goodteam_project", "goodteam_workers", "goodteam_result",
     }
+
+
+def test_repository_context_belongs_to_the_native_conversation(runtime, tmp_path_factory, monkeypatch):
+    from goodteam_os.manager_tools import ManagerTools
+    from goodteam_os.memory import RoleMemoryStore
+
+    native, log = runtime
+    monkeypatch.setenv("GOODTEAM_STATE_DIR", str(native.workspace / "operator-state"))
+    monkeypatch.setenv("GOODTEAM_TASK_INPUT_STATE_DIR", str(tmp_path_factory.mktemp("protected")))
+    first = native.run(logical_id="first", text="Discuss the first version.", context="")
+    (native.root / "README.md").write_text("Turn novels into screenplays.\npassword=secret-value")
+    (native.root / ".env").write_text("hidden")
+    native.run(logical_id="second", text="What should we prioritize?", context="")
+    tools = ManagerTools(native, logical_id="second", background=False)
+    refreshed = tools.call("goodteam_project", {"view": "repository"}, call_id="refresh", logical_ids=["second"])
+    assert "screenplays" in refreshed["repository"]["readme"]["excerpt"]
+    assert "secret-value" not in json.dumps(refreshed) and ".env" not in refreshed["repository"]["root_entries"]
+    RoleMemoryStore(native.root).append_memory_event("orchestrator", horizon="long-term",
+        text="Use the accepted project purpose.", source="fixture")
+    third = native.run(logical_id="third", text="Continue planning.", context="")
+    native.run(logical_id="analysis", text="Bounded analysis", context="frozen input", background=True)
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    observations = [row["params"] for row in records if row.get("method") == "thread/inject_items"]
+    assert [p["threadId"] for p in observations] == [r["manager_execution"]["thread_id"] for r in (first, third)]
+    assert observations[0]["threadId"] != observations[1]["threadId"]
+    def repository(params):
+        item, = params["items"]
+        return json.loads(item["content"][0]["text"].split("\n", 1)[1])["repository"]
+    assert repository(observations[0]) == {
+        "status": "observed", "root_entries": [], "truncated": False, "git_metadata_present": False}
+    assert repository(observations[1]) == refreshed["repository"]
+    starts = [row["params"] for row in records if row.get("method") == "turn/start"]
+    assert [p["input"] for p in starts[:3]] == [[{"type": "text", "text": text}] for text in (
+        "Discuss the first version.", "What should we prioritize?", "Continue planning.")]
+    thread = next(row["params"] for row in records if row.get("method") == "thread/start")
+    assert "manager-coordination" in thread["developerInstructions"]
+    assert "goodteam_delegate" in {tool["name"] for tool in thread["dynamicTools"]}
 
 
 def test_background_analysis_does_not_block_chat_steer_or_scoped_stop(runtime):

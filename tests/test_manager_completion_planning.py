@@ -26,7 +26,7 @@ for line in sys.stdin:
     method, params = request.get("method"), request.get("params", {})
     if method == "initialized":
         continue
-    if method == "initialize":
+    if method in {"initialize", "thread/inject_items"}:
         result = {}
     elif method in {"thread/start", "thread/resume", "thread/read"}:
         result = {"thread":{"id":"native-planning-thread","status":{"type":"idle"}}}

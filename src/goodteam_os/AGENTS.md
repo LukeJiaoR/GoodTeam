@@ -42,7 +42,7 @@ goal_continuation.py: 推进已绑定批次、评估交付并提示自动续跑�
 goal_review_evidence.py: 从批次绑定读取 Worker 结果和独立 Reviewer 证据。
 goals.py: 保存已确认的 Goal、工作证据与保留原任务的运行时暂停。
 http_transport.py: Finite resource boundaries for GoodTeam's local dashboard HTTP transport.
-manager_app_server.py: 选择 Manager 运行器，绑定原生会话、记忆快照与执行回执。
+manager_app_server.py: 选择 Manager 运行器，在新会话载入仓库概况，绑定记忆快照与执行回执。
 manager_assignment.py: Manager callable assignment adapter; existing task cards and queue own work.
 manager_completion.py: 核对原生运行器及会话标识，复用已保存的 Manager 回执。
 manager_dialogue.py: Bounded Manager conversation runtime; original services retain all authority.
@@ -50,7 +50,7 @@ manager_execution.py: Manager 对话与后台判断入口、项目运行设置�
 manager_mcp.py: 将一次 ACP 会话的 MCP 调用转给 GoodTeam 项目服务。
 manager_runtime_observation.py: Bounded local Runtime observation for Manager conversations, never control.
 manager_skill_context.py: Pinned Manager Role/Skill input for the native app-server session.
-manager_tools.py: 按需查询项目状态，将 Manager 委派绑定到本轮原文和既有队列。
+manager_tools.py: 按需查询项目状态与本地仓库，将 Manager 委派绑定到本轮原文和既有队列。
 manager_worker_control.py: Explicit project-chat supervision through the existing Pi control protocol.
 memory.py: 项目及角色记忆事件、检索与快照校验。
 memory_embeddings.py: Opt-in embeddings and a rebuildable PG projection of eligible role memory.
@@ -105,7 +105,7 @@ repository_inventory.py: 仓库清单及其内容摘要。
 repository_snapshot.py: 仓库快照采集、身份绑定与校验。
 role_prompts.json: 内置角色提示词。
 roles.py: 读取 Worker 角色提示词与项目上下文来源。
-service.py: 查询、启动和停止 Supervisor。
+service.py: 解析服务与受保护任务输入的存储目录，查询、启动和停止 Supervisor。
 service_timeouts.py: Nested shutdown deadlines: outer supervisors must outlive the web drain.
 session_runtimes.py: Pi RPC 会话在作业内生成原生 Provider 配置。
 smoke.py: 报告实际执行阶段和产物。

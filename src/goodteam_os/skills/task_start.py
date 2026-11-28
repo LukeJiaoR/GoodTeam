@@ -28,7 +28,7 @@ def capture_task_start(
     not guess task kind from a run ID, grant permissions, or dispatch a Worker.
     A supplied confirmation revision is checked, not silently rebased.
     """
-    from goodteam_os.service import service_state_dir
+    from goodteam_os.service import task_input_state_dir
     from goodteam_os.team_control_plane import TeamControlPlaneStore
 
     if task.project_key != project_key:
@@ -63,7 +63,7 @@ def capture_task_start(
     except (ValueError, TypeError, RecursionError) as exc:
         raise SkillError("invalid_snapshot", "Task confirmation must contain finite JSON values.") from exc
 
-    operator = Path(service_state_dir()).expanduser().resolve()
+    operator = Path(task_input_state_dir()).expanduser().resolve()
     # Avoid creating Operator stores for an entirely legacy project. Once the
     # authority exists, inspect its immutable receipt BEFORE reading Team.
     service = None
@@ -130,10 +130,10 @@ def capture_task_start(
 def manager_requires_skill_path(*, workspace: Path, project_key: str, worker_root: Path,
                                 logical_message_id: str) -> bool:
     """A builtin adapter cannot silently bypass a current or original custom task."""
-    from goodteam_os.service import service_state_dir
+    from goodteam_os.service import task_input_state_dir
     from goodteam_os.team_control_plane import TeamControlPlaneStore
 
-    if (Path(service_state_dir()) / "skills" / "task-locks").exists():
+    if (Path(task_input_state_dir()) / "skills" / "task-locks").exists():
         service = ProjectTaskSkillService(workspace, project_key, worker_roots=(worker_root,))
         previous = service.locks.find_task(
             task=TaskSkillIdentity("manager_message", project_key, "message:" + logical_message_id),
@@ -147,11 +147,11 @@ def manager_requires_skill_path(*, workspace: Path, project_key: str, worker_roo
 
 def reject_missing_task_context(task: TaskSkillIdentity) -> None:
     """Only explicit producer identity can distinguish old legacy from lost refs."""
-    from goodteam_os.service import service_state_dir
+    from goodteam_os.service import task_input_state_dir
     from .library import SkillLibraryService
     from .task_locks import TaskSkillLockStore
 
-    operator = Path(service_state_dir()).expanduser().resolve()
+    operator = Path(task_input_state_dir()).expanduser().resolve()
     root = operator / "skills" / "task-locks"
     if not root.exists():
         return
@@ -178,9 +178,9 @@ def registered_project_scope(worker_root: Path) -> tuple[Path, str] | None:
     state_documents.ensure_storage_config(registry_path)
 
     def standalone_legacy():
-        from goodteam_os.service import service_state_dir
+        from goodteam_os.service import task_input_state_dir
 
-        if (Path(service_state_dir()) / "skills" / "task-locks").exists():
+        if (Path(task_input_state_dir()) / "skills" / "task-locks").exists():
             raise SkillError("project_scope_unknown", "Skill-aware dispatch requires a registered project; missing scope cannot become legacy.")
         return None
     if database_configured():

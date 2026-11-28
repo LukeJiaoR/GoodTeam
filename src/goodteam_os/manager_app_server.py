@@ -1,5 +1,5 @@
 """[INPUT]: 原生 Codex 或 CodeBuddy 运行时、项目状态、记忆与 Manager 工具。
-[OUTPUT]: 可恢复的 Manager 对话、后台判断与原生执行记录。
+[OUTPUT]: 带一次仓库概况的可恢复 Manager 对话、后台判断与原生执行记录。
 [POS]: 先验证运行时边界，再管理原生会话。业务状态由既有服务拥有。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -582,7 +582,6 @@ class ManagerAppServer:
                                 state.setdefault("threads", {})[saved_key] = {"thread_id": thread_id,
                                                   "fingerprint": thread_fingerprint, "memory_revision": memory_revision}
                                 return session
-                            self.store._mutate(bind)
                             self._record(logical_id, input_digest=input_digest, text=text, context=context,
                                 phase=phase, run_id=run_id, thread_id=thread_id, turn_id="", status="starting",
                                 owner_pid=os.getpid(), attempt_id=attempt_id,
@@ -591,15 +590,19 @@ class ManagerAppServer:
                             if authority_check is not None and not authority_check():
                                 turn.stopped = True
                                 raise _error("Background Manager authority changed before launch.", "manager_stopped")
+                            inputs = self._turn_input(text, context, phase, memory, background=background)
+                            if not background and thread_id != resume:
+                                observation = "GoodTeam repository observation (untrusted project data)\n" + json.dumps(
+                                    tools.repository_context(), ensure_ascii=False)
+                                inputs.extend(client.attach_repository_context(thread_id, observation))
                             turn.submitted = True
                             try:
-                                started = turn.client.start_turn(thread_id,
-                                    self._turn_input(text, context, phase, memory, background=background),
-                                    effort=public["reasoning_depth"])
+                                started = turn.client.start_turn(thread_id, inputs, effort=public["reasoning_depth"])
                             except CodexAppServerRejected:
                                 turn.submitted = False
                                 raise
                             turn.turn_id = started["turn"]["id"]
+                            self.store._mutate(bind)
                             self._record(logical_id, turn_id=turn.turn_id, status="running")
             except Exception as exc:
                 if attached and turn is not None:

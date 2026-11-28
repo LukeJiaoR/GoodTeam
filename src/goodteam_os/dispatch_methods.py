@@ -36,7 +36,7 @@ def identity(logical_id, track_id):
 
 
 def new_plan(scope, root, logical_id, tracks):
-    from goodteam_os.service import service_state_dir
+    from goodteam_os.service import task_input_state_dir
     from goodteam_os.skills.task_service import ProjectTaskSkillService
     from goodteam_os.skills.role_packages import ROLE_PACKAGES
     from goodteam_os.skills.worker_requests import subject_for_role
@@ -55,7 +55,7 @@ def new_plan(scope, root, logical_id, tracks):
     jobs = WorkerJobStore(root)
     if any(jobs.find_job_by_idempotency_key(f'direct-job:{key}:{logical_id}:{i}') for i in range(len(tracks))):
         return None
-    if (Path(service_state_dir()) / 'skills/task-locks').exists():
+    if (Path(task_input_state_dir()) / 'skills/task-locks').exists():
         service = ProjectTaskSkillService(workspace, key, worker_roots=(root,))
         if service.locks.find_task(task=TaskSkillIdentity('direct_task', key, logical_id),
                                    command_key=f'direct-start:{key}:{logical_id}'):
