@@ -1,24 +1,8 @@
 import { useState } from 'react';
-import { Check, FilePlus, FolderOpen, Pencil, Play, Plus, Replace, Save, X } from 'lucide-react';
+import { Pencil, Play, Plus, Replace, Save, X } from 'lucide-react';
 import Button from '../../../components/ui/Button';
 import './assistantControls.css';
 import TaskDelegationSummary from './TaskDelegationSummary';
-
-export function ProjectModeControl({ busy, onAction, t }) {
-  const [mode, setMode] = useState('');
-  return <section className="assistant-project-mode" data-attention-id="project-mode" aria-label={t('assistant.projectType')}>
-    <fieldset disabled={Boolean(busy)}>
-      <legend>{t('assistant.projectType')}</legend>
-      <label><input type="radio" name="project-mode" checked={mode === 'new_project'} onChange={() => setMode('new_project')} />
-        <FilePlus size={16} aria-hidden="true" />{t('assistant.newProject')}</label>
-      <label><input type="radio" name="project-mode" checked={mode === 'existing_project'} onChange={() => setMode('existing_project')} />
-        <FolderOpen size={16} aria-hidden="true" />{t('assistant.existingProject')}</label>
-    </fieldset>
-    <Button disabled={!mode || Boolean(busy)} onClick={() => onAction?.({ action: 'confirm_project_mode', mode })}>
-      <Check size={14} aria-hidden="true" />{t('assistant.confirmMode')}
-    </Button>
-  </section>;
-}
 
 function PendingChange({ change, busy, resolve, t }) {
   if (!change) return null;
@@ -35,7 +19,7 @@ function PendingChange({ change, busy, resolve, t }) {
   </div>;
 }
 
-export default function TaskDraftControls({ draft, busy, modeRequired, resumeReady, readOnly, onAction, onConfirm, t }) {
+export default function TaskDraftControls({ draft, busy, resumeReady, readOnly, onAction, onConfirm, t }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(draft?.exact_request || '');
   if (!draft || draft.run_id || draft.status === 'cancelled') return null;
@@ -61,7 +45,7 @@ export default function TaskDraftControls({ draft, busy, modeRequired, resumeRea
           <Button disabled={Boolean(busy) || !text.trim()} onClick={save}><Save size={14} aria-hidden="true" />{t('assistant.saveDraft')}</Button>
           <Button variant="secondary" disabled={Boolean(busy)} onClick={() => setEditing(false)}><X size={14} aria-hidden="true" />{t('assistant.cancelEdit')}</Button>
         </> : <>
-          <Button busy={busy === 'task-confirm'} disabled={Boolean(busy || (draft.confirmed && !resumeReady) || draft.pending_change || draft.needs_clarification || modeRequired)} onClick={() => onConfirm?.(draft.id, draft.revision)}>
+          <Button busy={busy === 'task-confirm'} disabled={Boolean(busy || (draft.confirmed && !resumeReady) || draft.pending_change || draft.needs_clarification)} onClick={() => onConfirm?.(draft.id, draft.revision)}>
             <Play size={14} aria-hidden="true" />{t(resumeReady ? 'assistant.resumeTask' : draft.confirmed ? 'work.taskAssistant.preparing' : 'work.taskAssistant.startTask')}
           </Button>
           {!draft.confirmed ? <>

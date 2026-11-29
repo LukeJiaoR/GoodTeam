@@ -1,12 +1,13 @@
 """[INPUT]: Manager 请求、项目状态、批次结果、既有队列与授权服务。
-[OUTPUT]: Manager 项目与仓库视图、工具描述、委派校验错误与业务回执。
+[OUTPUT]: Manager 项目与仓库视图、工具描述、Worker 派工与业务回执。
 [POS]: 接入项目工具。Skill 存储不可用时保留只读对话。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 App-server tools over GoodTeam's existing project services.
 
-The model chooses operations and sees their actual results. It cannot manufacture
-task confirmations, continuation grants, delivery receipts or reviewer authority.
+The foreground Manager decides when to assign work. The host admits the
+assignment through the shared queue and records the actual execution receipt.
+Continuation grants, delivery and reviewer authority still have their own services.
 """
 from __future__ import annotations
 
@@ -14,11 +15,6 @@ from contextlib import contextmanager
 import fcntl
 from hashlib import sha256
 import json
-import threading
-
-
-_ADVANCES = {}
-_ADVANCE_LOCK = threading.Lock()
 
 
 @contextmanager
@@ -72,12 +68,14 @@ class ManagerTools:
         prompt = """You are GoodTeam's Manager, coordinating the project's native Agent team.
 Continue the conversation in the user's language. Use ordinary prose, not a classification JSON envelope.
 Discuss ideas directly. Use project tools when a reply or action needs current facts. For earlier decisions and project constraints, consult the history and memory views of goodteam_project.
-Delegate concrete work through the provided tools and obtain its receipt.
+Determine the project's starting point from the observed repository and the conversation. Ask about a concrete missing input only when it changes the work.
+Decide when the user's goal warrants delegating concrete work. Delegate with goodteam_delegate; it starts the assigned Worker through the shared queue.
+Use conversation for discussion and clarification. Ask only about missing decisions that materially affect the work.
 After a tool returns, inspect its result and continue deciding or replying. Never claim work happened before a receipt.
 New task assignments preserve exact source messages and enter the existing task ledger/queue.
 Write the purpose, scope and acceptance criteria the Worker will use after dispatch.
-For work covered by current project settings, use goodteam_advance_authorized_work.
-If a tool reports a blocker, explain the concrete blocker and its effect.
+If a tool reports a blocker, check what can be resolved within scope and explain any remaining blocker.
+If retrying the same assignment, reuse its operation_id and inputs.
 Keep discussing while Workers operate. User updates have priority over background analysis.
 Use real task/job/run IDs. A Worker completion is a claim and review evidence, not acceptance or delivery.
 Handle progress and blockers, inspect results, and arrange the next authorized step using existing services.
@@ -124,7 +122,7 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
                             {"skill_id": _STRING, "path": _STRING}, ("skill_id", "path")))
         if not self.background:
             values += [
-                _spec("goodteam_delegate", "Create an exact task card and queue it for a native Role. Returns real task/proposal IDs. Existing confirmation or project authorization controls execution.", {
+                _spec("goodteam_delegate", "Assign concrete work to a native Role and start it through the shared Worker queue. Returns the task, proposal and batch run IDs.", {
                     "operation_id": _STRING, "role": _STRING, "source_message_ids": {**_STRINGS,
                         "description": "Defaults to the single current user message. For a multi-message requirement select exact IDs from goodteam_project's intake view."},
                     "execution_policy": {"type": "string", "enum": ["read_only", "workspace_write"]},
@@ -134,7 +132,6 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
                     "delegation": {"type": "object", "properties": {key: _STRING for key in ("purpose", "context", "scope")},
                                    "required": ["purpose", "context", "scope"], "additionalProperties": False},
                 }, ("operation_id", "role", "execution_policy", "write_domains", "acceptance_criteria", "delegation")),
-                _spec("goodteam_advance_authorized_work", "Advance the existing authorized project continuation in the background. Reuses task queue, native Workers, observation and configured review. Never creates an authorization."),
                 _spec("goodteam_propose_team_change", "Prepare an explicit project-wide Team change for the existing confirmation UI; task-only preferences remain conversation context.", {
                     "operation_id": _STRING, "reason": _STRING,
                     "commands": {"type": "array", "minItems": 1, "maxItems": 8,
@@ -291,8 +288,6 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
                         root=self.runtime.root, run_id=run_id), "accepted": batch.get("status") == "delivered"}
         if name == "goodteam_skill_resource":
             return self.skills.resource(arguments["skill_id"], arguments["path"])
-        if name == "goodteam_advance_authorized_work":
-            return self._advance(session)
         operation = arguments.get("operation_id")
         if not isinstance(operation, str) or not operation.strip() or len(operation) > 200:
             raise ValueError("A stable operation_id is required.")
@@ -347,12 +342,29 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
 
     def _delegate(self, arguments, key, logical_ids):
         from goodteam_os.assistant_requests import conversation_lock
+        from goodteam_os.project_iteration_execution import run_queued_iteration_batch
 
-        # The existing assignment service shares its short publication lock
-        # with queue actions and Stop; the model never owns this lock.
         with conversation_lock(self.store, blocking=True):
             self._current(logical_ids)
-            return self._queue_assignment(arguments, key, logical_ids)
+            proposal = self._queue_assignment(arguments, key, logical_ids)
+
+        # Batch admission takes the same conversation lock and checks this
+        # operation again before recording dispatch.
+        if proposal["status"] in {"queued", "running"}:
+            result = run_queued_iteration_batch(
+                workspace=self.runtime.workspace, project_key=self.runtime.key, root=self.runtime.root,
+                project_config=self.runtime.config, proposal_ids=[proposal["id"]],
+                expected_revisions={proposal["id"]: proposal["revision"]}, confirmed=True,
+                background=True, manager_operation_id=key,
+            )
+            proposal = next(item for item in result["task_assistant_session"]["queued_task_proposals"]
+                            if item["id"] == proposal["id"])
+        if not proposal["confirmed"] or not proposal["run_id"]:
+            raise ValueError("This assignment is no longer available for Manager dispatch.")
+        self.store.append_event("manager-tool:" + key, "manager_task_delegated", content="",
+            details={"actor": "manager", "task_id": proposal["project_task_id"], "proposal_id": proposal["id"]})
+        return {"task_id": proposal["project_task_id"], "proposal_id": proposal["id"], "status": proposal["status"],
+                "role": arguments["role"], "confirmed": proposal["confirmed"], "run_id": proposal["run_id"]}
 
     def _queue_assignment(self, arguments, key, logical_ids):
         from goodteam_os.assistant_intake import native_intake_sources
@@ -375,41 +387,7 @@ Do not run business work yourself in the Manager shell; delegate to the appropri
         result = queue_assignment(service, store=self.store, root=self.runtime.root,
                                   message_id="native-tool:" + key, sources=[by_id[item] for item in ids],
                                   action=parsed["task_action"])
-        result = next((item for item in self.store.read().get("queued_task_proposals", [])
-                       if item["id"] == result["id"]), result)
-        self.store.append_event("manager-tool:" + key, "manager_task_delegated",
-            content="", details={"actor": "manager", "task_id": result["project_task_id"], "proposal_id": result["id"]})
-        return {"task_id": result["project_task_id"], "proposal_id": result["id"], "status": result["status"],
-                "role": arguments["role"], "confirmed": result["confirmed"], "run_id": result["run_id"]}
-
-    def _advance(self, session):
-        value = session.get("project_continuation") or {}
-        if value.get("status") != "active":
-            return {"status": "authorization_required", "reason": "No active project continuation covers execution.",
-                    "queued_proposal_ids": [item["id"] for item in session.get("queued_task_proposals", [])
-                                            if item.get("status") == "queued"]}
-        identity = (str(self.runtime.workspace), self.runtime.key, value["id"])
-        with _ADVANCE_LOCK:
-            active = _ADVANCES.get(identity)
-            if active is None or not active.is_alive():
-                def run():
-                    try:
-                        from goodteam_os.project_iteration_continuation import tick_project_continuation
-                        tick_project_continuation(workspace=self.runtime.workspace, project_key=self.runtime.key,
-                                                  root=self.runtime.root, project_config=self.runtime.config)
-                    except Exception as exc:
-                        from goodteam_os.assistant_runtime import safe_failure
-                        self.store.append_event("manager-advance-error:" + value["id"] + ":" + self.logical_id,
-                            "manager_coordination_failed", content=safe_failure(exc)["message"],
-                            details={"continuation_id": value["id"], "error": safe_failure(exc)})
-                    finally:
-                        with _ADVANCE_LOCK:
-                            _ADVANCES.pop(identity, None)
-                active = threading.Thread(target=run, name="manager-continuation", daemon=True)
-                _ADVANCES[identity] = active
-                active.start()
-        return {"status": "advancing", "continuation_id": value["id"],
-                "pending_batch": value.get("pending_batch"), "tasks": value.get("task_ids", [])}
+        return next(item for item in self.store.read()["queued_task_proposals"] if item["id"] == result["id"])
 
     def _control(self, arguments, key, session, logical_ids):
         from goodteam_os.task_assistant import worker_invocation_context

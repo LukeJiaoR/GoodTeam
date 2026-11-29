@@ -1139,6 +1139,12 @@ def _initialize_project_git(
     return result
 
 
+def _can_scaffold_project(root: Path, readiness: dict[str, object]) -> bool:
+    return readiness.get("project_mode") in {"new_project", "unconfirmed"} and all(
+        entry.name in {".git", ".goodteam", *IGNORED_NAMES} for entry in root.iterdir()
+    )
+
+
 def initialize_project_git_for_request(workspace: Path, request: dict[str, object]) -> dict[str, object]:
     project_key = str(request.get("project_key", "") or "").strip()
     if not project_key:
@@ -1151,10 +1157,8 @@ def initialize_project_git_for_request(workspace: Path, request: dict[str, objec
     scaffold = request.get("scaffold_new_project") is True
     if scaffold:
         readiness = read_bound_project_readiness(workspace, normalize_project_key(project_key), root_path)
-        if readiness.get("project_mode") != "new_project" or any(
-            entry.name not in {".git", ".goodteam", *IGNORED_NAMES} for entry in root_path.iterdir()
-        ):
-            raise ValueError("Scaffolding requires an empty imported new project. Select existing files explicitly instead.")
+        if not _can_scaffold_project(root_path, readiness):
+            raise ValueError("Scaffolding requires an empty imported project. Select existing files explicitly instead.")
     project_name = str(target.get("name", "") or target.get("key", "") or project_key)
     return _initialize_project_git(
         root_path=root_path,
@@ -1937,6 +1941,9 @@ def build_project_home(
             normalized = line.strip()
             if normalized and normalized not in constraints:
                 constraints.append(normalized)
+    git_baseline = _project_git_baseline(root)
+    if git_baseline["state"] in {"unborn", "non_git"}:
+        git_baseline["scaffold_available"] = _can_scaffold_project(root, readiness)
     return {
         "project": {
             "project_key": key,
@@ -1956,7 +1963,7 @@ def build_project_home(
             "worker_hint": str(worker_preflight.get("hint", "")),
         },
         "readiness": readiness,
-        "git_baseline": _project_git_baseline(root),
+        "git_baseline": git_baseline,
         "capabilities": {
             **build_capabilities(readiness),
         },

@@ -4,7 +4,9 @@
 
 **One execution path for Manager work:** A Manager recommendation is read-only
 until the user queues it or confirms immediate execution. Both actions use the
-same Task Assistant queue. Confirmed single tasks and batches use the same Task
+same Task Assistant queue. In project chat, the foreground Manager decides when
+to delegate concrete work and starts that assignment through the queue. Manager
+assignments, confirmed tasks and approved continuation use the same Task
 Assistant batch adapter and `dispatch_tracks` isolated Worker pool (up to 10
 concurrently). The original LocalTaskStore card owns the task; the queue's
 immutable confirmation binds the batch run. Worker output and fan-in produce

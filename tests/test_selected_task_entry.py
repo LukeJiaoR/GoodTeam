@@ -26,8 +26,7 @@ def test_selected_role_draft_keeps_task_and_uses_same_batch_once(tmp_path, monke
         'source_message_ids': [], 'status': 'queued', 'confirmed': False, 'run_id': ''}
     store._mutate(lambda value: {**value, 'queued_task_proposals': [proposal]})
     service = TaskAssistantService(tmp_path, project_config=config)
-    monkeypatch.setattr(service, '_readiness_state', lambda *_: {'lifecycle': 'ready', 'project_mode': 'existing_project'})
-    monkeypatch.setattr(service, 'session', lambda *_: store.read())
+    monkeypatch.setattr(service.readiness, 'status', lambda *_: {'lifecycle': 'preparing', 'project_mode': 'unconfirmed'})
     monkeypatch.setattr(service.readiness, 'submit_input', lambda *_, **__: {})
     monkeypatch.setattr(web, 'TaskAssistantService', lambda *_, **__: service)
     monkeypatch.setattr(web, '_project_target_and_root', lambda *_: ('DEMO', {}, root))
@@ -35,6 +34,7 @@ def test_selected_role_draft_keeps_task_and_uses_same_batch_once(tmp_path, monke
     handle_queue_action(service, project_key='DEMO', root=root, request={
         'action': 'select_queued_task', 'proposal_id': proposal['id'], 'expected_revision': 1})
     assert store.read()['proposed_task']['project_task_id'] == task['id']
+    assert service.session('DEMO', root)['attention_request'] is None
     # No model/Worker is started by this integration check. Admission still
     # resolves the actual configured Role and preserves the original task.
     observed = []

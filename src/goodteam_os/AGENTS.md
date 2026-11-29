@@ -50,7 +50,7 @@ manager_execution.py: Manager 对话与后台判断入口、项目运行设置�
 manager_mcp.py: 将一次 ACP 会话的 MCP 调用转给 GoodTeam 项目服务。
 manager_runtime_observation.py: Bounded local Runtime observation for Manager conversations, never control.
 manager_skill_context.py: Pinned Manager Role/Skill input for the native app-server session.
-manager_tools.py: 按需查询项目状态与本地仓库，将 Manager 委派绑定到本轮原文和既有队列。
+manager_tools.py: 按需查询项目状态与本地仓库，将本轮 Manager 委派交给既有批次派工。
 manager_worker_control.py: Explicit project-chat supervision through the existing Pi control protocol.
 memory.py: 项目及角色记忆事件、检索与快照校验。
 memory_embeddings.py: Opt-in embeddings and a rebuildable PG projection of eligible role memory.
@@ -81,7 +81,7 @@ project_import.py: 项目导入、工作台入口、模式确认与 readiness �
 project_investigation_feedback.py: Observe settled investigation output without accepting it as delivery.
 project_iteration.py: 从任务账投影候选，保留完整验收标准。校验执行选择，保留 Manager 的比较与理由。
 project_iteration_continuation.py: 复用队列续跑，核对接受凭据和候选，登记 Git 交付。
-project_iteration_execution.py: 用原确认调用隔离 Worker 池，按绑定作业读取结果正文。
+project_iteration_execution.py: Manager 派工、人工确认和续跑共用隔离 Worker 池，按绑定作业读取结果正文。
 project_iteration_planner.py: 用自然语言把候选与授权上下文交给 Manager 判断，保存只读建议。
 project_iteration_quality.py: 统一读取 Manager 接受凭据与专项质量凭据。
 project_candidate_acceptance.py: 校验 Work 反馈版本，将 Manager 决定和观察绑定到候选及修正链。
