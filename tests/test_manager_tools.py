@@ -28,6 +28,31 @@ def _tools(tmp_path):
     return ManagerTools(runtime, logical_id="request", background=False), store, root
 
 
+def test_multi_message_delegation_binds_the_visible_human_sources(tmp_path):
+    tools, store, root = _tools(tmp_path)
+    store.append_event("boundary", "task_confirmed")
+    store.append_message("scope", "user", "First cover the offline workflow.")
+    store.append_message("import", "user", "External issue context.")
+    store._mutate(lambda session: {**session, "external_inputs": {"import": {"kind": "source_update"}}})
+    store.append_message("assign", "user", "Ask the PM to document that workflow.")
+    store.append_message("later", "user", "This belongs to the next turn.")
+    turn = ["scope", "assign"]
+    intake = tools.call("goodteam_project", {"view": "intake"}, call_id="sources", logical_ids=turn)
+    assert intake["current_message_ids"] == [row["message_id"] for row in intake["user_messages"]] == turn
+    args = {"operation_id": "document", "role": "product_requirement", "execution_policy": "read_only",
+            "write_domains": [], "acceptance_criteria": ["Identify the offline requirement."],
+            "delegation": {"purpose": "Define requirements", "context": "Offline workflow", "scope": "Requirements only"}}
+    with pytest.raises(ValueError, match="multi-message"):
+        tools.call("goodteam_delegate", args, call_id="ambiguous", logical_ids=turn)
+    with pytest.raises(ValueError, match="intake view"):
+        tools.call("goodteam_delegate", {**args, "operation_id": "invalid", "source_message_ids": ["import", "assign"]},
+                   call_id="invalid", logical_ids=turn)
+    receipt = tools.call("goodteam_delegate", {**args, "source_message_ids": turn}, call_id="assign", logical_ids=turn)
+    assert not receipt["confirmed"]
+    task, = LocalTaskStore(root, "DEMO").list_tasks()
+    assert task["delegation"]["source_messages"] == intake["user_messages"]
+
+
 def test_concurrent_tool_delivery_reuses_one_original_assignment(tmp_path):
     tools, store, root = _tools(tmp_path)
     criterion = "Verify each source reference against the retained project files. " * 70 + "Record omissions."
@@ -44,9 +69,10 @@ def test_concurrent_tool_delivery_reuses_one_original_assignment(tmp_path):
                  for index in range(2)]
         results = [call.result(timeout=5) for call in calls]
     assert results[0] == results[1]
-    project = tools.call("goodteam_project", {}, call_id="inspect", logical_ids=["request"])
-    assert project["backlog"]["candidates"][0]["acceptance_criteria"] == [criterion]
-    assert project["queue"][0]["assignment"]["acceptance_criteria"] == [criterion]
+    def project(view):
+        return tools.call("goodteam_project", {"view": view}, call_id="inspect", logical_ids=["request"])
+    assert project("tasks")["backlog"]["candidates"][0]["acceptance_criteria"] == [criterion]
+    assert project("queue")["queue"][0]["assignment"]["acceptance_criteria"] == [criterion]
     assert len(LocalTaskStore(root, "DEMO").list_tasks()) == len(store.read()["queued_task_proposals"]) == 1
     # Recovery returns the original queue's latest fact, not a synthetic new pending task.
     receipt_key = next(iter(store.read()["manager_app_server"]["tool_receipts"]))

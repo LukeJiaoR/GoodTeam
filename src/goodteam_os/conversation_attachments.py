@@ -161,13 +161,14 @@ def resolve_attachments(workspace, project_key, root, identifiers):
     return [read_attachment(workspace, project_key, root, item)[0] for item in identifiers]
 
 
-def attachment_context(workspace, project_key, root, session, message_id):
+def attachment_context(workspace, project_key, root, session, message_id, *, include_history=True):
     current = next((item for item in session.get("timeline", []) if item.get("message_id") == message_id), {})
     references = [(message_id, item) for item in current.get("attachments", [])]
     # Earlier files remain available as references, with a bounded amount of text.
-    for message in reversed(session.get("timeline", [])):
-        if message.get("message_id") != message_id:
-            references.extend((message.get("message_id"), item) for item in message.get("attachments", []))
+    if include_history:
+        for message in reversed(session.get("timeline", [])):
+            if message.get("message_id") != message_id:
+                references.extend((message.get("message_id"), item) for item in message.get("attachments", []))
     items, seen, remaining = [], set(), MAX_EXTRACTED_CHARS
     for source, reference in references[:12]:
         if reference["id"] in seen:

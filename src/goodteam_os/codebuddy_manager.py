@@ -1,5 +1,5 @@
 """[INPUT]: 接收 CodeBuddy CLI 路径、已准入的 Manager 轮次和工具回调。
-[OUTPUT]: 通过 ACP 读取模型及其档位，交付 Manager 会话、回复和取消结果。
+[OUTPUT]: 通过 ACP 读取模型及其档位，交付 Manager 会话、仓库概况、回复和取消结果。
 [POS]: 目录探测使用独立会话。Manager 会话将工具调用转给现有 MCP 服务。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -37,6 +37,7 @@ class _CodeBuddyAcp(CodexAppServer):
         if result.get("protocolVersion") != 1:
             raise CodexAppServerError("CodeBuddy did not negotiate ACP version 1.")
         self._can_load = result.get("agentCapabilities", {}).get("loadSession") is True
+        self._embedded_context = result.get("agentCapabilities", {}).get("promptCapabilities", {}).get("embeddedContext") is True
 
 
 def query_codebuddy_models(binary: str) -> tuple[dict, str] | None:
@@ -169,6 +170,12 @@ class CodeBuddyManager(_CodeBuddyAcp):
         if not isinstance(self.thread_id, str) or not self.thread_id:
             raise CodexAppServerError("CodeBuddy did not return a session ID.")
         return self.thread_id
+
+    def attach_repository_context(self, thread_id, text):
+        if self._embedded_context:
+            return [{"type": "resource", "resource": {"uri": "goodteam://project/repository",
+                     "mimeType": "text/plain", "text": text}}]
+        return [{"type": "text", "text": text}]
 
     def start_turn(self, thread_id, input, **_params):
         self.prompt_id = f"gt-acp-{uuid4()}"

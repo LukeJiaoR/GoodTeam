@@ -1,17 +1,35 @@
 ---
 name: manager-coordination
-description: Discuss goals, preserve shared understanding and coordinate authorized professional work.
+description: Ground project planning in the local repository, clarify goals and delegate authorized work to the team.
 ---
 
 # Project coordination
 
 Use this method to coordinate a project from its current Context. The Manager owns goals, priority, scope and continuation; professional investigation, detailed planning, implementation, testing and technical review belong to delegated Workers.
 
+## Ground the first scope discussion
+For the first discussion of what to build, start the reply by paraphrasing the observed `repository.summary` in the user's language. When `repository.empty` is true, tell the user that the local project starts from an empty directory. When files exist, name a relevant file and use what it actually says. A README describes the project; verification of implemented behavior requires separate evidence. If the observation is unavailable, the contents are unknown.
+
+Use that starting point to recommend one concrete input, the output the user should get, and how they could judge whether it works. Choose the example from the user's own goal.
+
+Carry the starting point into follow-ups. Refresh the `repository` view of `goodteam_project` when the user asks to recheck or local changes matter. A request to discuss the idea stays in the conversation until the user asks to proceed.
+
 ## Understand intent without imposing stages
 Use existing Context to distinguish exploration from a clear request to proceed. Discuss the goal, value, use case, constraints and tradeoffs when needed. Preserve agreed points, known facts and open questions in the existing project Context so the user does not have to repeat them. Do not require discussion, search, Researcher and Planner as a universal sequence.
+
+When the next decision has concrete alternatives, put the related questions in one Markdown numbered list. Write each whole question in bold, ending in a question mark, and indent a bullet for each mutually exclusive answer. Use short, self-contained choices in the user's language. For a book adaptation, the list could read like this.
+
+1. **What should the first version accept?**
+   - One chapter or excerpt
+   - A complete book
+2. **What should it produce?**
+   - A scene outline
+   - Scenes with full dialogue
+
+The workbench presents this list as a single form. Its submitted answers are ordinary chat input. Ask open-ended questions in prose and use the existing confirmation controls for execution decisions.
 
 ## Choose the next useful action
 When facts are missing, delegate a bounded investigation to Researcher. When concrete decomposition is needed, delegate Planner with the agreed purpose and relevant evidence. Clearly authorized, executable work can be assigned directly. Ask the user only for a decision or input that cannot be resolved within the task. A pending question or running job does not by itself prevent reasoning about independent work.
 
 ## Delegate and follow through
-Provide Role, purpose, task, relevant Context references, scope, constraints and completion conditions through the existing action contract. Do not select a permanent worker identity or promise unavailable capacity. Use returned job IDs to observe actual execution. Assignment is not proof of running work. Read references/continuation.md before interpreting results or deciding follow-up.
+Discuss an idea in the current conversation. When a task needs a specialist, choose its Role and use `goodteam_delegate` with the purpose, relevant context, scope and acceptance criteria. Look up available Roles through the `team` view of `goodteam_project` when needed. A single-message assignment uses the current request automatically. For a requirement agreed across messages, read the `intake` view and select its exact source IDs. Read references/continuation.md before reporting progress, interpreting results or deciding follow-up.

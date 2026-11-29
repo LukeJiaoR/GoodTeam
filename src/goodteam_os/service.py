@@ -1,4 +1,4 @@
-"""[INPUT]: 本地状态目录、进程身份和服务端口。
+"""[INPUT]: 本地服务与任务输入目录、进程身份和服务端口。
 [OUTPUT]: 查询、启动和停止 Supervisor。
 [POS]: 后台服务生命周期入口。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -41,6 +41,21 @@ def service_state_dir() -> Path:
         return Path(override).expanduser()
     base = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
     return base / "goodteam"
+
+
+def task_input_state_dir() -> Path:
+    """Operator-owned Skill and task inputs can live outside a home-directory workspace."""
+    override = os.environ.get("GOODTEAM_TASK_INPUT_STATE_DIR")
+    if not override:
+        return service_state_dir()
+    root = Path(override).expanduser()
+    if not root.is_absolute() or not root.is_dir():
+        raise ValueError("GOODTEAM_TASK_INPUT_STATE_DIR requires an existing absolute directory.")
+    for name in ("skills", "execution-inputs"):
+        previous = service_state_dir() / name
+        if previous.exists() and previous.resolve() != (root / name).resolve():
+            raise ValueError(f"Move the existing {name} store before changing GOODTEAM_TASK_INPUT_STATE_DIR.")
+    return root
 
 
 def service_status() -> dict[str, Any]:

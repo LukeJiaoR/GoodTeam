@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收对话记录、系统事件和来源证据。
- * [OUTPUT]: 提供消息行和工作台头像。
+ * [OUTPUT]: 提供消息行、可回答的选择题和工作台头像。
  * [POS]: 区分助手回复、用户消息和系统事件。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -23,6 +23,7 @@ import { timelineCopy } from './timelineCopy';
 import { deliveryLabel } from './conversationFeedback';
 import { focusWorkContext } from './currentWorkContext';
 import { AttachmentList } from './ConversationAttachments';
+import ConversationChoiceForm from './ConversationChoiceForm';
 
 function TeamAvatar({ label, manager = false }) {
   const initial = String(label || '').trim().slice(0, 1).toUpperCase() || 'G';
@@ -171,7 +172,7 @@ function SystemTimelineItem({ item, copy, metadata }) {
   );
 }
 
-function TimelineItem({ item, language, t, continuationNoticeId }) {
+function TimelineItem({ item, language, t, continuationNoticeId, onReplyChoices, replyBusy }) {
   const itemTimestamp = item.timestamp || item.created_at || '';
   const timestamp = Date.parse(itemTimestamp);
   const formatted = Number.isFinite(timestamp)
@@ -202,6 +203,10 @@ function TimelineItem({ item, language, t, continuationNoticeId }) {
     );
   }
 
+  const renderChoices = onReplyChoices && ((questions, key) => (
+    <ConversationChoiceForm key={key} questions={questions} onReply={onReplyChoices} busy={replyBusy} language={language} t={t} />
+  ));
+
   return (
     <li data-reading-id={timelineReadingId(item)} tabIndex={-1} className="team-manager-event" data-actor={item.actor} data-kind={item.kind} data-delivery={item.delivery_status}>
       <div className="team-manager-event__bubble">
@@ -212,12 +217,12 @@ function TimelineItem({ item, language, t, continuationNoticeId }) {
         {hasDoubleContent ? (
           <div className="team-manager-event__note">{copy}</div>
         ) : (
-          <MarkdownView content={copy} interactive language={language} />
+          <MarkdownView content={copy} interactive language={language} renderChoices={renderChoices} />
         )}
         {isUnderstanding ? <ProjectUnderstandingReply content={item.content} scan={item.details?.inventory_scan}
           incomplete={item.event === 'project_understanding_incomplete'} t={t} /> : null}
         {hasDoubleContent ? (
-          <MarkdownView content={item.content} interactive language={language} />
+          <MarkdownView content={item.content} interactive language={language} renderChoices={renderChoices} />
         ) : null}
         {isContinuationHandoff && continuationNoticeId && item.details?.id === continuationNoticeId ? <button type="button"
           onClick={event => focusWorkContext(event.currentTarget.closest('.product-work-page'), 'continuation', {

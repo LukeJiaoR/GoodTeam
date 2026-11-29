@@ -101,6 +101,14 @@ uses the existing single-operator Library scope. The workspace and all declared
 Worker roots are excluded from managed storage. A job cannot select another store
 root, owner, availability reader or supported-loader allowlist in its payload.
 
+For installations whose service state lives inside the workspace, set
+`GOODTEAM_TASK_INPUT_STATE_DIR` in the service launch environment to a private
+absolute directory outside the workspace and Worker roots. Stop the service
+and move its existing `skills/` and `execution-inputs/` stores together before
+switching. The original store locations may point to the moved directories.
+The provider, Worker memory and retained dispatch workspaces use the service
+state directory.
+
 `begin` requires the confirmation's Team revision, a bounded subject inventory,
 exact thin Role contracts, confirmed task input and any explicitly supplied
 default package references. Its lazy resolver takes one serialized Team snapshot;

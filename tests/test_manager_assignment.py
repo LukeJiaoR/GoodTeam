@@ -64,6 +64,15 @@ for line in sys.stdin:
         if pending == "goodteam_delegate":
             assert value["task_id"] and value["proposal_id"] and not value["confirmed"]
             reply("已委派研究任务 " + value["task_id"] + "，等待现有执行确认。")
+        elif pending == "goodteam_project":
+            assert set(value) == {"team"}
+            assert any(row["role"] == "research" and row["capability"] == "ready" for row in value["team"]["roles"])
+            tool("goodteam_delegate", {
+                "operation_id": "research-assignment", "role": "research", "execution_policy": "read_only",
+                "write_domains": [], "acceptance_criteria": ["Identify the greeting and remaining uncertainty."],
+                "delegation": {"purpose": "Explain the product purpose from retained evidence.",
+                    "context": "README evidence; unresolved audience question.",
+                    "scope": "Read repository only; do not implement."}})
         elif pending == "goodteam_workers":
             assert len(value["workers"]) == 1, value
             worker = value["workers"][0]
@@ -93,19 +102,16 @@ for line in sys.stdin:
         if method == "thread/start":
             assert "goodteam_delegate" in {item["name"] for item in params["dynamicTools"]}
         result = {"thread": {"id": thread, "status": {"type": "idle"}}}
+    elif method == "thread/inject_items":
+        result = {}
     elif method == "turn/start":
         counter += 1
         turn = "assignment-turn-" + str(counter)
         send({"id": request["id"], "result": {"turn": {"id": turn, "status": "inProgress"}}})
         send({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn}}})
         if counter == 1:
-            tool("goodteam_delegate", {
-                "operation_id": "research-assignment", "source_message_ids": ["research"],
-                "role": "research", "execution_policy": "read_only", "write_domains": [],
-                "acceptance_criteria": ["Identify the greeting and remaining uncertainty."],
-                "delegation": {"purpose": "Explain the product purpose from retained evidence.",
-                    "context": "README evidence; unresolved audience question.",
-                    "scope": "Read repository only; do not implement."}})
+            assert params["input"] == [{"type": "text", "text": "这个项目是干嘛的"}]
+            tool("goodteam_project", {"view": "team"})
         else:
             tool("goodteam_workers", {})
         continue
@@ -136,18 +142,22 @@ for line in sys.stdin:
     method, params = request["method"], request["params"]
     if method == "initialize":
         assert params["clientCapabilities"] == {}
-        result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
+        result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True,
+                  "promptCapabilities": {"embeddedContext": True}}}
     elif method == "session/new":
         server, = params["mcpServers"]
         assert server["name"] == "goodteam"
         result = {"sessionId": "assignment-acp"}
     elif method == "session/prompt":
+        user, context = params["prompt"]
+        assert user == {"type": "text", "text": "请委派 Research 读取 README。"}
+        assert context["type"] == "resource" and "original.txt" in context["resource"]["text"]
         with subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as peer:
             assert mcp(peer, "initialize")["serverInfo"]["name"] == "goodteam"
             assert "goodteam_delegate" in {tool["name"] for tool in mcp(peer, "tools/list")["tools"]}
             tool = mcp(peer, "tools/call", {"name": "goodteam_delegate", "arguments": {
-                "operation_id": "read-readme", "source_message_ids": ["acp-assignment"],
+                "operation_id": "read-readme",
                 "role": "research", "execution_policy": "read_only", "write_domains": [],
                 "acceptance_criteria": ["Quote the README greeting."],
                 "delegation": {"purpose": "Identify the project greeting.",

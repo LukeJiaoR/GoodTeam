@@ -65,7 +65,7 @@ from goodteam_os._trusted_system_executable import (
     open_verified_executable,
     resolve_trusted_system_git,
 )
-from goodteam_os.service import service_state_dir
+from goodteam_os.service import task_input_state_dir
 from goodteam_os.skills.library import SkillLibraryService
 from goodteam_os.skills.models import SkillConflict, SkillError
 from goodteam_os.memory import RoleMemoryStore
@@ -2056,10 +2056,10 @@ def handle_project_api_get(
         return 200, usage_summary()
 
     if path == "/api/skills":
-        return 200, SkillLibraryService(service_state_dir(), worker_roots=(workspace,)).list_library()
+        return 200, SkillLibraryService(task_input_state_dir(), worker_roots=(workspace,)).list_library()
     skill_proposal_match = re.fullmatch(r"/api/skills/proposals/(proposal-[0-9a-f]{32})", path)
     if skill_proposal_match:
-        return 200, SkillLibraryService(service_state_dir(), worker_roots=(workspace,)).get_proposal(skill_proposal_match.group(1))
+        return 200, SkillLibraryService(task_input_state_dir(), worker_roots=(workspace,)).get_proposal(skill_proposal_match.group(1))
     if path == "/api/projects":
         return 200, build_project_list(workspace)
     if path == "/api/settings":
@@ -2143,7 +2143,7 @@ def handle_skill_api_post(
     path: str,
     request: dict[str, object],
 ) -> tuple[int, dict[str, object]] | None:
-    service = SkillLibraryService(service_state_dir(), worker_roots=(workspace,))
+    service = SkillLibraryService(task_input_state_dir(), worker_roots=(workspace,))
     try:
         if path == "/api/skills/local/preview":
             source_path = str(request.get("path", "") or "")

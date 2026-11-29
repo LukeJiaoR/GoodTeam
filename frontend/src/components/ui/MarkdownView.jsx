@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收对话和项目概览的 Markdown，使用 ChatRichContent 渲染交互内容。
- * [OUTPUT]: 渲染 Markdown。显式链接交给 React 和浏览器处理。
+ * [OUTPUT]: 渲染 Markdown，在可回答的消息中支持选择题表单。
  * [POS]: 工作台和项目概览共用的 Markdown 渲染器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import ChatRichContent, { InteractiveTable } from './ChatRichContent';
 import { parseChatRichContent } from './chatRichContentParser';
+import { groupMarkdownChoices } from './markdownChoiceLists';
 
 /**
  * Validates whether a line is a GFM table separator row (e.g. |---|:---:|---:|).
@@ -319,8 +320,12 @@ function CodeBlock({ lang, content }) {
   );
 }
 
-export default function MarkdownView({ content, interactive = false, language = 'en' }) {
-  const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
+export default function MarkdownView({ content, interactive = false, language = 'en', renderChoices }) {
+  const acceptsChoices = Boolean(renderChoices);
+  const blocks = useMemo(() => {
+    const parsed = parseMarkdownBlocks(content);
+    return acceptsChoices ? groupMarkdownChoices(parsed) : parsed;
+  }, [content, acceptsChoices]);
 
   if (!content) return null;
 
@@ -328,6 +333,8 @@ export default function MarkdownView({ content, interactive = false, language = 
     <div className="md-renderer">
       {blocks.map((block, idx) => {
         switch (block.type) {
+          case 'choices':
+            return renderChoices(block.questions, idx);
           case 'heading': {
             const Tag = `h${block.level}`;
             return (

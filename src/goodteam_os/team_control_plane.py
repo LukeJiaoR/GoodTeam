@@ -590,10 +590,10 @@ class TeamControlPlaneStore:
                 for item in commands
             )
             if needs_binding_lookup:
-                from goodteam_os.service import service_state_dir
+                from goodteam_os.service import task_input_state_dir
                 from goodteam_os.skills.library import SkillLibraryService
 
-                library = SkillLibraryService(service_state_dir(), worker_roots=(self.workspace,))
+                library = SkillLibraryService(task_input_state_dir(), worker_roots=(self.workspace,))
                 binding_resolver = library.binding_reference
 
             before_runtimes = {str(w["id"]): dict(w["runtime"]) for w in _workers(state)}

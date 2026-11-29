@@ -38,6 +38,7 @@
 .assistant-runtime-details__body { display: grid; gap: 0.65rem; padding-top: 0.8rem; }
 
 .assistant-pending-reply__status { display: flex; gap: .6rem; align-items: center; padding-block: .3rem; }
+.assistant-pending-reply__stop { margin-block-start: .5rem; }
 .assistant-pending-reply__dots { display: inline-flex; gap: 4px; }
 .assistant-pending-reply__dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: assistant-wait-pulse 1.4s ease-in-out infinite; }
 .assistant-pending-reply__dots i:nth-child(2) { animation-delay: .15s; }

@@ -11,6 +11,7 @@ AssistantPendingReply.jsx: 回复状态、流式文本与停止按钮。
 AssistantPendingReply.test.jsx: 回复状态与停止按钮检查。
 ContinuationActivity.test.jsx: 检查阻塞状态与等待阶段的同次续跑交付凭据。
 ConversationAttachments.jsx: 会话附件选择与列表。
+ConversationChoiceForm.jsx: 将助手的选择题合并为一条用户回复。
 ConversationComposer.jsx: 会话输入、附件与发送操作。
 ConversationTimeline.jsx: 会话时间线及消息展示。
 ConversationTimeline.test.jsx: 会话时间线展示检查。

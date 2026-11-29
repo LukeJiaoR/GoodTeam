@@ -21,10 +21,10 @@ def reject_legacy_task_downgrade(store, request: dict[str, Any]) -> None:
     does not match this request, even within the same project. Manager's shared
     conversation run ID is never treated as a logical message/intent ID.
     """
-    from goodteam_os.service import service_state_dir
+    from goodteam_os.service import task_input_state_dir
     from .library import SkillLibraryService
 
-    operator = Path(service_state_dir()).expanduser().resolve()
+    operator = Path(task_input_state_dir()).expanduser().resolve()
     root = operator / "skills" / "task-locks"
     if not root.exists():
         return

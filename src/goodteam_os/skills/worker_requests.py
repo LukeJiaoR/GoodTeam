@@ -72,10 +72,10 @@ def _json(data: bytes) -> dict[str, Any]:
 
 
 def _services(store):
-    from goodteam_os.service import service_state_dir
+    from goodteam_os.service import task_input_state_dir
 
     worker_root = Path(store.project_root).expanduser().resolve()
-    operator = Path(service_state_dir()).expanduser().resolve()
+    operator = Path(task_input_state_dir()).expanduser().resolve()
     if operator.is_relative_to(worker_root):
         raise SkillError("unsafe_store_root", "Worker Skill authority cannot live inside the Worker root.")
     lock_root = operator / "skills" / "task-locks"
@@ -112,11 +112,11 @@ def _job_id(root: Path, scope, command_key: object) -> str:
 
 def reject_legacy_key_collision(store, command_key: str) -> None:
     """Read-only check even when a caller removes all Skill metadata fields."""
-    from goodteam_os.service import service_state_dir
+    from goodteam_os.service import task_input_state_dir
 
     if not command_key:
         return
-    operator = Path(service_state_dir()).expanduser().resolve()
+    operator = Path(task_input_state_dir()).expanduser().resolve()
     lock_root = operator / "skills" / "task-locks"
     if not lock_root.exists():
         return
