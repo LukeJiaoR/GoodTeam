@@ -9,20 +9,15 @@ import json
 from pathlib import Path
 import re
 
+from goodteam_os.project_feedback_evidence import feedback_digest as _digest
+from goodteam_os.project_feedback_evidence import matches_observation, read_worker_report, retain_observation
+
 
 _SCHEMA = "project_investigation_observation.v1"
-_MAX_REPORT_BYTES = 64 * 1024
-
-
-def _digest(value):
-    return "sha256:" + sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def _valid_receipt(value, receipt):
-    return (isinstance(receipt, dict) and receipt.get("schema_version") == _SCHEMA
-            and receipt.get("continuation_id") == value.get("id")
-            and receipt.get("authorization_digest") == value.get("authorization_digest")
-            and receipt.get("receipt_id") == _digest({key: item for key, item in receipt.items() if key != "receipt_id"}))
+    return matches_observation(value, receipt, _SCHEMA)
 
 
 def _authorized_read_only_role(value, role):
@@ -131,14 +126,7 @@ def _read_observation(*, workspace, project_key, root, value, task_id, run_id):
     if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head):
         raise ValueError("The investigation source revision is missing or invalid.")
     _require_clean_checkout(root, "investigation source")
-    # Never read a path supplied by the model or report. The bound job identity
-    # selects the existing safe storage reader; oversized output is not truncated.
-    raw = read_bytes(root / ".goodteam" / "workers" / "jobs" / job_id / "result.md", maximum=_MAX_REPORT_BYTES)
-    # Missing or empty text is itself feedback, never a fabricated report.
-    # Read errors, oversized data and malformed UTF-8 still fail closed.
-    content = raw.decode("utf-8") if raw is not None else ""
-    report_status = ("missing" if raw is None else "empty" if not content.strip()
-                     else "partial" if failed else "present")
+    content, report_digest, report_status = read_worker_report(root, job_id, failed=failed)
     receipt = {"schema_version": _SCHEMA, "continuation_id": value["id"],
                "authorization_digest": value["authorization_digest"], "project_key": project_key,
                "project_root": str(root), "project_head": head, "task_id": task_id,
@@ -146,7 +134,7 @@ def _read_observation(*, workspace, project_key, root, value, task_id, run_id):
                "dispatch_run_id": dispatch_id, "job_id": job_id, "recovery_version": evidence["version"],
                **({"worker_id": task["worker_id"]} if "worker_id" in task else {}),
                "dispatch_report_digest": "sha256:" + sha256(report_raw).hexdigest(),
-               "report_digest": "sha256:" + sha256(raw).hexdigest() if raw is not None else None, "report": content,
+               "report_digest": report_digest, "report": content,
                "task_acceptance": "not_assessed", "review_status": "not_attested_by_observation",
                "delivery_verified": False}
     # Keep successful, nonempty L2 observations byte-compatible: a pending
@@ -167,8 +155,6 @@ def observe_pending_investigation(*, workspace, project_key, root, project_confi
     Called under the original continuation guard, not by GET/polling. Return
     None for other task types. Review/task state and all counters stay untouched.
     """
-    from goodteam_os.goal_continuation import same_continuation_project
-    from goodteam_os.project_outcome_discovery import _current
     from goodteam_os.task_assistant_session import TaskAssistantSessionStore
     from goodteam_os.tasks import LocalTaskStore
 
@@ -182,23 +168,11 @@ def observe_pending_investigation(*, workspace, project_key, root, project_confi
         return None
     receipt = _read_observation(workspace=workspace, project_key=project_key, root=root,
                                 value=value, task_id=ids[0], run_id=pending["run_id"])
-    store = TaskAssistantSessionStore(workspace, project_key)
-
-    def retain(session):
-        current = _current(session, value)
-        if (current.get("pending_batch") != pending or current.get("discovery_pending")
-                or not same_continuation_project(current["authority"], Path(project_config), Path(root))):
-            raise ValueError("Investigation continuation changed before its report could be recorded.")
-        observations = dict(current.get("investigation_observations") or {})
-        previous = observations.get(ids[0])
-        if previous is not None and previous != receipt:
-            raise ValueError("The retained investigation report changed; inspect the original observation.")
-        observations[ids[0]] = receipt
-        current.update(investigation_observations=observations, investigation_pending=ids[0],
-                       pending_batch=None, reason="investigation_feedback_pending")
-        return session
-
-    return store._mutate(retain)["project_continuation"]
+    return retain_observation(TaskAssistantSessionStore(workspace, project_key), value=value, pending=pending,
+        receipt=receipt, key=ids[0], project_config=project_config, root=root,
+        history_field="investigation_observations", pending_field="investigation_pending", reason="investigation_feedback_pending",
+        scope_error="Investigation continuation changed before its report could be recorded.",
+        receipt_error="The retained investigation report changed; inspect the original observation.")
 
 
 def pending_investigation_feedback(*, workspace, project_key, root, value):

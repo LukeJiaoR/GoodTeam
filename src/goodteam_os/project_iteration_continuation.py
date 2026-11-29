@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 
+from goodteam_os.project_feedback_evidence import feedback_digest as _digest
 from goodteam_os.assistant_queue import queue_manager_iteration_choice
 from goodteam_os.goal_continuation import (
     authority_snapshot, goal_guard, notify_continuation_environment,
@@ -44,10 +45,6 @@ DELIVERY_PRODUCERS = ("human_confirmed_candidate_delivery", "independently_revie
 
 class DeliveryNotLanded(ValueError):
     """当前 Git 内容尚不能证明候选已落地。"""
-
-
-def _digest(value):
-    return "sha256:" + sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def _intent(task):

@@ -78,6 +78,7 @@ project_batch_lock.py: 串行化批次确认、恢复和候选审查。
 project_candidate_handoff.py: 将引用的候选传给后续任务及只读 Reviewer。
 project_continuation_notice.py: 投影续跑交接，显示候选验收、显式质量检查及待答问题。
 project_environment.py: Bind existing project dependencies to source worktrees.
+project_feedback_evidence.py: 共用续跑摘要、已绑定报告读取、观察凭据核对及原子保留。
 project_human_feedback.py: Bound a Human answer to an existing discovery decision, not new authority.
 project_import.py: 项目导入、工作台入口、模式确认与 readiness 绑定。
 project_investigation_feedback.py: Observe settled investigation output without accepting it as delivery.

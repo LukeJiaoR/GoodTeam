@@ -8,10 +8,10 @@ Bounded follow-up discovery from verified delivery, using existing stores.
 The continuation session retains one planning/publication outbox. LocalTaskStore
 owns every task; the existing Manager, queue, dispatch and delivery own execution.
 """
-from hashlib import sha256
 import json
 from pathlib import Path
 
+from goodteam_os.project_feedback_evidence import feedback_digest as _digest
 from goodteam_os.goal_continuation import same_continuation_project
 from goodteam_os.project_iteration import (
     normalize_write_domains, rank_project_backlog, validate_iteration_choice, write_domains_within_scope,
@@ -30,10 +30,6 @@ class DiscoveryContextChanged(ValueError):
 
 class DiscoveryPublicationPending(RuntimeError):
     """A durable decision can replay its create-once publication without a model."""
-
-
-def _digest(value):
-    return "sha256:" + sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def normalize_discovery(value):

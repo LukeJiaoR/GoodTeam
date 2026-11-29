@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 
+from goodteam_os.project_feedback_evidence import feedback_digest as _digest
 from goodteam_os.dispatch_workspace import (
     dispatch_artifact_root, dispatch_job_terminal, read_dispatch_recovery, verify_dispatch_result,
 )
@@ -19,10 +20,6 @@ from goodteam_os.memory_storage import read_bytes
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.tasks import LocalTaskStore, project_task_intent
 from goodteam_os.project_batch_lock import project_batch_guard
-
-
-def _digest(value):
-    return "sha256:" + sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def _batch(workspace, project_key, root, run_id):

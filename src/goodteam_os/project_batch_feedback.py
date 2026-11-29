@@ -10,16 +10,14 @@ import json
 from pathlib import Path
 import re
 
-from goodteam_os.project_investigation_feedback import _digest, _MAX_REPORT_BYTES
+from goodteam_os.project_feedback_evidence import feedback_digest as _digest
+from goodteam_os.project_feedback_evidence import matches_observation, read_worker_report, retain_observation
 
 _SCHEMA = "project_batch_observation.v1"
 
 
 def valid_receipt(value, receipt):
-    return (isinstance(receipt, dict) and receipt.get("schema_version") == _SCHEMA
-            and receipt.get("continuation_id") == value.get("id")
-            and receipt.get("authorization_digest") == value.get("authorization_digest")
-            and receipt.get("receipt_id") == _digest({k: v for k, v in receipt.items() if k != "receipt_id"}))
+    return matches_observation(value, receipt, _SCHEMA)
 
 
 def _read_observation(*, workspace, project_key, root, value, run_id):
@@ -88,15 +86,13 @@ def _read_observation(*, workspace, project_key, root, value, run_id):
         elif success:
             raise ValueError("Successful batch output requires captured attribution.")
         source = prepare_dispatch_workspace(root, job_dispatch, None).source_head()
-        content = read_bytes(root / ".goodteam" / "workers" / "jobs" / job_id / "result.md", maximum=_MAX_REPORT_BYTES)
-        text = content.decode("utf-8") if content is not None else ""
+        text, report_digest, report_status = read_worker_report(root, job_id, failed=not success)
         observations.append({"task_id": identifier, "task_intent_digest": _intent(task), "job_id": job_id,
             "dispatch_run_id": job_dispatch, "source_project_head": source, "role": task["role"],
             "task_status": task["status"], "worker_status": "completed" if success else "failed",
             "worker_outcome": job.get("outcome"), "attribution_status": job.get("attribution_status"),
             "captured_result": captured, "report": text,
-            "report_digest": "sha256:" + sha256(content).hexdigest() if content is not None else None,
-            "report_status": "missing" if content is None else "empty" if not text.strip() else "present" if success else "partial",
+            "report_digest": report_digest, "report_status": report_status,
             "execution_summary": str(job.get("summary") or "")[:2000],
             "task_acceptance": "not_assessed", "delivery_verified": False})
     receipt = {"schema_version": _SCHEMA, "continuation_id": value["id"],
@@ -200,8 +196,6 @@ def can_observe_pending_write_review(value, tasks):
 
 
 def observe_pending_batch(*, workspace, project_key, root, project_config, value):
-    from goodteam_os.goal_continuation import same_continuation_project
-    from goodteam_os.project_outcome_discovery import _current
     from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 
     pending = value.get("pending_batch") or {}
@@ -214,20 +208,11 @@ def observe_pending_batch(*, workspace, project_key, root, project_config, value
         raise ValueError("Discovered investigation feedback requires verified read-only attribution for every task.")
     if set(pending["task_ids"]) != {t["task_id"] for t in receipt["tasks"]}:
         raise ValueError("Pending batch ownership changed before feedback capture.")
-    def retain(session):
-        current = _current(session, value)
-        if (current.get("pending_batch") != pending or current.get("discovery_pending")
-                or not same_continuation_project(current["authority"], Path(project_config), Path(root))):
-            raise ValueError("Batch continuation changed before feedback capture.")
-        history = dict(current.get("batch_observations") or {})
-        previous = history.get(receipt["observation_key"])
-        if previous is not None and previous != receipt:
-            raise ValueError("The retained batch observation changed.")
-        history[receipt["observation_key"]] = receipt
-        current.update(batch_observations=history, batch_feedback_pending=receipt["observation_key"], pending_batch=None,
-                       reason="batch_feedback_pending")
-        return session
-    return TaskAssistantSessionStore(workspace, project_key)._mutate(retain)["project_continuation"]
+    return retain_observation(TaskAssistantSessionStore(workspace, project_key), value=value, pending=pending,
+        receipt=receipt, key=receipt["observation_key"], project_config=project_config, root=root,
+        history_field="batch_observations", pending_field="batch_feedback_pending", reason="batch_feedback_pending",
+        scope_error="Batch continuation changed before feedback capture.",
+        receipt_error="The retained batch observation changed.")
 
 
 def pending_batch_feedback(*, workspace, project_key, root, value):
