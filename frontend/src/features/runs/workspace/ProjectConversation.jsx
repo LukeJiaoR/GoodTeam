@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收项目对话、待办和现有任务操作。
- * [OUTPUT]: 提供 ProjectConversation 项目对话界面。
+ * [OUTPUT]: 提供项目对话界面，最新提问可通过原消息入口提交选择。
  * [POS]: 在工作台主栏呈现当前对话范围、消息和输入框。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -103,6 +103,10 @@ export default function ProjectConversation({
   const managerTone = responding ? 'active' : needsAttention ? 'warning' : 'neutral';
   const managerStatus = t(responding ? 'assistant.project.responding' : needsAttention ? 'assistant.project.needsAttention' : 'assistant.project.available');
   const deliveryKey = (timeline || []).find((item) => item.delivery_status === 'sending')?.id || '';
+  const lastTurn = timeline?.findLast(item => item.actor === 'user'
+    ? !['sending', 'unconfirmed'].includes(item.delivery_status)
+    : ['task_assistant', 'manager', 'assistant'].includes(item.actor)
+      && (!item.event || ['conversation_replied', 'intent_clarification_requested'].includes(item.event)));
   const scope = readingScope(projectKey, mission);
   const hasPendingAttention = Boolean(attention
     || needsAssistantAttention || Object.values(assistantState?.assistant_requests || {}).some(request => ['failed', 'interrupted'].includes(request.status))
@@ -161,6 +165,8 @@ export default function ProjectConversation({
             </div> : null}
             <ol className="team-manager-timeline" aria-label={t('assistant.project.history')}>
               {(timeline || []).map((item) => <TimelineItem item={item} key={item.id || item.message_id} language={language} t={t}
+                onReplyChoices={item === lastTurn && item.actor !== 'user' && !mission?.read_only ? onStart : undefined}
+                replyBusy={assistantBusy}
                 continuationNoticeId={continuationNotice?.kind ? continuationNotice.id : undefined} />)}
               {Object.entries(assistantState?.assistant_requests || {}).filter(([, request]) => request.status === 'running').map(([id, request]) => (
                 <AssistantPendingReply key={`${id}:${request.attempt}`} request={request} t={t}

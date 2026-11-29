@@ -1,10 +1,12 @@
 /**
  * [INPUT]: 接收请求状态、停止回调和翻译函数；依赖 React 的状态与计时器。
- * [OUTPUT]: 导出 AssistantPendingReply，展示回复进度、文本和停止操作。
+ * [OUTPUT]: 导出 AssistantPendingReply，在流式正文下方以独立按钮提供停止操作。
  * [POS]: 项目会话中的待回复项；ProjectConversation 控制其生命周期。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useEffect, useRef, useState } from 'react';
+import { Square } from 'lucide-react';
+import Button from '../../../components/ui/Button';
 
 export default function AssistantPendingReply({ request, onStop, t }) {
   const [observedAt] = useState(() => Date.now());
@@ -39,9 +41,11 @@ export default function AssistantPendingReply({ request, onStop, t }) {
         {request.stream_text ? <div className="assistant-pending-reply__text" style={{ whiteSpace: 'pre-wrap' }}>{request.stream_text}</div> : null}
         {activity ? <p className="assistant-pending-reply__activity" role="status">{activity}</p> : null}
         {elapsed >= 30 && !request.stream_text ? <p className="assistant-pending-reply__long">{t('assistant.wait.long')}</p> : null}
-        {onStop ? <button type="button" onClick={stop} disabled={stopping || request.stop_requested}>
+        {onStop ? <Button variant="secondary" className="assistant-pending-reply__stop"
+          onClick={stop} disabled={stopping || request.stop_requested}>
+          <Square size={12} fill="currentColor" aria-hidden="true" />
           {t('assistant.project.stopResponse')}
-        </button> : null}
+        </Button> : null}
       </div>
     </li>
   );
