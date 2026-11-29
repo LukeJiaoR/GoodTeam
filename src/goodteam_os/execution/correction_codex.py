@@ -5,12 +5,12 @@ Only the separately admitted native correction path uses it for dispatch.
 Native config, login, version and tool permissions are not probed here.
 """
 from pathlib import Path
-import json
 import os
 import re
 
 from goodteam_os.codex_permissions import WORKSPACE_WRITE_ARGS
 from goodteam_os.skills.review_capture import capture_final_turn
+from goodteam_os.skills.review_report import decode_turn_json
 from goodteam_os.skills.codex_version import valid_codex_version
 
 from .correction_feedback import render_correction_input
@@ -57,16 +57,8 @@ def correction_prompt(authority):
 def admit_output(raw, value):
     """Decode a host-captured complete turn, never a model-selected candidate/path."""
     turn = capture_final_turn(raw, returncode=0)
-    def pairs(items):
-        result = {}
-        for key, item in items:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = item
-        return result
     try:
-        body = json.loads(turn.report_bytes, object_pairs_hook=pairs,
-                          parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+        body = decode_turn_json(turn.report_bytes)
         if (not isinstance(body, dict) or set(body) != {"schema_version", "input", "base_sha", "summary"}
                 or body["schema_version"] != OUTPUT_SCHEMA or body["input"] != value.reference
                 or body["base_sha"] != value.to_dict()["candidate"]["head_sha"]

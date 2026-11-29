@@ -7,10 +7,9 @@ execution evidence, and it does not certify Runtime isolation or resource reads.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
 
 from .models import SkillError, canonical_json, content_digest
-from .review_report import MAX_REPORT_BYTES
+from .review_report import MAX_REPORT_BYTES, decode_turn_json
 
 MAX_CAPTURE_BYTES = 2 * 1024 * 1024
 MAX_EVENT_BYTES = 512 * 1024
@@ -48,22 +47,11 @@ def capture_final_turn(stdout: bytes, *, returncode: int, forbid_tools: bool = F
     finished_commands = set()
     commands = []
 
-    def pairs(entries):
-        value = {}
-        for key, item in entries:
-            if key in value:
-                raise ValueError("duplicate key")
-            value[key] = item
-        return value
-
-    def constant(_value):
-        raise ValueError("nonfinite value")
-
     for line in stdout.splitlines():
         if not line.strip():
             raise SkillError("review_capture_json", "The controlled result channel contains an invalid event.")
         try:
-            event = json.loads(line.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+            event = decode_turn_json(line.decode("utf-8"))
             canonical_json(event).encode("utf-8")
         except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
             raise SkillError("review_capture_json", "The controlled result channel contains invalid JSON.") from exc
