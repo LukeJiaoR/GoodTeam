@@ -1,0 +1,129 @@
+# GoodTeam 项目迭代 UML
+
+从 Work 页面点一次「确认」会创建几张任务卡？Worker 返回成功后，谁能把任务标成完成？先看整个项目的组件关系，再沿一个已导入的本地项目追踪任务。字段名和状态值与持久化记录一致。
+
+## 项目组件概览
+
+```mermaid
+flowchart TB
+    UI["Projects · Work · Team · Knowledge"] --> HTTP["Dashboard HTTP"]
+    HTTP --> Setup["项目登记、就绪与团队配置"]
+    HTTP --> Manager["Manager 对话与选题"]
+    HTTP --> Queue["Task Assistant 队列与批次"]
+    HTTP --> Knowledge["仓库理解与项目、角色记忆"]
+    Knowledge -.->|上下文| Manager
+    Manager -->|任务提案| Queue
+    Continuation["Goal 与项目续跑服务"] -->|已授权的任务| Queue
+    Setup -.->|项目根目录、角色与运行配置| Queue
+    Queue --> Pool["共享隔离 Worker 池"]
+    Pool -->|作业结果与候选| Delivery["候选质量、评审与 Git 交付"]
+    CLI["本地 CLI"] -->|配置候选检查与评审| Delivery
+    Delivery -->|已验证交付| Continuation
+```
+
+Web 提供项目工作台，后台服务推进已授权的续跑。任务账和会话支持文件与 PostgreSQL 存储。派工工作区、Worker 结果和 Git 候选保留在本机，供后续检查。[Web 入口](../src/goodteam_os/web.py) · [CLI](../src/goodteam_os/cli.py) · [续跑服务](../src/goodteam_os/goal_continuation.py) · [状态存储](../src/goodteam_os/state_documents.py) · [隔离工作区](../src/goodteam_os/dispatch_workspace.py)
+
+## 1. 记录归属（类图）
+
+项目登记与就绪状态定位仓库。Work 读取项目会话，Team 提供角色和 Worker 配置，Knowledge 读取仓库理解与项目记忆。下图展开跨这几个入口流转的任务记录。提案、批次和凭据是保存的字典，图中用类表示其关系。[项目登记](../src/goodteam_os/project_registry.py) · [就绪状态](../src/goodteam_os/project_readiness.py) · [项目团队](../src/goodteam_os/team_control_plane.py) · [知识页](../frontend/src/features/knowledge/KnowledgePage.jsx)
+
+```mermaid
+classDiagram
+    direction TB
+    class TaskAssistantSessionStore
+    class LocalTaskStore
+    class Proposal["队列提案"] {
+        id
+        revision
+        project_task_id
+        project_task_digest
+    }
+    class Batch["已确认批次"] {
+        run_id
+        expected_revisions
+        task_bindings
+        expected_team_revision
+    }
+    class Card["原始任务卡"] {
+        id
+        status
+        dispatch_job_id
+        delivery_verified
+    }
+    class Report["派工报告"] {
+        run_id
+        jobs
+        integration
+    }
+    class Receipt["交付凭据"] {
+        receipt_id
+        candidate_commit
+        landed_commit
+    }
+    TaskAssistantSessionStore "1" *-- "0..*" Proposal : queued_task_proposals
+    TaskAssistantSessionStore "1" *-- "0..*" Batch : project_task_batches
+    LocalTaskStore "1" *-- "0..*" Card : tasks
+    Proposal --> "0..1" Card : 确认前绑定原卡
+    Batch --> "1..*" Card : 固定任务及其意图
+    Batch --> "0..*" Report : 初次派工与重试
+    Batch --> "0..1" Receipt : 核实交付后登记
+    Receipt --> "1..*" Card : 同批原卡共享凭据
+```
+
+自由输入的草稿可以暂时没有任务卡。已绑定的草稿恢复时沿用原卡 ID 和摘要。批次身份由提案 ID 和确认的版本唯一决定，重试有自己的派工编号。审核单个结果时，可从卡上的 `dispatch_run_id`、`dispatch_job_id` 找到实际产生它的那次作业。[队列与草稿](../src/goodteam_os/assistant_drafts.py) · [会话存储](../src/goodteam_os/task_assistant_session.py) · [原任务卡](../src/goodteam_os/tasks.py) · [批次准入与结果结算](../src/goodteam_os/project_iteration_execution.py)
+
+## 2. 从交付到下一轮选题（时序图）
+
+图中跟踪一项会修改 Git 内容的任务。确认的建议、对话派工和授权内的项目续跑都进入同一个批次执行入口。[Manager 派工](../src/goodteam_os/manager_assignment.py) · [队列适配](../src/goodteam_os/assistant_queue.py)
+
+```mermaid
+sequenceDiagram
+    actor U as 用户
+    participant M as Manager
+    participant Q as 任务队列与批次
+    participant T as 原任务卡
+    participant W as 隔离 Worker 池
+    participant D as 候选验收与交付
+    M->>T: 读取待办、依赖与既有结果
+    M-->>U: 展示选题建议
+    U->>Q: 确认建议或所选提案的版本
+    Q->>Q: 保存批次身份和确认依据
+    Q->>T: 认领原任务卡
+    Q->>W: dispatch_tracks 派发已绑定的任务
+    W-->>Q: 返回各作业的结果与汇总报告
+    Q->>T: 可归属的成功结果进入 review
+    opt 批次配置了专项质量要求
+        D->>D: 检查固定候选，取得独立评审凭据
+    end
+    D->>D: 核对接受决定、候选提交及项目实际落地内容
+    D->>T: 保存 done 与交付凭据
+    D->>Q: 同次保存 delivered、队列状态与交付事件
+    opt 项目续跑授权有效且仍有预算
+        M->>T: 根据已验证交付和当前待办选题
+        M->>Q: 下一项工作进入同一队列
+    end
+```
+
+普通候选可由用户显式接受，或由获授权的 Manager 根据证据接受。开启专项质量检查时，还须满足配置的检查与独立评审条件。无论由谁接受，写入 `done` 前都要核验实际 Git 内容。只读目录快照可以提供 Worker 报告，Git 交付还需要候选与落地提交。[候选接受](../src/goodteam_os/project_candidate_acceptance.py) · [质量与评审](../src/goodteam_os/project_iteration_quality.py) · [Git 交付与续跑](../src/goodteam_os/project_iteration_continuation.py)
+
+默认续跑只在已授权的任务清单中选择。显式启用结果发现后，Manager 才能在给定目标、路径、新任务数与调用预算内，从已验证结果提出新任务。[选题](../src/goodteam_os/project_iteration_planner.py) · [结果发现](../src/goodteam_os/project_outcome_discovery.py) · [交付后再次选题的回归用例](../tests/test_project_iteration_continuation.py)
+
+## 3. 重放与恢复（批次状态图）
+
+这些是会话内 `project_task_batches[run_id].status` 的状态。Worker 的 `running`、`completed` 和单张任务卡的 `in_progress`、`done` 分别由作业和任务账保存。[Worker 作业存储](../src/goodteam_os/workers.py) · [原批次恢复](../src/goodteam_os/project_iteration_recovery.py)
+
+```mermaid
+stateDiagram-v2
+    [*] --> claimed : 已确认并保存批次
+    claimed --> review : 汇总成功且各任务结果可归属
+    claimed --> blocked : 派工失败或结果不足
+    blocked --> claimed : 原确认恢复或获准重试失败任务
+    review --> delivered : 接受候选且 Git 落地已核实
+    claimed --> abandoned : 报告已留存且终态可核实，显式放弃
+    blocked --> abandoned : 已知作业终态并显式放弃
+    review --> abandoned : 已知作业终态并显式放弃
+    delivered --> [*]
+    abandoned --> [*]
+```
+
+同批某个 Worker 失败时，成功的同伴任务卡可以已处于 `review`，整批仍为 `blocked`。重试保留成功作业的证据。作业、评审或修正的终态未知时，恢复服务继续保留执行槽。重放同一份报告会保留原作业编号和任务版本。若任务账已记下交付、会话更新前进程退出，原交付请求可凭相同收据补全会话，即使项目 HEAD 已经前进。[派工与隔离](../src/goodteam_os/dispatch.py) · [报告重放](../tests/test_greenfield_recovery.py) · [部分失败重试](../tests/test_project_iteration_recovery.py) · [交付事件中断恢复](../tests/test_delivery_feedback_drain.py)

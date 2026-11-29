@@ -19,6 +19,7 @@ active-goal-intake-composition.md: Compose existing running-project intake with 
 agent-sandbox-v0.md: Agent Sandbox v0。
 architecture-commercialization-review.md: GoodTeam Architecture and Commercialization Review。
 architecture.md: 项目、任务队列、Worker 和候选证据的职责。
+project-iteration-uml.md: 项目迭代的记录关系、交付时序与批次状态图，附实现及回归用例。
 automatic-candidate-review.md: Automatic exact-candidate review。
 backlog-human-board.md: Backlog judgment through the existing Human board。
 backlog-wait-receipt.md: Recover a committed waiting decision after acknowledgement loss。
