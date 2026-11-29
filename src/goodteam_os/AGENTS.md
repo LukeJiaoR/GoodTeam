@@ -19,8 +19,8 @@ assistant_runtime.py: Manager 运行时快照、状态与安全失败信息。
 assistant_workspace.py: 投影项目会话、草稿、队列与 Manager 活动。
 attempt_memory.py: Bounded, read-only ordinary Worker memory observations for one exact attempt.
 cli.py: 启动服务、接收 Issue 并调用批次质量和执行命令。
-codebuddy_manager.py: 从独立 ACP 会话读取 CodeBuddy 模型与档位。Manager 会话只访问该轮 MCP 工具。
-codebuddy_worker.py: 在隔离仓库限定 CodeBuddy 文件工具，读取 CLI 最终结果。
+codebuddy_manager.py: 从独立 ACP 会话读取 CodeBuddy 模型与档位。Manager 会话使用该轮 MCP 工具及受限终端。
+codebuddy_worker.py: 在隔离工作区提供 CodeBuddy 文件工具和受限终端，读取 CLI 最终结果。
 codex_app_server.py: Codex app-server 的 JSONL 双向传输；回调交给 Manager 服务。
 context.py: 项目上下文条目与代码骨架。
 context_continuity.py: Bounded, deterministic context projections, never a second task authority.
@@ -47,7 +47,7 @@ manager_assignment.py: Manager callable assignment adapter; existing task cards 
 manager_completion.py: 核对原生运行器及会话标识，复用已保存的 Manager 回执。
 manager_dialogue.py: Bounded Manager conversation runtime; original services retain all authority.
 manager_execution.py: Manager 对话与后台判断入口、项目运行设置及资源限制。
-manager_mcp.py: 将一次 ACP 会话的 MCP 调用转给 GoodTeam 项目服务。
+manager_mcp.py: 将 Manager 或 Worker 的本地 MCP 调用转给 GoodTeam 项目服务。
 manager_runtime_observation.py: Bounded local Runtime observation for Manager conversations, never control.
 manager_skill_context.py: Pinned Manager Role/Skill input for the native app-server session.
 manager_tools.py: 按需查询项目状态与本地仓库，将本轮 Manager 委派交给既有批次派工。
@@ -93,6 +93,7 @@ project_parallel_dispatch.py: Views over the original task/batch ledgers, not an
 project_readiness.py: 项目模式、就绪状态与能力评估。
 project_readiness_executor.py: 项目导入后的隔离扫描与就绪执行。
 project_runtime.py: 解析项目运行根目录和规范项目身份。
+project_terminal.py: 在 macOS 沙箱内运行当前项目或隔离 Worker 的终端命令。
 project_registry.py: 项目配置注册表、发现范围与可恢复的移除记录。
 project_running_observation.py: Deduplicated observation input on an existing continuation, not a new scheduler.
 project_worker_follow_up.py: Consume bounded Manager follow-up decisions through the original Pi queue.

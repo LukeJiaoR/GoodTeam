@@ -6,12 +6,12 @@ from goodteam_os import project_iteration_execution as execution
 from goodteam_os.project_iteration import project_iteration_backlog
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.tasks import LocalTaskStore
+from test_dispatch_isolation import repository
 
 
 @pytest.mark.parametrize("stop_while_waiting", [False, True])
 def test_original_followup_waits_for_conflicting_batch_then_starts_once(tmp_path, monkeypatch, stop_while_waiting):
-    root = tmp_path / 'source'
-    root.mkdir()
+    root = repository(tmp_path / 'source')
     config = tmp_path / 'projects/demo.local.yaml'
     config.parent.mkdir()
     config.write_text(f'key: DEMO\nrepos:\n  root: {root}\nworker_backend:\n  mode: fake\n')

@@ -1,5 +1,5 @@
 """[INPUT]: 已确认的轨道、项目快照和 WorkerJobStore。
-[OUTPUT]: 隔离派工、并发限制和结果报告。
+[OUTPUT]: Git 或只读目录快照的隔离派工、并发限制和结果报告。
 [POS]: 批次执行与独立审查共享的 Worker 池。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -372,21 +372,27 @@ def _dispatch_tracks(
         )
         for index, track in enumerate(tracks)
     ]
+    from goodteam_os.dispatch_workspace import DirectoryDispatchWorkspace, prepare_dispatch_workspace
+
     isolated = None
     if all(not job.get("skill_execution_snapshot_ref")
            or job.get("method_loading_mode") in ORDINARY_METHODS for job in jobs_by_role):
-        from goodteam_os.dispatch_workspace import prepare_dispatch_workspace
-
+        directory_allowed = (require_isolation and not verify_commands and not worker_setup
+                             and all(track.get("execution_policy") == "read_only" for track in tracks))
         isolated = prepare_dispatch_workspace(project_root, run_id, [str(job["id"]) for job in jobs_by_role],
             **({"baseline_from": recovery_source["run_id"]} if recovery_source is not None else {}),
             **({"candidate_source": candidate_source} if candidate_source is not None else {}),
-            **({"worker_setup": worker_setup} if worker_setup else {}))
+            **({"worker_setup": worker_setup} if worker_setup else {}),
+            **({"allow_directory_snapshot": True} if directory_allowed else {}))
+    directory_snapshot = isinstance(isolated, DirectoryDispatchWorkspace)
     if isolated:
         from goodteam_os.project_environment import environment_for_task, bind_environment
 
         for job in jobs_by_role:
             environment = environment_for_task(project_root, worker_setup)
-            if job['adapter'] == 'codebuddy':
+            if directory_snapshot:
+                environment.update(shared_paths=[], source_git_state=isolated.metadata["source_git_state"])
+            elif job['adapter'] == 'codebuddy':
                 # 文件工具只访问隔离目录。共享依赖链接会指向目录外。
                 environment['shared_paths'] = []
             else:
@@ -429,7 +435,8 @@ def _dispatch_tracks(
         for job in jobs:
             try:
                 captured = isolated.collect(str(job["job_id"]))
-                if job.get("result_commit") != captured["result_commit"]:
+                key = isolated.result_identity_field
+                if job.get(key) != captured[key]:
                     raise ValueError("dispatch_result_changed: Worker files changed after verification.")
                 job.update(captured, attribution_status="captured")
             except Exception as exc:
@@ -472,6 +479,7 @@ def _dispatch_tracks(
     if isolated:
         integration = ({"status": "blocked", "reason": "worker_or_evidence_failed"} if needs_human
                        else {"status": "blocked", "reason": "file_collisions"} if file_collisions
+                       else {"status": "not_applicable", "reason": "read_only_directory_snapshot"} if directory_snapshot
                        else isolated.integrate([str(job["job_id"]) for job in fresh_jobs],
                             expected_results={str(job["job_id"]): str(job["result_commit"]) for job in fresh_jobs},
                             retained_results=retained))
@@ -651,17 +659,18 @@ def _run_dispatched_job_unbounded(
 
         isolated = prepare_dispatch_workspace(project_root, str(dispatch_context["execution_id"]), None)
         captured = isolated.collect(str(job["id"]))
+        result_key = isolated.result_identity_field
         receipt = saved_status.with_name("dispatch-verify.json")
         saved = read_bytes(receipt)
         if saved is not None:
             record = json.loads(saved)
-            if record.get("status") != "finished" or record.get("result_commit") != captured["result_commit"]:
+            if record.get("status") != "finished" or record.get(result_key) != captured[result_key]:
                 status = {**status, "status": "failed", "summary": "Verification was interrupted or its Worker files changed; inspect retained output."}
                 verify = {"passed": False, "skipped": True, "reason": "verification_evidence_changed"}
             else:
                 verify = record["verify"]
             return {**_job_report(project_root=project_root, job=job, status=status, verify=verify), **captured}
-        atomic_write(receipt, canonical_json({"status": "started", "result_commit": captured["result_commit"]}).encode("utf-8"))
+        atomic_write(receipt, canonical_json({"status": "started", result_key: captured[result_key]}).encode("utf-8"))
     if str(status.get("status")) == "completed":
         command = verify_commands.get(str(job["role"]), "").strip()
         if command:
@@ -674,7 +683,7 @@ def _run_dispatched_job_unbounded(
     if dispatch_context:
         captured = isolated.collect(str(job["id"]))
         atomic_write(receipt, canonical_json({"status": "finished", "verify": verify,
-                     "result_commit": captured["result_commit"]}).encode("utf-8"))
+                     result_key: captured[result_key]}).encode("utf-8"))
     return {**_job_report(project_root=project_root, job=job, status=status, verify=verify), **captured}
 
 

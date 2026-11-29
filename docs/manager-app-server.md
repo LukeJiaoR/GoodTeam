@@ -33,6 +33,11 @@ spanning messages the Manager selects the exact originals from the intake view.
 The Manager can query the project and Workers, dispatch a concrete Role assignment,
 read its result, ask a bounded Worker follow-up, stop a supported Worker, and
 prepare a Team change.
+The foreground Codex Manager can use its native read-only terminal. On macOS,
+the foreground CodeBuddy Manager can run local commands through `goodteam_terminal`
+in the current project. It receives the command's exit code and bounded output.
+The project is read-only to this tool and the command gets a private temporary
+directory. Background judgments do not receive the CodeBuddy terminal.
 Tool results return to the same Agent loop. Ordinary conversation is plain text;
 it no longer depends on an entire classification JSON response or a temporary
 Manager WorkerJob/result.md pair. Structured Goal and planning judgments retain
@@ -44,6 +49,14 @@ assignment through `run_queued_iteration_batch`. The receipt includes the task,
 proposal and batch IDs. GoodTeam binds the batch to that decision and runs the
 configured Worker in isolation. Project continuation processes its existing
 authorized batches in the background.
+
+For an empty project without Git, ask Manager to initialize Git in that
+project's Work conversation. The request authorizes the local operation.
+Accepting Manager's preceding offer to initialize Git also authorizes it.
+Manager uses `goodteam_init_git` with the same local initializer as
+**Git baseline and recovery**. Questions and preview requests show the files.
+The local initial commit contains the project's `README.md` and `.gitignore`.
+Projects with existing files use the file selection in Work.
 
 ## Runtime and configuration
 
@@ -61,8 +74,9 @@ External tools follow their own permissions and confirmation rules.
 GoodTeam launches `codebuddy --acp` from PATH or `GOODTEAM_CODEBUDDY_PATH`.
 CodeBuddy can reuse the CLI login of the operating-system user running GoodTeam.
 GoodTeam gives CodeBuddy a project-scoped runtime directory and exposes its
-project tools over local stdio MCP. The adapter disables CodeBuddy built-in tools
-and hooks. GoodTeam loads the Manager's Role and Skills for both providers.
+project tools and the macOS terminal over local stdio MCP. The adapter disables
+CodeBuddy built-in tools and hooks. GoodTeam loads the Manager's Role and Skills
+for both providers.
 Manager and Worker settings fetch the selected agent's catalog on demand and
 reuse it while the page stays open. CodeBuddy reports models and their effort
 options in one temporary ACP session that uses the service user's CLI login.

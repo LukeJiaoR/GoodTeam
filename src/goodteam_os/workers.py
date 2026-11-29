@@ -1,5 +1,5 @@
 """[INPUT]: 本地 Worker 作业、隔离工作区、运行配置和任务锁。
-[OUTPUT]: WorkerJobStore、CLI 与会话执行入口。
+[OUTPUT]: WorkerJobStore、CLI 与会话执行入口，校验 Git 或只读目录工作区。
 [POS]: 保存作业引用，调用原生运行器并记录结果。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -374,6 +374,8 @@ class WorkerRuntimeContext:
     workspace_cwd_fallback_reason: str
     runtime_workspace_mode: str
     runtime_workspace_status: str
+    root_identity: dict[str, int] | None = None
+    git_common: Path | None = None
 
 
 def _codex_build_command(binary: str, model: str, project_root: Path, result_path: Path) -> list[str]:
@@ -2762,13 +2764,16 @@ class WorkerJobStore:
         config_directory = (
             tempfile.TemporaryDirectory(prefix="goodteam-codebuddy-") if adapter == "codebuddy" else nullcontext()
         )
-        with config_directory as config:
+        terminal_options = (codebuddy_worker.terminal_options(runtime_context.runtime_cwd,
+                            read_only=execution_policy == "read_only", root_identity=runtime_context.root_identity,
+                            git_common=runtime_context.git_common) if adapter == "codebuddy" else nullcontext([]))
+        with config_directory as config, terminal_options as options:
             if config:
                 worker_env["CODEBUDDY_CONFIG_DIR"] = config
             return self._run_cli_worker(
                 job_root,
                 job,
-                command=command,
+                command=[*command, *options],
                 model=model,
                 preflight=preflight,
                 label=spec.label,
@@ -2814,8 +2819,10 @@ class WorkerJobStore:
         workspace_path = Path(str(context.get("workspace_path", "")))
         workspace_mode = str(context.get("mode") or "workspace")
         workspace_status = str(context.get("status") or "unknown")
+        directory_snapshot = False
+        workspace_binding = {}
         if workspace_mode == "dispatch_isolated":
-            from goodteam_os.dispatch_workspace import prepare_dispatch_workspace
+            from goodteam_os.dispatch_workspace import DirectoryDispatchWorkspace, prepare_dispatch_workspace
 
             workspace = prepare_dispatch_workspace(self.project_root, str(context.get("execution_id", "")),
                                                    None)
@@ -2823,7 +2830,15 @@ class WorkerJobStore:
                     or workspace.workspace(str(job["id"])) != workspace_path
                     or context.get("worker_setup") != workspace.metadata.get("worker_setup")):
                 raise ValueError("dispatch_workspace_mismatch")
-        if _is_repo_workspace(workspace_path):
+            if job.get("adapter") == "codebuddy":
+                workspace_binding = workspace.metadata["jobs"][job["id"]]
+            directory_snapshot = isinstance(workspace, DirectoryDispatchWorkspace)
+            if directory_snapshot:
+                if job.get("execution_policy") != "read_only":
+                    raise ValueError("Directory snapshot workspaces require read-only Worker execution.")
+                workspace.require_original_input(job["id"])
+        if directory_snapshot or _is_repo_workspace(workspace_path):
+            git_common = workspace_binding.get("git_identity", {}).get("common")
             return WorkerRuntimeContext(
                 runtime_cwd=workspace_path,
                 workspace_context_available=True,
@@ -2831,6 +2846,8 @@ class WorkerJobStore:
                 workspace_cwd_fallback_reason="",
                 runtime_workspace_mode=workspace_mode,
                 runtime_workspace_status=workspace_status,
+                root_identity=workspace_binding.get("root_identity"),
+                git_common=Path(git_common) if git_common else None,
             )
         if workspace_mode == "dispatch_isolated":
             raise ValueError("dispatch_workspace_unavailable")

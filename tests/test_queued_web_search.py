@@ -10,12 +10,12 @@ from goodteam_os.dispatch import _create_track_job
 from goodteam_os.tasks import LocalTaskStore, project_task_intent
 from goodteam_os.workers import WorkerJobStore
 from goodteam_os.web_search import JobWebSearch
+from test_dispatch_isolation import repository
 from test_web_search import POLICY, PAYLOAD
 
 
 def test_explicit_search_task_queue_binding_dispatch_receipt_and_replay(tmp_path):
-    root = tmp_path / 'source'
-    root.mkdir()
+    root = repository(tmp_path / 'source')
     config = tmp_path / 'projects/demo.local.yaml'
     config.parent.mkdir()
     config.write_text(f'key: DEMO\nsource_type: existing_project\nrepos:\n  root: {root}\nworker_backend:\n  mode: pi\n')

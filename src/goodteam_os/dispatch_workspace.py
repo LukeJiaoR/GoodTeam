@@ -1,4 +1,4 @@
-"""[INPUT]: 项目 Git 工作树、文件限制和派工身份。
+"""[INPUT]: 项目 Git 工作树或只读目录、文件限制和派工身份。
 [OUTPUT]: 隔离工作区、源代码快照和集成证据。
 [POS]: 派工前捕获项目文件，排除 GoodTeam 运行时目录。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -25,7 +25,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from goodteam_os.memory_storage import read_bytes, role_lock
-from goodteam_os.repository_access import AnchoredRepository, RepositoryAccessError, canonical_relative_path
+from goodteam_os._repository_content_policy import reject_sensitive_path
+from goodteam_os.repository_access import (
+    DEFAULT_IGNORED_DIRECTORIES, AnchoredRepository, RepositoryAccessError, canonical_relative_path,
+)
 from goodteam_os.repository_snapshot import (
     SnapshotLimits,
     _absolute_root,
@@ -34,8 +37,12 @@ from goodteam_os.repository_snapshot import (
     _open_verified_executable,
     _parse_index_records,
     _trusted_git_executable,
+    inspect_repository_git,
 )
 from goodteam_os.skills.filesystem import directory
+
+
+DIRECTORY_SNAPSHOT_SCHEMA = "dispatch_directory_snapshot.v1"
 
 
 class DispatchWorkspaceError(ValueError):
@@ -342,6 +349,8 @@ def _write_json(path: Path, value):
 
 
 class DispatchWorkspace:
+    result_identity_field = "result_commit"
+
     def __init__(self, artifact_root: Path, metadata: dict, limits: SnapshotLimits):
         self.artifact_root, self.metadata, self.limits = artifact_root, metadata, limits
 
@@ -457,11 +466,130 @@ class DispatchWorkspace:
         return result
 
 
+def _capture_directory(root: Path, limits: SnapshotLimits, identity: dict, *, source: bool = False):
+    limits.validate()
+    ignored = DEFAULT_IGNORED_DIRECTORIES | {".pnpm-store"} if source else frozenset()
+    files, directories, total = {}, [], 0
+    with AnchoredRepository(root, expected_identity=identity) as repository:
+        entries = repository.walk(ignored_directories=ignored, max_entries=limits.max_files + 1)
+        if len(entries) > limits.max_files:
+            raise DispatchWorkspaceError("Directory snapshot exceeded its entry limit.")
+        for entry in entries:
+            if source:
+                if _metadata_path(entry.path) or entry.kind not in {"file", "directory"}:
+                    continue
+                try:
+                    reject_sensitive_path(entry.path)
+                except RepositoryAccessError:
+                    continue
+            if entry.kind == "directory":
+                directories.append(entry.path)
+            elif entry.kind == "file":
+                data, mode = _read_file(repository, entry.path, limits)
+                total += len(data)
+                if total > limits.max_total_bytes:
+                    raise DispatchWorkspaceError("Directory snapshot exceeded its byte limit.")
+                files[entry.path] = {"data": data, "mode": mode}
+            else:
+                raise DispatchWorkspaceError("The isolated directory gained an unsupported entry.")
+        repository.verify_root()
+    return {"files": files, "directories": sorted(directories)}
+
+
+def _directory_snapshot_id(capture):
+    return "sha256:" + hashlib.sha256(_canonical_json({
+        "files": _file_manifest(capture), "directories": capture["directories"],
+    })).hexdigest()
+
+
+class DirectoryDispatchWorkspace(DispatchWorkspace):
+    """Read-only input and output evidence without a source Git revision."""
+
+    result_identity_field = "result_snapshot_id"
+
+    def _verify_job(self, job_id):
+        root = self.workspace(job_id)
+        with AnchoredRepository(root, expected_identity=self.metadata["jobs"][job_id]["root_identity"]):
+            pass
+        return root
+
+    def source_head(self):
+        return None
+
+    def _baseline_capture(self):
+        capture = _capture_directory(self.artifact_root / "baseline", self.limits, self.metadata["baseline_root_identity"])
+        if (_directory_snapshot_id(capture) != self.metadata["baseline_snapshot_id"]
+                or _file_manifest(capture) != self.metadata["files"]
+                or capture["directories"] != self.metadata["directories"]):
+            raise DispatchWorkspaceError("Retained directory snapshot changed.")
+        return capture
+
+    def require_original_input(self, job_id):
+        root = self._verify_job(job_id)
+        capture = _capture_directory(root, self.limits, self.metadata["jobs"][job_id]["root_identity"])
+        if _directory_snapshot_id(capture) != self.metadata["baseline_snapshot_id"]:
+            raise DispatchWorkspaceError("The read-only Worker directory differs from its retained input.")
+
+    def _result(self, job_id):
+        root = self._verify_job(job_id)
+        identity = self.metadata["jobs"][job_id]["root_identity"]
+        current = _capture_directory(root, self.limits, identity)
+        snapshot_id = _directory_snapshot_id(current)
+        if _directory_snapshot_id(_capture_directory(root, self.limits, identity)) != snapshot_id:
+            raise DispatchWorkspaceError("Worker directory changed during result collection.")
+        before, after = self.metadata["files"], _file_manifest(current)
+        changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+        changed.update(set(self.metadata["directories"]).symmetric_difference(current["directories"]))
+        return {"job_id": job_id, "workspace_path": str(root), "baseline_snapshot_id": self.metadata["baseline_snapshot_id"],
+                "result_snapshot_id": snapshot_id, "changed_files": sorted(changed)}
+
+    def collect(self, job_id):
+        result = self._result(job_id)
+        _write_json(self._receipt_path(job_id), result)
+        return result
+
+    def _receipt_path(self, job_id):
+        return self.artifact_root / f"result-{hashlib.sha256(job_id.encode()).hexdigest()[:24]}.json"
+
+    def verify_result(self, result):
+        job_id = _identifier(result["job_id"])
+        raw = read_bytes(self._receipt_path(job_id))
+        current = self._result(job_id)
+        if raw is None or json.loads(raw) != current or any(result.get(k) != v for k, v in current.items()):
+            raise DispatchWorkspaceError("Retained directory result differs from its published receipt.")
+        return current
+
+
+def _prepare_directory_workspace(root, project_root, identity, run_id, job_ids, limits, capture, *, git_state, baseline_from=None):
+    metadata = {"schema": DIRECTORY_SNAPSHOT_SCHEMA, "run_id": run_id, "project_root": str(project_root),
+                "source_root_identity": identity, "source_git_state": git_state, "jobs": {},
+                "baseline_snapshot_id": _directory_snapshot_id(capture), "files": _file_manifest(capture),
+                "directories": capture["directories"],
+                "exclusion_policy": ["runtime and dependency directories", "sensitive paths", "nonregular entries"],
+                **({"baseline_from": baseline_from} if baseline_from else {})}
+
+    def materialize(destination):
+        destination.mkdir(parents=True)
+        for path in capture["directories"]:
+            (destination / path).mkdir(parents=True, exist_ok=True)
+        _overlay(destination, capture)
+        return _expected_root_identity(destination, None)
+
+    metadata["baseline_root_identity"] = materialize(root / "baseline")
+    workspace = DirectoryDispatchWorkspace(root, metadata, limits)
+    for job_id in job_ids:
+        metadata["jobs"][job_id] = {}
+        metadata["jobs"][job_id]["root_identity"] = materialize(workspace.workspace(job_id))
+    _write_json(root / "baseline.json", metadata)
+    return workspace
+
+
 def prepare_dispatch_workspace(project_root: Path, run_id: str, job_ids: list[str] | None, *,
                                artifact_root: Path | None = None, limits: SnapshotLimits = SnapshotLimits(),
                                baseline_from: str | None = None,
                                candidate_source: dict | None = None,
-                               worker_setup: dict | None = None) -> DispatchWorkspace:
+                               worker_setup: dict | None = None,
+                               allow_directory_snapshot: bool = False) -> DispatchWorkspace:
     """Prepare or reopen one fixed task baseline; caller holds the task lock."""
     project_root = _absolute_root(project_root)
     _identifier(run_id)
@@ -475,7 +603,8 @@ def prepare_dispatch_workspace(project_root: Path, run_id: str, job_ids: list[st
     manifest = root / "baseline.json"
     if manifest.exists():
         metadata = json.loads(read_bytes(manifest, maximum=32 * 1024 * 1024))
-        if (metadata.get("schema") not in {"dispatch_workspace.v1", "dispatch_workspace.v2"} or metadata.get("run_id") != run_id
+        if (metadata.get("schema") not in {"dispatch_workspace.v1", "dispatch_workspace.v2", DIRECTORY_SNAPSHOT_SCHEMA}
+                or metadata.get("run_id") != run_id
                 or metadata.get("project_root") != str(project_root)
                 or baseline_from is not None and metadata.get("baseline_from") != baseline_from
                 or candidate_source is not None and metadata.get("candidate_source") != candidate_source
@@ -484,7 +613,11 @@ def prepare_dispatch_workspace(project_root: Path, run_id: str, job_ids: list[st
             raise DispatchWorkspaceError("Dispatch replay does not match the retained task identity.")
         with AnchoredRepository(project_root, expected_identity=metadata["source_root_identity"]):
             pass
-        workspace = DispatchWorkspace(root, metadata, limits)
+        directory_snapshot = metadata["schema"] == DIRECTORY_SNAPSHOT_SCHEMA
+        if directory_snapshot and job_ids is not None and not allow_directory_snapshot:
+            raise DispatchWorkspaceError("Directory snapshots can only run the original read-only tasks.")
+        workspace_type = DirectoryDispatchWorkspace if directory_snapshot else DispatchWorkspace
+        workspace = workspace_type(root, metadata, limits)
         workspace._baseline_capture()
         for job_id in metadata["jobs"]:
             workspace._verify_job(job_id)
@@ -506,6 +639,11 @@ def prepare_dispatch_workspace(project_root: Path, run_id: str, job_ids: list[st
         if original.metadata.get("worker_setup") != worker_setup:
             raise DispatchWorkspaceError("A retry keeps its original project setup command.")
         second = original._baseline_capture()
+        if isinstance(original, DirectoryDispatchWorkspace):
+            if not allow_directory_snapshot:
+                raise DispatchWorkspaceError("A directory snapshot retry requires the original read-only policy.")
+            return _prepare_directory_workspace(root, project_root, identity, run_id, job_ids, limits, second,
+                git_state=original.metadata["source_git_state"], baseline_from=baseline_from)
         second.update(original_head=original.metadata["original_head"],
                       original_index=read_bytes(original.artifact_root / "original.index", maximum=32 * 1024 * 1024))
         _worktree(original.artifact_root / "baseline", baseline, original.metadata["baseline_commit"], repository=project_root)
@@ -549,6 +687,14 @@ def prepare_dispatch_workspace(project_root: Path, run_id: str, job_ids: list[st
         check_project_source()
         baseline_commit = _raw_commit(baseline, second, second["original_head"], root)
     else:
+        if allow_directory_snapshot:
+            state = inspect_repository_git(project_root, expected_identity=identity)["state"]
+            if state in {"non_git", "unborn"}:
+                first = _capture_directory(project_root, limits, identity, source=True)
+                second = _capture_directory(project_root, limits, identity, source=True)
+                if _directory_snapshot_id(first) != _directory_snapshot_id(second):
+                    raise DispatchWorkspaceError("Source changed during directory snapshot preparation.")
+                return _prepare_directory_workspace(root, project_root, identity, run_id, job_ids, limits, second, git_state=state)
         first = _capture(project_root, limits, expected_identity=identity, original=True)
         _worktree(project_root, baseline, first["original_head"], repository=project_root)
         second = _capture(project_root, limits, expected_identity=identity, original=True)
@@ -604,6 +750,8 @@ def verify_dispatch_results(project_root: Path, results: Iterable[dict]) -> Iter
 
 
 def _verify_dispatch_result(workspace: DispatchWorkspace, result: dict) -> dict:
+    if isinstance(workspace, DirectoryDispatchWorkspace):
+        return workspace.verify_result(result)
     job_id = _identifier(result["job_id"])
     root = workspace._verify_job(job_id)
     raw = read_bytes(workspace.artifact_root / f"result-{hashlib.sha256(job_id.encode()).hexdigest()[:24]}.json",

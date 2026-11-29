@@ -1,4 +1,4 @@
-"""[INPUT]: 模拟原生 CLI 和临时 Git 项目。
+"""[INPUT]: 模拟原生 CLI、临时 Git 项目和无 Git 的目录。
 [OUTPUT]: 验证原生工具到任务队列和 Worker 结果的链路。
 [POS]: 保留 Codex app-server 与 CodeBuddy ACP 的集成验证。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -135,8 +135,6 @@ import json
 import subprocess
 import sys
 
-assert "--acp" in sys.argv and sys.argv[sys.argv.index("--tools") + 1] == ""
-
 def send(value):
     print(json.dumps({"jsonrpc": "2.0", **value}), flush=True)
 
@@ -146,6 +144,27 @@ def mcp(peer, method, params=None):
     peer.stdin.flush()
     return json.loads(peer.stdout.readline())["result"]
 
+if "--acp" not in sys.argv:
+    if "--version" in sys.argv:
+        print("CodeBuddy fixture")
+        raise SystemExit
+    sys.stdin.read()
+    from pathlib import Path
+    assert sys.argv[sys.argv.index("--tools") + 1] == "Read,Glob,Grep"
+    server = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["goodteam"]
+    with subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as peer:
+        receipt = mcp(peer, "tools/call", {"name": "goodteam_terminal", "arguments": {
+            "command": "if printf denied > denied.txt; then exit 2; fi; cat original.txt"}})
+        result = json.loads(receipt["content"][0]["text"])
+        assert result["cwd"] == str(Path.cwd()) and result["stdout"] == "human source\n"
+        assert result["exit_code"] == 0 and "Operation not permitted" in result["stderr"]
+        peer.stdin.close()
+    print(json.dumps([{"type": "result", "subtype": "success", "is_error": False,
+                        "result": "Observed terminal output in the isolated read-only workspace."}]))
+    raise SystemExit
+
+assert sys.argv[sys.argv.index("--tools") + 1] == ""
 for line in sys.stdin:
     request = json.loads(line)
     method, params = request["method"], request["params"]
@@ -164,7 +183,18 @@ for line in sys.stdin:
         with subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as peer:
             assert mcp(peer, "initialize")["serverInfo"]["name"] == "goodteam"
-            assert "goodteam_delegate" in {tool["name"] for tool in mcp(peer, "tools/list")["tools"]}
+            names = {tool["name"] for tool in mcp(peer, "tools/list")["tools"]}
+            assert "goodteam_delegate" in names
+            if sys.platform == "darwin":
+                assert "goodteam_terminal" in names
+                terminal = mcp(peer, "tools/call", {"name": "goodteam_terminal", "arguments": {
+                    "command": "if printf denied > denied.txt || cat .ENV ../outside.txt; then exit 2; fi; "
+                               "git rev-parse --is-inside-work-tree && cat original.txt"}})
+                assert terminal["isError"] is False, terminal
+                observed = json.loads(terminal["content"][0]["text"])
+                assert observed["exit_code"] == 0, observed
+                assert observed["stdout"] == "true\nhuman source\n", observed
+                assert observed["cwd"].endswith("/source") and observed["stderr"].count("Operation not permitted") == 3
             tool = mcp(peer, "tools/call", {"name": "goodteam_delegate", "arguments": {
                 "operation_id": "plan-first-version",
                 "role": "planner", "execution_policy": "read_only", "write_domains": [],
@@ -209,12 +239,19 @@ def test_codebuddy_acp_dispatches_first_planner_while_project_is_preparing(tmp_p
     assert imported["readiness"]["project_mode"] == "unconfirmed"
     assert imported["readiness"]["lifecycle"] == "preparing"
     config = Path(imported["project"]["config_path"])
-    execute_team_commands(workspace, "DEMO", [{"kind": "change_manager_runtime", "provider": "codebuddy"}],
-                          actor="user", surface="team_ui", config_path=config)
+    commands = [{"kind": "change_manager_runtime", "provider": "codebuddy"}]
+    if sys.platform == "darwin":
+        (source / ".ENV").write_text("isolated test credential")
+        (tmp_path / "outside.txt").write_text("outside the project")
+        planner = resolve_worker_from_state(ensure_team_state(workspace, "DEMO", config), "planner")
+        commands.append({"kind": "change_worker_runtime", "worker_id": planner["worker_id"],
+                         "provider": "codebuddy", "model": ""})
+    execute_team_commands(workspace, "DEMO", commands, actor="user", surface="team_ui", config_path=config)
     binary = tmp_path / "codebuddy"
     binary.write_text(f"#!{sys.executable}\n" + ACP_PROTOCOL)
     binary.chmod(0o755)
     monkeypatch.setenv("GOODTEAM_CODEBUDDY_PATH", str(binary))
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("GOODTEAM_MANAGER_TURN_TIMEOUT_SECONDS", "10")
     service = TaskAssistantService(workspace, project_config=config)
     store = TaskAssistantSessionStore(workspace, "DEMO")
@@ -233,6 +270,11 @@ def test_codebuddy_acp_dispatches_first_planner_while_project_is_preparing(tmp_p
         assert settled["manager_app_server"]["tool_receipts"][batch["manager_operation_id"]]["result"]["run_id"] == queued["run_id"]
         job, = WorkerJobStore(source).list_jobs()
         assert job["role"] == "planner"
+        if sys.platform == "darwin":
+            report = iteration_batch_report(workspace=workspace, project_key="DEMO", root=source, run_id=queued["run_id"])
+            assert report["jobs"][0]["adapter"] == "codebuddy"
+            assert "isolated read-only workspace" in Path(report["jobs"][0]["result_path"]).read_text()
+            assert not (source / "denied.txt").exists()
         assert service.send_message(**request)["session"]["queued_task_proposals"] == settled["queued_task_proposals"]
     finally:
         close_runtimes()
@@ -282,8 +324,10 @@ def assignment_git(monkeypatch):
 
 
 def test_manager_dispatches_and_picks_follow_up_from_isolated_worker_result(tmp_path, monkeypatch, manager_protocol, assignment_git):
-    source = repository(tmp_path / 'source')
+    source = tmp_path / 'source'
+    source.mkdir()
     (source / 'README.md').write_text('Hello from the project. The intended audience is not specified.\n')
+    (source / '.env').write_text('GOODTEAM_FIXTURE_SECRET=local-only\n')
     monkeypatch.setattr('goodteam_os.workers.default_embedder', lambda: None)
     config = tmp_path / 'projects/demo.local.yaml'
     config.parent.mkdir()
@@ -311,6 +355,9 @@ else:
     assert 'Identify the greeting and remaining uncertainty.' in prompt
 assert sys.argv[sys.argv.index('--model') + 1] == 'research-role-fixture'
 assert Path('README.md').read_text() == 'Hello from the project. The intended audience is not specified.\\n'
+assert sys.argv[sys.argv.index('--sandbox') + 1] == 'read-only'
+assert not Path('.git').exists() and not Path('.env').exists()
+assert '"source_git_state": "non_git"' in prompt
 print(json.dumps({'type': 'item.completed', 'item': {'id': 'progress', 'type': 'agent_message',
     'text': 'Observed greeting in README; checking the audience.'}}), flush=True)
 deadline = time.monotonic() + 15
@@ -379,6 +426,8 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cache
     report = iteration_batch_report(workspace=tmp_path, project_key='DEMO', root=source, run_id=queued['run_id'])
     job, = report['jobs']
     assert job['role'] == 'research' and job['write_scope_verified']
+    assert report['baseline']['source_git_state'] == 'non_git'
+    assert report['integration'] == {'status': 'not_applicable', 'reason': 'read_only_directory_snapshot'}
     assert created_jobs == [job['job_id']]
     persisted = WorkerJobStore(source).list_jobs()[0]
     # The immutable task intent protects the same delegated context on replay.
@@ -405,3 +454,4 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cache
         'thread/start', 'thread/resume', 'thread/resume']
     assert len([item for item in requests if item.get('method') == 'turn/start']) == 3
     assert len(WorkerJobStore(source).list_jobs()) == len(created_jobs) == 2
+    assert not (source / '.git').exists() and (source / '.env').is_file()
