@@ -1,5 +1,5 @@
 """[INPUT]: 原批次、终止凭据和 Manager 或用户的恢复决定。
-[OUTPUT]: 原批次的恢复证据、运行记录和重试结果。
+[OUTPUT]: 原任务卡的恢复校验、运行记录和重试结果。
 [POS]: 复用原派工批次，仅为已终止的失败任务启动新尝试。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -17,7 +17,7 @@ from goodteam_os.goal_continuation import goal_guard
 from goodteam_os.skills.pi_methods import ORDINARY_METHODS
 from goodteam_os.memory_storage import read_bytes
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
-from goodteam_os.tasks import LocalTaskStore
+from goodteam_os.tasks import LocalTaskStore, project_task_intent
 from goodteam_os.project_batch_lock import project_batch_guard
 
 
@@ -269,26 +269,30 @@ def retire_project_batch_worker(*, workspace, project_key, root, run_id, job_id,
             return project_batch_recovery_evidence(workspace=workspace, project_key=project_key, root=root, run_id=run_id)
 
 
+def _recovery_task_claims(ledger, batch, *, retry):
+    known = {task["id"]: task for task in ledger["tasks"]}
+    for binding in batch["task_bindings"]:
+        task = known.get(binding["task_id"], {})
+        if (task.get("run_id") != batch["run_id"] or task.get("delivery_verified")
+                or retry and task.get("status") == "canceled"
+                or project_task_intent(task) != binding["task_intent"]):
+            raise ValueError("The original project task claim or scope changed.")
+    return known
+
+
 def reconcile_recovery_tasks(root, project_key, batch, command):
     """Finish the admitted session command's LocalTaskStore projection once."""
-    from goodteam_os.tasks import project_task_intent
 
     retry = command["request"]["action"] == "retry_project_batch"
     selected = command["request"].get("retry_task_ids", []) if retry else batch["task_ids"]
     tasks = LocalTaskStore(root, project_key)
     with tasks._lock():
         ledger = tasks._read()
-        known = {task["id"]: task for task in ledger["tasks"]}
-        for binding in batch["task_bindings"]:
-            task = known.get(binding["task_id"], {})
-            if (task.get("run_id") != batch["run_id"] or task.get("delivery_verified")
-                    or retry and task.get("status") == "canceled"
-                    or project_task_intent(task) != binding["task_intent"]):
-                raise ValueError("The original project task claim or scope changed.")
+        known = _recovery_task_claims(ledger, batch, retry=retry)
         changed = False
+        target = "in_progress" if retry else "canceled"
         for identifier in selected:
             task = known[identifier]
-            target = "in_progress" if retry else "canceled"
             if task.get("status") != target:
                 task.update(status=target, updated_at=tasks._now())
                 changed = True
@@ -352,7 +356,6 @@ def recover_project_batch(*, workspace, project_key, root, request):
 def _recover_project_batch(*, workspace, project_key, root, request, manager_pending):
     """Manager 调用已持有续跑锁。HTTP 调用在此获取续跑锁。"""
     from goodteam_os.assistant_requests import conversation_lock
-    from goodteam_os.tasks import project_task_intent
     from goodteam_os.project_iteration_execution import (
         _require_execution_slot, _require_authority,
     )
@@ -406,13 +409,7 @@ def _recover_project_batch(*, workspace, project_key, root, request, manager_pen
             tasks = LocalTaskStore(root, project_key)
             with tasks._lock():
                 ledger = tasks._read()
-                known = {task["id"]: task for task in ledger["tasks"]}
-                for binding in batch["task_bindings"]:
-                    task = known.get(binding["task_id"], {})
-                    if (task.get("run_id") != batch["run_id"] or task.get("delivery_verified")
-                            or retry and task.get("status") == "canceled"
-                            or project_task_intent(task) != binding["task_intent"]):
-                        raise ValueError("The original project task claim or scope changed.")
+                known = _recovery_task_claims(ledger, batch, retry=retry)
                 command = {"request": request, "created_at": datetime.now(UTC).isoformat()}
                 if retry:
                     raw = read_bytes(dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json")
