@@ -396,10 +396,10 @@ def _codex_build_command(binary: str, model: str, project_root: Path, result_pat
     ]
 
 
-def _query_codex_models(command_path: str) -> dict[str, dict[str, Any]] | None:
+def _model_catalog_output(command: list[str]) -> str | None:
     try:
         completed = subprocess.run(
-            [command_path, "debug", "models"],
+            command,
             env=provider_environment(),
             check=False,
             capture_output=True,
@@ -408,10 +408,15 @@ def _query_codex_models(command_path: str) -> dict[str, dict[str, Any]] | None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if completed.returncode != 0:
+    return completed.stdout if completed.returncode == 0 else None
+
+
+def _query_codex_models(command_path: str) -> dict[str, dict[str, Any]] | None:
+    output = _model_catalog_output([command_path, "debug", "models"])
+    if output is None:
         return None
     try:
-        payload = json.loads(completed.stdout)
+        payload = json.loads(output)
     except json.JSONDecodeError:
         return None
 
@@ -442,23 +447,11 @@ def _query_codex_models(command_path: str) -> dict[str, dict[str, Any]] | None:
 
 
 def _query_agy_models(command_path: str) -> tuple[str, ...] | None:
-    try:
-        completed = subprocess.run(
-            [command_path, "models"],
-            env=provider_environment(),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if completed.returncode != 0:
+    output = _model_catalog_output([command_path, "models"])
+    if output is None:
         return None
 
-    output = completed.stdout.strip()
-    if not output:
-        return None
+    output = output.strip()
 
     try:
         payload = json.loads(output)
@@ -486,21 +479,11 @@ def _query_agy_models(command_path: str) -> tuple[str, ...] | None:
 
 
 def _query_opencode_models(command_path: str) -> tuple[str, ...] | None:
-    try:
-        completed = subprocess.run(
-            [command_path, "models", "--refresh"],
-            env=provider_environment(),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if completed.returncode != 0:
+    output = _model_catalog_output([command_path, "models", "--refresh"])
+    if output is None:
         return None
 
-    models = [line.strip() for line in completed.stdout.splitlines() if "/" in line and line.strip()]
+    models = [line.strip() for line in output.splitlines() if "/" in line and line.strip()]
     return tuple(dict.fromkeys(models)) or None
 
 
