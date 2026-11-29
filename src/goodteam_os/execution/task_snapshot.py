@@ -12,7 +12,7 @@ import re
 from typing import Any
 
 from .idempotency import execution_id_from_task, task_id_from_github_issue
-from .models import ExecutionTask
+from .models import ExecutionRun, ExecutionTask
 
 SNAPSHOT_SCHEMA = "task_execution_snapshot.v1"
 CONTEXT_POLICY = "task_contract_context.v1"
@@ -26,6 +26,15 @@ class TaskInputError(ValueError):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+
+def require_snapshot_run(snapshot: TaskExecutionSnapshot, run: ExecutionRun, caller_execution_id: str) -> None:
+    # Both directions matter: a captured task cannot route to a legacy job, and
+    # an uncaptured caller cannot borrow somebody else's captured job.
+    if (snapshot.execution_id != caller_execution_id or run.execution_id != caller_execution_id
+            or run.task_id != snapshot.task.task_id or run.worker_job_id != snapshot.job_id
+            or run.adapter != snapshot.to_dict()["adapter"]):
+        raise TaskInputError("task_input_job_mismatch")
 
 
 def canonical_bytes(value: Any) -> bytes:

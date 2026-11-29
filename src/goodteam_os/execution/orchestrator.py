@@ -32,7 +32,7 @@ from goodteam_os.execution.pr_diff_contract import artifact_json_path
 from goodteam_os.execution.runtime_policy import build_runtime_policy
 from goodteam_os.execution.sandbox import SandboxGitAdapter, SandboxService
 from goodteam_os.execution.sandbox_surface import SANDBOX_SCHEMA_VERSION
-from goodteam_os.execution.task_snapshot import TaskExecutionSnapshot, TaskInputError
+from goodteam_os.execution.task_snapshot import TaskExecutionSnapshot, TaskInputError, require_snapshot_run
 from goodteam_os.execution.task_snapshot_store import store_for_project
 from goodteam_os.workers import WorkerJobStore
 
@@ -117,7 +117,7 @@ class ExecutionOrchestrator:
         if existing_run is not None:
             original_input = self.worker_store.admit_task_input(existing_run.worker_job_id)
             if original_input is not None:
-                _require_snapshot_run(original_input, existing_run, expected_id)
+                require_snapshot_run(original_input, existing_run, expected_id)
                 request = original_input.to_dict()
                 if request["role"] != role or request["adapter"] != adapter:
                     raise TaskInputError("task_input_operation_conflict")
@@ -165,7 +165,7 @@ class ExecutionOrchestrator:
         admitted_input = self.worker_store.admit_task_input(run.worker_job_id)
         for snapshot in (original_input, admitted_input):
             if snapshot is not None:
-                _require_snapshot_run(snapshot, run, execution_id)
+                require_snapshot_run(snapshot, run, execution_id)
         if original_input is not None and (admitted_input is None or admitted_input.data != original_input.data):
             raise TaskInputError("task_input_job_mismatch")
         if admitted_input is not None and run.status is ExecutionRunStatus.SUCCEEDED:
@@ -535,15 +535,6 @@ class ExecutionOrchestrator:
             clock=self._clock,
             git_adapter=self.sandbox_git_adapter,
         )
-
-
-def _require_snapshot_run(snapshot: TaskExecutionSnapshot, run: ExecutionRun, caller_execution_id: str) -> None:
-    # Both directions matter: a captured task cannot route to a legacy job, and
-    # an uncaptured caller cannot borrow somebody else's captured job.
-    if (snapshot.execution_id != caller_execution_id or run.execution_id != caller_execution_id
-            or run.task_id != snapshot.task.task_id or run.worker_job_id != snapshot.job_id
-            or run.adapter != snapshot.to_dict()["adapter"]):
-        raise TaskInputError("task_input_job_mismatch")
 
 
 def _execution_id_from_intake_result(result: ExecutionTask | GitHubBinding) -> str:

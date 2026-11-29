@@ -14,14 +14,13 @@ from goodteam_os.skills.filesystem import directory, regular_file
 from goodteam_os.skills.models import SkillError
 from goodteam_os.skills.review_sources import _Git
 
-from .task_snapshot import TaskInputError, canonical_bytes, digest
+from .task_snapshot import TaskInputError, canonical_bytes, digest, require_snapshot_run
 
 
 def builder_source(project_root, snapshot, worker):
     from goodteam_os.workers import WorkerJobStore
     from .ledger import ExecutionLedger
     from .models import ExecutionRunStatus
-    from .orchestrator import _require_snapshot_run
     from .sandbox import SandboxService
 
     if worker != snapshot.job_id:
@@ -33,7 +32,7 @@ def builder_source(project_root, snapshot, worker):
         run = ExecutionLedger(project_root).read_run(snapshot.execution_id)
         if run is None or run.status is not ExecutionRunStatus.SUCCEEDED:
             raise TaskInputError("validation_builder_incomplete")
-        _require_snapshot_run(snapshot, run, snapshot.execution_id)
+        require_snapshot_run(snapshot, run, snapshot.execution_id)
         root = project_root / ".goodteam" / "sandboxes" / snapshot.execution_id / "worktree"
         branch = "refs/heads/sandbox/" + snapshot.execution_id
         metadata = SandboxService(project_root).get_sandbox(snapshot.execution_id)

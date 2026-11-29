@@ -43,7 +43,8 @@ class ExecutionHistory:
     ) -> dict[str, Any]:
         replay = self.ledger_store.replay(execution_id)
         run = replay["run"]
-        worker_job = self._worker_job(run.worker_job_id) if run is not None else None
+        jobs = self.worker_store.list_jobs()
+        worker_job = next((job for job in jobs if job.get("id") == run.worker_job_id), None) if run is not None else None
         stored_binding = binding if binding is not None else self._binding(execution_id)
         payload: dict[str, Any] = {
             "status": "ok",
@@ -52,7 +53,7 @@ class ExecutionHistory:
             "run": json_ready(run),
             "events": [json_ready(event) for event in replay["events"]],
             "worker_job": json_ready(worker_job),
-            "worker_jobs": json_ready(self._worker_jobs_for_execution(execution_id)),
+            "worker_jobs": json_ready([job for job in jobs if job.get("run_id") == execution_id]),
         }
         if stored_binding is not None:
             payload["binding"] = json_ready(stored_binding)
@@ -63,15 +64,6 @@ class ExecutionHistory:
         if merge is not None:
             payload["merge"] = json_ready(merge)
         return payload
-
-    def _worker_job(self, worker_job_id: str) -> dict[str, Any] | None:
-        for job in self.worker_store.list_jobs():
-            if job.get("id") == worker_job_id:
-                return job
-        return None
-
-    def _worker_jobs_for_execution(self, execution_id: str) -> list[dict[str, Any]]:
-        return [job for job in self.worker_store.list_jobs() if job.get("run_id") == execution_id]
 
     def _binding(self, execution_id: str) -> dict[str, Any] | None:
         binding = self.binding_store.read_binding(execution_id)

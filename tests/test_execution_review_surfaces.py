@@ -148,3 +148,46 @@ from goodteam_os.execution import ExecutionAPI, ExecutionOrchestrator
 assert ExecutionAPI.__module__ == legacy[0]
 assert ExecutionOrchestrator.__module__ == legacy[1]
 """], check=True)
+
+
+def test_history_replays_worker_views_from_one_job_listing(tmp_path, monkeypatch):
+    api, execution_id = _full_lifecycle(tmp_path)
+    list_jobs = api.worker_store.list_jobs
+    seen = []
+
+    def snapshot():
+        result = list_jobs()
+        seen.append(result)
+        return result
+
+    monkeypatch.setattr(api.worker_store, "list_jobs", snapshot)
+    replay = api.replay(execution_id)
+    assert len(seen) == 1
+    assert replay["worker_job"]["id"] == replay["run"]["worker_job_id"]
+    assert replay["worker_jobs"] == [replay["worker_job"]]
+
+
+def test_builder_keeps_original_worker_binding_without_loading_dispatcher():
+    subprocess.run([sys.executable, "-c", """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from goodteam_os.execution.candidate_builder import builder_source
+from goodteam_os.execution.models import ExecutionRunStatus
+from goodteam_os.execution.task_snapshot import TaskInputError
+
+snapshot = SimpleNamespace(job_id="original", execution_id="execution", data=b"captured",
+                           task=SimpleNamespace(task_id="task"), to_dict=lambda: {"adapter": "codex"})
+run = SimpleNamespace(execution_id="execution", task_id="task", worker_job_id="replacement",
+                      adapter="codex", status=ExecutionRunStatus.SUCCEEDED)
+with patch("goodteam_os.workers.WorkerJobStore.admit_task_input", return_value=snapshot), \\
+     patch("goodteam_os.execution.ledger.ExecutionLedger.read_run", return_value=run):
+    try:
+        builder_source(Path("."), snapshot, "original")
+    except TaskInputError as exc:
+        assert exc.code == "task_input_job_mismatch", exc
+    else:
+        raise AssertionError("Builder accepted a different Worker")
+assert "goodteam_os.execution.orchestrator" not in sys.modules
+"""], check=True)
