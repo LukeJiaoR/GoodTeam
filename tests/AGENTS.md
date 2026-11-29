@@ -23,7 +23,7 @@ test_context_freshness.py: Project iterations must not reuse understanding of ch
 test_conversation_attachments.py: 验证 conversation attachments 的行为。
 test_database_subprocess.py: 验证数据库配置隔离与连接池退出清理。
 test_delivery_backlog_judgment.py: Real grant/ledger/question/answer/queue path; Manager and capability are fixtures.
-test_delivery_feedback_drain.py: Real grant/ledger/source/discovery; Git verification and Manager are fixtures.
+test_delivery_feedback_drain.py: 验证交付事件和批次状态一起保存，Manager 逐项消费已验证结果。
 test_discovery_context_refresh.py: Real discovery/grant/ledger path; original Git verifier and Manager are fixtures.
 test_dispatch_capacity.py: Ten is a real direct-dispatch concurrency bound, not a planning limit.
 test_dispatch_isolation.py: 共享派工池通过 Git worktree 验证隔离、确认重放与失败证据。

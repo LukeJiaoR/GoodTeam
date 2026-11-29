@@ -64,6 +64,20 @@ def scenario(tmp_path, monkeypatch):
 @pytest.mark.parametrize('late', [False, True])
 def test_each_authorized_delivery_reaches_original_manager_once(tmp_path, monkeypatch, late):
     root, store, batches, deliver, calls, tick = scenario(tmp_path, monkeypatch)
+    if late:
+        write = store._write
+
+        def interrupt_after_delivery(session):
+            write(session)
+            if session["project_task_batches"]["batch-1"]["status"] == "delivered":
+                raise OSError("interrupted after saving delivery")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "_write", interrupt_after_delivery)
+            with pytest.raises(OSError, match="interrupted after saving delivery"):
+                deliver(1)
+        events = [item for item in store.read()["timeline"] if item.get("event") == "project_batch_delivery_verified"]
+        assert [item["details"]["receipt_id"] for item in events] == [batches["batch-1"]["delivery_receipt"]["receipt_id"]]
     deliver(1)
     if not late:
         deliver(0)

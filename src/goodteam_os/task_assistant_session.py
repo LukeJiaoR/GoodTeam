@@ -1,5 +1,5 @@
 """[INPUT]: 项目身份、会话文档与事务锁。
-[OUTPUT]: 持久化会话时间线、草稿和绑定团队版本的任务确认。
+[OUTPUT]: 持久化会话时间线，可将事件与对应状态一次提交。
 [POS]: 助手会话原始记录。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -84,7 +85,9 @@ class TaskAssistantSessionStore:
         run_id: str = "",
         content: str = "",
         details: dict[str, object] | None = None,
+        update_session: Callable[[dict], dict] | None = None,
     ) -> dict[str, object]:
+        """Commit the event and its optional session update in the same write."""
         identifier = str(message_id).strip()
         event_name = str(event).strip()
         if not identifier or not event_name or actor not in {"task_assistant", "system"}:
@@ -92,10 +95,12 @@ class TaskAssistantSessionStore:
         return self._append_entry(identifier, {
             "actor": actor, "event": event_name, "content": str(content),
             "run_id": str(run_id), "details": dict(details or {}),
-        })
+        }, update_session=update_session)
 
-    def _append_entry(self, identifier: str, fields: dict[str, object]) -> dict[str, object]:
+    def _append_entry(self, identifier: str, fields: dict[str, object], *, update_session=None) -> dict[str, object]:
         def mutate(session: dict[str, object]) -> dict[str, object]:
+            if update_session is not None:
+                session = update_session(session)
             timeline = list(session["timeline"])
             existing = next((item for item in timeline if item.get("message_id") == identifier), None)
             if existing is not None:

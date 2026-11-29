@@ -1,5 +1,5 @@
 """[INPUT]: 项目续跑设置、待办、Worker 结果、接受凭据和 Git 内容。
-[OUTPUT]: 续跑状态及绑定已接受候选和落地提交的交付凭据。
+[OUTPUT]: 续跑状态、绑定落地提交的交付凭据及同次保存的会话事件。
 [POS]: 复用任务队列。按项目路径纳入待办，核对候选与 Git 落地。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -704,10 +704,9 @@ def _record_delivery(store, run_id, receipt, task_ids):
             # Settlement does not reactivate a stopped authorization.
             value.update(pending_batch=None, reason="delivery_verified")
         return session
-    store._mutate(settle)
-    _event(store, f"project-delivery:{receipt['receipt_id']}", "project_batch_delivery_verified",
-           {**receipt, "task_ids": task_ids})
-    return {"delivery": receipt, "task_ids": task_ids, "project_continuation": store.read().get(_FIELD)}
+    session = store.append_event(f"project-delivery:{receipt['receipt_id']}", "project_batch_delivery_verified",
+                                 actor="system", details={**receipt, "task_ids": task_ids}, update_session=settle)
+    return {"delivery": receipt, "task_ids": task_ids, "project_continuation": session.get(_FIELD)}
 
 
 def accept_project_batch_delivery(*, workspace, project_key, root, request):
