@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { en } from '../../../i18n/locales/en';
-import TaskDraftControls, { ProjectModeControl } from './TaskDraftControls';
+import TaskDraftControls from './TaskDraftControls';
 
 const t = (key) => en[key] || key;
 const draft = { id: 'p1', revision: 2, exact_request: 'Add search.\n\nAlso add tests.', source_message_ids: ['m1', 'm2'] };
@@ -64,14 +64,6 @@ describe('Task draft controls', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('requires explicit project mode selection', () => {
-    const onAction = vi.fn();
-    render(<ProjectModeControl onAction={onAction} t={t} />);
-    expect(screen.getByRole('button', { name: 'Confirm project type' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('radio', { name: 'Existing project' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm project type' }));
-    expect(onAction).toHaveBeenCalledWith({ action: 'confirm_project_mode', mode: 'existing_project' });
-  });
 
   it('can resume an already confirmed draft after preparation becomes ready', () => {
     const onConfirm = vi.fn();

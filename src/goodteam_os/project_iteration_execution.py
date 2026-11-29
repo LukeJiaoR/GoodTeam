@@ -1,6 +1,6 @@
-"""[INPUT]: 用户确认的 Manager 建议或队列任务、项目任务与运行配置。
+"""[INPUT]: 已授权的队列任务、项目任务与运行配置。
 [OUTPUT]: 隔离 Worker 的执行输入、结果正文与批次记录。
-[POS]: 使用同一任务队列确认 Manager 建议和已排队任务，再交给隔离派工流程。
+[POS]: Manager 下发、人工确认和续跑共用批次准入与隔离派工。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 Task Assistant batch adapter over the existing isolated dispatch pool.
@@ -129,6 +129,18 @@ def _require_continuation(session, expected_id):
         raise ValueError("Automatic project continuation was stopped or replaced before batch admission.")
 
 
+def _require_manager_delegation(session, proposals, operation_id):
+    if operation_id is None:
+        return
+    receipt = session.get("manager_app_server", {}).get("tool_receipts", {}).get(operation_id, {})
+    if (receipt.get("tool") != "goodteam_delegate" or receipt.get("status") != "started"
+            or len(proposals) != 1 or proposals[0].get("source_event_id") != "reply:native-tool:" + operation_id):
+        raise ValueError("This batch does not match the original Manager delegation.")
+    requests = session.get("assistant_requests", {})
+    if any(requests.get(logical_id, {}).get("stop_requested") for logical_id in receipt["logical_ids"]):
+        raise ValueError("This Manager request was stopped before batch admission.")
+
+
 def _identity(proposal_ids, expected_revisions):
     if (not isinstance(proposal_ids, list) or not proposal_ids
             or any(not isinstance(item, str) or not item for item in proposal_ids)
@@ -233,7 +245,8 @@ def _claim_tasks(root, project_key, batch):
 
 
 def _claim_batch(*, workspace, project_key, root, project_config, proposal_ids, expected_revisions, confirmed,
-                 expected_authority=None, expected_continuation_id=None, selected_proposal_id=None, expected_team_revision=None):
+                 expected_authority=None, expected_continuation_id=None, selected_proposal_id=None, expected_team_revision=None,
+                 manager_operation_id=None):
     if confirmed is not True:
         raise ValueError("Confirm starting these queued tasks; configured Workers may use model credits.")
     run_id, dispatch_id = _identity(proposal_ids, expected_revisions)
@@ -248,6 +261,8 @@ def _claim_batch(*, workspace, project_key, root, project_config, proposal_ids, 
         session = session_store.read()
         batch = session.get("project_task_batches", {}).get(run_id)
         if batch:
+            if manager_operation_id is not None and batch.get("manager_operation_id") != manager_operation_id:
+                raise ValueError("The batch belongs to a different dispatch decision.")
             if expected_team_revision is not None and batch.get("expected_team_revision") != expected_team_revision:
                 raise SkillConflict("team_revision_changed", "The batch was confirmed under a different Team revision.")
             if selected_proposal_id is not None and batch.get("selected_proposal_id") != selected_proposal_id:
@@ -304,6 +319,7 @@ def _claim_batch(*, workspace, project_key, root, project_config, proposal_ids, 
                or item.get("revision") != expected_revisions[item["id"]]
                or not item.get("project_task_id") for item in proposals):
             raise ValueError("Queued project tasks changed; refresh before confirming the batch.")
+        _require_manager_delegation(session, proposals, manager_operation_id)
         if selected_draft and any(selected_draft.get(key) != proposals[0].get(key)
                                   for key in ("project_task_id", "project_task_digest", "exact_request")):
             raise ValueError("The selected draft differs from its queued project task.")
@@ -344,6 +360,7 @@ def _claim_batch(*, workspace, project_key, root, project_config, proposal_ids, 
             "goal_source": goal_source,
             "expected_continuation_id": expected_continuation_id,
             "selected_proposal_id": selected_proposal_id, "expected_team_revision": expected_team_revision,
+            **({"manager_operation_id": manager_operation_id} if manager_operation_id is not None else {}),
             **({"candidate_source": candidate_source} if candidate_source is not None else {}),
             **({"worker_setup": worker_setup} if worker_setup else {}),
             "tracks": tracks, "status": "claimed", "confirmed": True,
@@ -600,10 +617,11 @@ def start_recommended_iteration(*, workspace, project_key, root, project_config,
 
 def run_queued_iteration_batch(*, workspace, project_key, root, project_config, proposal_ids,
                                expected_revisions, confirmed=False, background=False, expected_authority=None,
-                               expected_continuation_id=None, selected_proposal_id=None, expected_team_revision=None):
+                               expected_continuation_id=None, selected_proposal_id=None, expected_team_revision=None,
+                               manager_operation_id=None):
     """Confirm exact queued work once and reuse the existing real Worker pool.
 
-    Manual requests and authorized project continuation share this entry;
+    Manager delegation, manual requests and project continuation share this entry;
     background execution releases the caller after durable confirmation.
     """
     root, workspace = Path(root).resolve(), Path(workspace).resolve()
@@ -620,6 +638,7 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
                         or expected_authority is not None and batch.get("expected_authority") != expected_authority
                         or expected_continuation_id is not None and batch.get("expected_continuation_id") != expected_continuation_id
                         or selected_proposal_id is not None and batch.get("selected_proposal_id") != selected_proposal_id
+                        or manager_operation_id is not None and batch.get("manager_operation_id") != manager_operation_id
                         or expected_team_revision is not None and (type(expected_team_revision) is not int
                             or batch.get("expected_team_revision") != expected_team_revision)):
                     raise ValueError("The running batch belongs to different confirmed inputs or authority.")
@@ -627,7 +646,8 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
                 batch = _claim_batch(workspace=workspace, project_key=project_key, root=root, project_config=project_config,
                     proposal_ids=proposal_ids, expected_revisions=expected_revisions, confirmed=confirmed,
                     expected_authority=expected_authority, expected_continuation_id=expected_continuation_id,
-                    selected_proposal_id=selected_proposal_id, expected_team_revision=expected_team_revision)
+                    selected_proposal_id=selected_proposal_id, expected_team_revision=expected_team_revision,
+                    manager_operation_id=manager_operation_id)
                 def run():
                     try:
                         _execute_batch(workspace=workspace, project_key=project_key, root=root, batch=batch)
@@ -647,5 +667,6 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
     batch = _claim_batch(workspace=workspace, project_key=project_key, root=root, project_config=project_config,
         proposal_ids=proposal_ids, expected_revisions=expected_revisions, confirmed=confirmed,
         expected_authority=expected_authority, expected_continuation_id=expected_continuation_id,
-                    selected_proposal_id=selected_proposal_id, expected_team_revision=expected_team_revision)
+        selected_proposal_id=selected_proposal_id, expected_team_revision=expected_team_revision,
+        manager_operation_id=manager_operation_id)
     return _execute_batch(workspace=workspace, project_key=project_key, root=root, batch=batch)

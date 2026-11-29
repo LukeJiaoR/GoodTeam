@@ -54,7 +54,6 @@ function GitRecoverySession({ projectKey, language = 'en', api = gitRecoveryApi 
   const [value, setValue] = useState('');
   const [selection, setSelection] = useState(null);
   const [scaffold, setScaffold] = useState(false);
-  const [newProject, setNewProject] = useState(false);
   const alive = useRef(true);
   const locked = useRef(false);
   useEffect(() => {
@@ -73,7 +72,6 @@ function GitRecoverySession({ projectKey, language = 'en', api = gitRecoveryApi 
       const payload = await api.read(projectKey);
       if (alive.current) {
         setBaseline(payload?.git_baseline || null);
-        setNewProject(payload?.readiness?.project_mode === 'new_project');
       }
     } catch (caught) {
       if (alive.current) setError(caught.message || t.checkFailed);
@@ -145,7 +143,7 @@ function GitRecoverySession({ projectKey, language = 'en', api = gitRecoveryApi 
           <Button onClick={recover}>{t.confirm}</Button>
           <Button variant="secondary" onClick={() => setSelection(null)}>{t.cancel}</Button>
         </div>}
-        {!selection && newProject && <Button variant="secondary" onClick={() => {
+        {!selection && baseline?.scaffold_available === true && <Button variant="secondary" onClick={() => {
           setError(''); setScaffold(true); setSelection(['README.md', '.gitignore']);
         }}>{t.scaffold}</Button>}
       </div>}

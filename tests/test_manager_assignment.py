@@ -5,15 +5,16 @@
 
 Both providers are offline protocol fixtures, proving routing, not model quality.
 """
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+from pathlib import Path
 import sys
 import time
 
 import pytest
 
-from goodteam_os.project_iteration_execution import run_queued_iteration_batch
+from goodteam_os.project_import import import_project
+from goodteam_os.project_iteration_execution import iteration_batch_report
 from goodteam_os.project_registry import ProjectRegistry
 from goodteam_os.task_assistant import TaskAssistantService
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
@@ -62,8 +63,11 @@ for line in sys.stdin:
         assert receipt["success"], receipt
         value = json.loads(receipt["contentItems"][0]["text"])
         if pending == "goodteam_delegate":
-            assert value["task_id"] and value["proposal_id"] and not value["confirmed"]
-            reply("已委派研究任务 " + value["task_id"] + "，等待现有执行确认。")
+            assert value["task_id"] and value["proposal_id"] and value["confirmed"] and value["run_id"]
+            if counter == 1:
+                reply("已派发研究任务 " + value["task_id"] + "。")
+            else:
+                reply("受众仍待确认，已派发后续研究任务 " + value["task_id"] + "。")
         elif pending == "goodteam_project":
             assert set(value) == {"team"}
             assert any(row["role"] == "research" and row["capability"] == "ready" for row in value["team"]["roles"])
@@ -90,7 +94,11 @@ for line in sys.stdin:
             assert value["report"]["jobs"][0]["job_id"] == job_id
             assert "Observed greeting in README" in value["worker_results"][0]["summary"]
             assert value["review"]["review_status"] == "missing" and not value["accepted"]
-            reply("已检查真实成果：README 有问候语，受众仍待确认；下一步需要独立审查，尚未验收。")
+            tool("goodteam_delegate", {
+                "operation_id": "audience-follow-up", "role": "research", "execution_policy": "read_only",
+                "write_domains": [], "acceptance_criteria": ["Find clues about the intended audience."],
+                "delegation": {"purpose": "Resolve the audience question left open by the first report.",
+                    "context": "README contains a greeting but omits the audience.", "scope": "Inspect local docs."}})
         else:
             raise AssertionError(pending)
         continue
@@ -100,7 +108,8 @@ for line in sys.stdin:
         result = {}
     elif method in {"thread/start", "thread/resume"}:
         if method == "thread/start":
-            assert "goodteam_delegate" in {item["name"] for item in params["dynamicTools"]}
+            names = {item["name"] for item in params["dynamicTools"]}
+            assert "goodteam_delegate" in names and "goodteam_advance_authorized_work" not in names
         result = {"thread": {"id": thread, "status": {"type": "idle"}}}
     elif method == "thread/inject_items":
         result = {}
@@ -150,22 +159,22 @@ for line in sys.stdin:
         result = {"sessionId": "assignment-acp"}
     elif method == "session/prompt":
         user, context = params["prompt"]
-        assert user == {"type": "text", "text": "请委派 Research 读取 README。"}
+        assert user == {"type": "text", "text": "让 Planner 拆解第一版需求。"}
         assert context["type"] == "resource" and "original.txt" in context["resource"]["text"]
         with subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as peer:
             assert mcp(peer, "initialize")["serverInfo"]["name"] == "goodteam"
             assert "goodteam_delegate" in {tool["name"] for tool in mcp(peer, "tools/list")["tools"]}
             tool = mcp(peer, "tools/call", {"name": "goodteam_delegate", "arguments": {
-                "operation_id": "read-readme",
-                "role": "research", "execution_policy": "read_only", "write_domains": [],
-                "acceptance_criteria": ["Quote the README greeting."],
-                "delegation": {"purpose": "Identify the project greeting.",
-                               "context": "The project documents itself in README.md.",
-                               "scope": "Read the README."}}})
+                "operation_id": "plan-first-version",
+                "role": "planner", "execution_policy": "read_only", "write_domains": [],
+                "acceptance_criteria": ["Outline the first set of deliverables."],
+                "delegation": {"purpose": "Break down version one.",
+                               "context": "The user has settled the first-version goal.",
+                               "scope": "Plan the first version."}}})
             assert tool["isError"] is False, tool
             receipt = json.loads(tool["content"][0]["text"])
-            assert receipt["confirmed"] is False
+            assert receipt["confirmed"] and receipt["run_id"]
             peer.stdin.close()
         send({"method": "session/update", "params": {"sessionId": "assignment-acp",
               "update": {"sessionUpdate": "agent_message_chunk",
@@ -177,34 +186,54 @@ for line in sys.stdin:
 '''
 
 
-def test_codebuddy_acp_uses_the_existing_manager_assignment_queue(tmp_path, monkeypatch):
+def _wait_for_batch(store, run_id):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        session = store.read()
+        batch = session["project_task_batches"][run_id]
+        if batch["status"] == "blocked":
+            pytest.fail(f"Batch blocked: {batch.get('error')}")
+        if any(item["message_id"].startswith(f"batch-result:{run_id}:") for item in session["timeline"]):
+            assert batch["status"] == "review"
+            return session
+        time.sleep(0.02)
+    pytest.fail(f"Batch {run_id} did not publish its result.")
+
+
+def test_codebuddy_acp_dispatches_first_planner_while_project_is_preparing(tmp_path, monkeypatch, assignment_git):
     from goodteam_os.manager_app_server import close_runtimes
 
     source = repository(tmp_path / "source")
-    config = tmp_path / "projects/demo.local.yaml"
-    config.parent.mkdir()
-    config.write_text(f"key: DEMO\nsource_type: existing_project\nrepos:\n  root: {source}\nworker_backend:\n  mode: fake\n")
-    ProjectRegistry().register_project(config, root=source, key="DEMO")
-    execute_team_commands(tmp_path, "DEMO", [{"kind": "change_manager_runtime", "provider": "codebuddy"}],
+    workspace = tmp_path / "workspace"
+    imported = import_project(workspace, str(source), requested_key="DEMO", default_worker_mode="fake")
+    assert imported["readiness"]["project_mode"] == "unconfirmed"
+    assert imported["readiness"]["lifecycle"] == "preparing"
+    config = Path(imported["project"]["config_path"])
+    execute_team_commands(workspace, "DEMO", [{"kind": "change_manager_runtime", "provider": "codebuddy"}],
                           actor="user", surface="team_ui", config_path=config)
     binary = tmp_path / "codebuddy"
     binary.write_text(f"#!{sys.executable}\n" + ACP_PROTOCOL)
     binary.chmod(0o755)
     monkeypatch.setenv("GOODTEAM_CODEBUDDY_PATH", str(binary))
     monkeypatch.setenv("GOODTEAM_MANAGER_TURN_TIMEOUT_SECONDS", "10")
-    service = TaskAssistantService(tmp_path, project_config=config)
-    monkeypatch.setattr(service, "_readiness_state", lambda *_: {"project_mode": "existing_project", "lifecycle": "ready"})
-    request = dict(project_key="DEMO", root=source, text="请委派 Research 读取 README。", message_id="acp-assignment")
+    service = TaskAssistantService(workspace, project_config=config)
+    store = TaskAssistantSessionStore(workspace, "DEMO")
+    request = dict(project_key="DEMO", root=source, text="让 Planner 拆解第一版需求。", message_id="acp-assignment")
     try:
         session = service.send_message(**request)["session"]
         receipt = session["manager_app_server"]["requests"]["acp-assignment"]["result"]
         task, = LocalTaskStore(source, "DEMO").list_tasks()
         queued, = session["queued_task_proposals"]
         assert queued["project_task_id"] == receipt["text"] == task["id"]
-        assert task["description"] == request["text"] and not queued["confirmed"]
+        assert task["description"] == request["text"] and queued["confirmed"]
         assert receipt["manager_execution"]["adapter"] == "codebuddy-acp"
-        assert not WorkerJobStore(source).list_jobs()
-        assert service.send_message(**request)["session"]["queued_task_proposals"] == [queued]
+        assert not session.get("project_continuation") and not session.get("proposed_task")
+        settled = _wait_for_batch(store, queued["run_id"])
+        batch = settled["project_task_batches"][queued["run_id"]]
+        assert settled["manager_app_server"]["tool_receipts"][batch["manager_operation_id"]]["result"]["run_id"] == queued["run_id"]
+        job, = WorkerJobStore(source).list_jobs()
+        assert job["role"] == "planner"
+        assert service.send_message(**request)["session"]["queued_task_proposals"] == settled["queued_task_proposals"]
     finally:
         close_runtimes()
 
@@ -252,7 +281,7 @@ def assignment_git(monkeypatch):
     monkeypatch.setattr(dispatch_workspace, '_trusted_git_executable', fixture_executable)
 
 
-def test_manager_assignment_returns_isolated_research_output_once(tmp_path, monkeypatch, manager_protocol, assignment_git):
+def test_manager_dispatches_and_picks_follow_up_from_isolated_worker_result(tmp_path, monkeypatch, manager_protocol, assignment_git):
     source = repository(tmp_path / 'source')
     (source / 'README.md').write_text('Hello from the project. The intended audience is not specified.\n')
     monkeypatch.setattr('goodteam_os.workers.default_embedder', lambda: None)
@@ -271,12 +300,15 @@ if '--version' in sys.argv:
     print('assignment protocol fixture')
     raise SystemExit()
 prompt = sys.stdin.read()
-assert '这个项目是干嘛的' in prompt
 assert 'RESEARCH_ROLE_RUNTIME' in prompt
-assert 'Explain the product purpose from retained evidence.' in prompt
-assert 'README evidence; unresolved audience question.' in prompt
-assert 'Read repository only; do not implement.' in prompt
-assert 'Identify the greeting and remaining uncertainty.' in prompt
+if 'Find clues about the intended audience.' in prompt:
+    assert 'Resolve the audience question left open by the first report.' in prompt
+else:
+    assert '这个项目是干嘛的' in prompt
+    assert 'Explain the product purpose from retained evidence.' in prompt
+    assert 'README evidence; unresolved audience question.' in prompt
+    assert 'Read repository only; do not implement.' in prompt
+    assert 'Identify the greeting and remaining uncertainty.' in prompt
 assert sys.argv[sys.argv.index('--model') + 1] == 'research-role-fixture'
 assert Path('README.md').read_text() == 'Hello from the project. The intended audience is not specified.\\n'
 print(json.dumps({'type': 'item.completed', 'item': {'id': 'progress', 'type': 'agent_message',
@@ -302,23 +334,6 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cache
     monkeypatch.setattr(service, '_readiness_state', lambda *_: {'project_mode': 'existing_project', 'lifecycle': 'ready'})
     monkeypatch.setattr(service, 'session', lambda *_, **__: TaskAssistantSessionStore(tmp_path, 'DEMO').read())
     request = dict(project_key='DEMO', root=source, text='这个项目是干嘛的', message_id='research')
-    result = service.send_message(**request)
-    queued = result['session']['queued_task_proposals']
-    assert not result['session']['proposed_task']
-    assert len(queued) == len(LocalTaskStore(source, 'DEMO').list_tasks()) == 1
-    task = LocalTaskStore(source, 'DEMO').get_task(queued[0]['project_task_id'])
-    assert task['role'] == 'research' and task['execution_policy'] == 'read_only'
-    assert 'worker_id' not in task and 'worker_id' not in queued[0]['assignment']
-    assert task['description'] == queued[0]['exact_request'] == request['text']
-    assert task['delegation']['source_messages'] == [{'message_id': 'research', 'content': request['text']}]
-    assert not queued[0]['confirmed']
-    calls = manager_protocol.read_bytes()
-    service.send_message(**request)
-    assert manager_protocol.read_bytes() == calls
-    args = dict(workspace=tmp_path, project_key='DEMO', root=source, project_config=config,
-                proposal_ids=[queued[0]['id']], expected_revisions={queued[0]['id']: 1})
-    with pytest.raises(ValueError, match='Confirm'):
-        run_queued_iteration_batch(**args)
     from goodteam_os import dispatch
 
     created_jobs = []
@@ -332,28 +347,37 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cache
         created_jobs.append(actual['id'])
         return actual
     monkeypatch.setattr(dispatch, '_create_track_job', observe_creation)
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        running = executor.submit(run_queued_iteration_batch, **args, confirmed=True)
-        try:
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                if running.done():
-                    pytest.fail(f'Batch ended before native progress: {running.result()}')
-                jobs = WorkerJobStore(source).list_jobs()
-                if jobs and WorkerJobStore(source).native_events(jobs[0]['id'])['events']:
-                    break
-                time.sleep(0.02)
-            else:
-                pytest.fail('Native Worker progress did not arrive while the batch was running.')
-            additional = service.send_message(project_key='DEMO', root=source,
-                text='结果请标明受众仍待确认。', message_id='additional')
-            assert additional['session']['assistant_requests']['additional']['status'] == 'succeeded'
-            assert not running.done()
-        finally:
-            release.touch()
-        result = running.result(timeout=10)
-    assert result['status'] == 'review', result
-    job = result['report']['jobs'][0]
+    store = TaskAssistantSessionStore(tmp_path, 'DEMO')
+    try:
+        session = service.send_message(**request)['session']
+        queued, = session['queued_task_proposals']
+        assert not session['proposed_task'] and not session.get('project_continuation')
+        assert queued['confirmed'] and queued['run_id']
+        task, = LocalTaskStore(source, 'DEMO').list_tasks()
+        assert task['id'] == queued['project_task_id']
+        assert task['role'] == 'research' and task['execution_policy'] == 'read_only'
+        assert 'worker_id' not in task and 'worker_id' not in queued['assignment']
+        assert task['description'] == queued['exact_request'] == request['text']
+        assert task['delegation']['source_messages'] == [{'message_id': 'research', 'content': request['text']}]
+        calls = manager_protocol.read_bytes()
+        service.send_message(**request)
+        assert manager_protocol.read_bytes() == calls
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            jobs = WorkerJobStore(source).list_jobs()
+            if jobs and WorkerJobStore(source).native_events(jobs[0]['id'])['events']:
+                break
+            time.sleep(0.02)
+        else:
+            pytest.fail('Native Worker progress did not arrive while the batch was running.')
+        additional = service.send_message(project_key='DEMO', root=source,
+            text='结果请标明受众仍待确认。', message_id='additional')
+        assert additional['session']['assistant_requests']['additional']['status'] == 'succeeded'
+    finally:
+        release.touch()
+    settled = _wait_for_batch(store, queued['run_id'])
+    report = iteration_batch_report(workspace=tmp_path, project_key='DEMO', root=source, run_id=queued['run_id'])
+    job, = report['jobs']
     assert job['role'] == 'research' and job['write_scope_verified']
     assert created_jobs == [job['job_id']]
     persisted = WorkerJobStore(source).list_jobs()[0]
@@ -361,22 +385,23 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cache
     from goodteam_os.tasks import project_task_intent
     assert project_task_intent(task)['delegation'] == task['delegation']
     assert persisted['role'] == 'research'
-    timeline = TaskAssistantSessionStore(tmp_path, 'DEMO').read()['timeline']
+    timeline = settled['timeline']
     replies = [item for item in timeline if item['message_id'].startswith('batch-result:')]
     assert len(replies) == 1
     assert 'Observed greeting in README' in replies[0]['content']
     assert 'independent review' in replies[0]['content']
     returned = replies[0]['details']['source_evidence']['worker_results'][0]
     assert returned['job_id'] == job['job_id'] and 'worker_id' not in returned
-    run_queued_iteration_batch(**args, confirmed=True)
-    assert TaskAssistantSessionStore(tmp_path, 'DEMO').read()['timeline'] == timeline
     assert LocalTaskStore(source, 'DEMO').get_task(task['id'])['status'] == 'review'
     checked = service.send_message(project_key='DEMO', root=source,
         text='请检查真实成果并说明下一步。', message_id='check-result')['session']
     assert checked['assistant_requests']['check-result']['status'] == 'succeeded'
-    assert any('下一步需要独立审查，尚未验收' in item.get('content', '') for item in checked['timeline'])
+    assert any('已派发后续研究任务' in item.get('content', '') for item in checked['timeline'])
+    first, follow_up = checked['queued_task_proposals']
+    assert first['run_id'] != follow_up['run_id'] and follow_up['confirmed']
+    _wait_for_batch(store, follow_up['run_id'])
     requests = [json.loads(line) for line in manager_protocol.read_text().splitlines()]
     assert [item['method'] for item in requests if item.get('method') in {'thread/start', 'thread/resume'}] == [
         'thread/start', 'thread/resume', 'thread/resume']
     assert len([item for item in requests if item.get('method') == 'turn/start']) == 3
-    assert len(WorkerJobStore(source).list_jobs()) == 1  # Manager creates no Worker job.
+    assert len(WorkerJobStore(source).list_jobs()) == len(created_jobs) == 2

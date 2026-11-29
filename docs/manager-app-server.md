@@ -30,20 +30,20 @@ Worker progress and results are read by job or batch when needed. A standalone
 assignment binds its current user message automatically. For a requirement
 spanning messages the Manager selects the exact originals from the intake view.
 
-The Manager can query the project and Workers, queue a concrete Role assignment,
-read its actual result, advance an existing authorized continuation, ask a
-bounded Worker follow-up, stop a supported Worker, and prepare a Team change.
+The Manager can query the project and Workers, dispatch a concrete Role assignment,
+read its result, ask a bounded Worker follow-up, stop a supported Worker, and
+prepare a Team change.
 Tool results return to the same Agent loop. Ordinary conversation is plain text;
 it no longer depends on an entire classification JSON response or a temporary
 Manager WorkerJob/result.md pair. Structured Goal and planning judgments retain
 their own bounded output contracts because their consumers validate that data.
 
-New delegation returns the existing task ID and proposal ID. It preserves the
-original user messages, purpose, scope and acceptance criteria. Queued work uses
-the existing confirmation/authorization and `run_queued_iteration_batch` path.
-An active project continuation can advance already authorized work without a
-new per-task decision. The dispatch context tells the Worker that the queue has already authorized execution. The exact user request remains attached for provenance. A GoodTeam tool cannot create that authorization, accept its own
-result or grant review, merge or deployment permissions.
+The Manager decides when to dispatch from project chat. Delegation preserves the
+original user messages, purpose, scope and acceptance criteria, then submits the
+assignment through `run_queued_iteration_batch`. The receipt includes the task,
+proposal and batch IDs. GoodTeam binds the batch to that decision and runs the
+configured Worker in isolation. Project continuation processes its existing
+authorized batches in the background.
 
 ## Runtime and configuration
 
@@ -146,8 +146,8 @@ provider behavior.
 The product acceptance scenario remains:
 
 1. Discuss and refine a requirement in the project conversation.
-2. Delegate a real task to another Role through the task queue and existing
-   authorization.
+2. Have the Manager choose and dispatch a real task to another Role through the
+   task queue. Observe the Worker start from the delegation alone.
 3. While the Worker is running, send a new user requirement and receive an
    informative Manager reply before the background judgment finishes.
 4. Observe real progress/blocker/result reports, with a single Manager response

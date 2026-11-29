@@ -17,7 +17,7 @@ import { ProjectPreparationAttention } from './TaskAttention';
 import AssistantControls from './AssistantControls';
 import AssistantPendingReply from './AssistantPendingReply';
 import ConversationComposer from './ConversationComposer';
-import TaskDraftControls, { ProjectModeControl } from './TaskDraftControls';
+import TaskDraftControls from './TaskDraftControls';
 import ProjectIterationSuggestion from './ProjectIterationSuggestion';
 import ProjectContinuationControls from './ProjectContinuationControls';
 import ProjectQuestionBoard from './ProjectQuestionBoard';
@@ -186,14 +186,10 @@ export default function ProjectConversation({
               projectKey={projectKey}
               t={t}
             />
-            {attention?.kind === 'project_mode' && !mission?.read_only ? (
-              <ProjectModeControl busy={busy} onAction={onAssistantAction} t={t} />
-            ) : null}
             <TaskDraftControls
               key={`${proposedTask?.id}:${proposedTask?.revision}`}
               draft={proposedTask}
               busy={busy || assistantBusy || Object.values(assistantState?.assistant_requests || {}).some((request) => request.status === 'running')}
-              modeRequired={attention?.kind === 'project_mode'}
               resumeReady={attention?.kind === 'task_start_resume'}
               readOnly={mission?.read_only}
               onAction={onAssistantAction}

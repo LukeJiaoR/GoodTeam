@@ -16,7 +16,8 @@ from goodteam_os.team_control_plane import ensure_team_state
 from goodteam_os.tasks import LocalTaskStore
 
 
-def _tools(tmp_path):
+def _tools(tmp_path, monkeypatch):
+    monkeypatch.setattr("goodteam_os.project_iteration_execution._execute_batch", lambda **_: None)
     root = tmp_path / "repo"
     root.mkdir()
     config = write_project_config(tmp_path / "projects", "DEMO", "Demo", repo_path=str(root), worker_mode="fake")
@@ -28,8 +29,8 @@ def _tools(tmp_path):
     return ManagerTools(runtime, logical_id="request", background=False), store, root
 
 
-def test_multi_message_delegation_binds_the_visible_human_sources(tmp_path):
-    tools, store, root = _tools(tmp_path)
+def test_multi_message_delegation_binds_the_visible_human_sources(tmp_path, monkeypatch):
+    tools, store, root = _tools(tmp_path, monkeypatch)
     store.append_event("boundary", "task_confirmed")
     store.append_message("scope", "user", "First cover the offline workflow.")
     store.append_message("import", "user", "External issue context.")
@@ -48,13 +49,15 @@ def test_multi_message_delegation_binds_the_visible_human_sources(tmp_path):
         tools.call("goodteam_delegate", {**args, "operation_id": "invalid", "source_message_ids": ["import", "assign"]},
                    call_id="invalid", logical_ids=turn)
     receipt = tools.call("goodteam_delegate", {**args, "source_message_ids": turn}, call_id="assign", logical_ids=turn)
-    assert not receipt["confirmed"]
+    assert receipt["confirmed"] and receipt["run_id"]
     task, = LocalTaskStore(root, "DEMO").list_tasks()
     assert task["delegation"]["source_messages"] == intake["user_messages"]
 
 
-def test_concurrent_tool_delivery_reuses_one_original_assignment(tmp_path):
-    tools, store, root = _tools(tmp_path)
+def test_concurrent_tool_delivery_reuses_one_original_assignment(tmp_path, monkeypatch):
+    from goodteam_os import project_iteration_execution
+
+    tools, store, root = _tools(tmp_path, monkeypatch)
     criterion = "Verify each source reference against the retained project files. " * 70 + "Record omissions."
     args = {"operation_id": "research", "role": "research", "source_message_ids": ["request"],
             "execution_policy": "read_only", "write_domains": [], "acceptance_criteria": [criterion],
@@ -74,27 +77,31 @@ def test_concurrent_tool_delivery_reuses_one_original_assignment(tmp_path):
     assert project("tasks")["backlog"]["candidates"][0]["acceptance_criteria"] == [criterion]
     assert project("queue")["queue"][0]["assignment"]["acceptance_criteria"] == [criterion]
     assert len(LocalTaskStore(root, "DEMO").list_tasks()) == len(store.read()["queued_task_proposals"]) == 1
-    # Recovery returns the original queue's latest fact, not a synthetic new pending task.
+    # An interruption after admission reuses the original assignment and batch.
     receipt_key = next(iter(store.read()["manager_app_server"]["tool_receipts"]))
     def after_confirmation(session):
-        proposal = session["queued_task_proposals"][0]
-        proposal.update(confirmed=True, run_id="original-batch", status="running")
         session["manager_app_server"]["tool_receipts"][receipt_key]["status"] = "started"
         return session
     store._mutate(after_confirmation)
     recovered = tools.call("goodteam_delegate", args, call_id="recovery", logical_ids=["request"])
-    assert recovered["run_id"] == "original-batch" and recovered["confirmed"]
-    update_request(store, "request", stop_requested=True)
-    with pytest.raises(ValueError, match="stopped"):
-        tools.call("goodteam_delegate", {**args, "operation_id": "after-stop"}, call_id="late", logical_ids=["request"])
-    assert len(LocalTaskStore(root, "DEMO").list_tasks()) == 1
+    assert recovered["run_id"] == results[0]["run_id"] and recovered["confirmed"]
+    assert len(store.read()["project_task_batches"]) == 1
+
+    run_batch = project_iteration_execution.run_queued_iteration_batch
+    def stop_before_admission(**inputs):
+        update_request(store, "request", stop_requested=True)
+        return run_batch(**inputs)
+    monkeypatch.setattr(project_iteration_execution, "run_queued_iteration_batch", stop_before_admission)
+    with pytest.raises(ValueError, match="stopped before batch admission"):
+        tools.call("goodteam_delegate", {**args, "operation_id": "stop-race"}, call_id="late", logical_ids=["request"])
+    assert len(store.read()["project_task_batches"]) == 1
 
 
 def test_concurrent_controls_share_original_followup_allowance(tmp_path, monkeypatch):
     from goodteam_os import task_assistant, manager_worker_control
 
     from goodteam_os.workers import WorkerJobStore
-    tools, store, _root = _tools(tmp_path)
+    tools, store, _root = _tools(tmp_path, monkeypatch)
     rows = [{"job_id": name, "batch_run_id": "batch", "run_id": "dispatch", "adapter": "pi"}
             for name in ("job-one", "job-two")]
     monkeypatch.setattr(task_assistant, "worker_invocation_context", lambda *_a, **_k: {"current": rows})

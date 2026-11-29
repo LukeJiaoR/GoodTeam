@@ -32,7 +32,7 @@ ProjectQuestionBoard.test.jsx: 项目问题板检查。
 ProjectUnderstandingReply.jsx: 项目初步检查结果与覆盖范围。
 TaskAttention.jsx: 任务准备输入与确认。
 TaskDelegationSummary.jsx: 任务委派范围与验收摘要。
-TaskDraftControls.jsx: 项目模式与任务草稿操作。
+TaskDraftControls.jsx: 任务草稿操作。
 TaskDraftControls.test.jsx: 任务草稿操作检查。
 TaskNavigation.jsx: 选择及编辑待确认的任务队列。
 TaskNavigation.test.jsx: 任务导航检查。
