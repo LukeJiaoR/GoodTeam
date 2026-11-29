@@ -2523,9 +2523,6 @@ class WorkerJobStore:
             raise ValueError(f"Worker job {job_id} is not a persistent-session backend")
         return job_root, job
 
-    def _memory_citations_from_pickup_packet(self, job_root: Path) -> list[str]:
-        return list(self._validated_worker_memory(job_root).citations)
-
     def _attach_sandbox_context(
         self,
         job_root: Path,

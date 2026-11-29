@@ -877,10 +877,6 @@ Role: `{role_key}`
 - Move stable facts upward from short-term to mid-term or long-term when they stop being temporary.
 """
 
-    @serialized_role
-    def _append_event_to_memory(self, role_key: str, event: dict[str, str]) -> None:
-        self._repair_memory_projection(role_key, [event])
-
     def _repair_memory_projection(self, role_key: str, events: list[dict[str, str]]) -> None:
         # Batch replay once per horizon, rather than rewrite the entire markdown
         # for every WAL event. The lock is owned by append/rebuild callers.
@@ -1039,10 +1035,6 @@ Role: `{role_key}`
 
     def _read_events(self, role_key: str) -> list[dict[str, str]]:
         return self._wal_snapshot(role_key)[0]
-
-    def _wal_integrity(self, role_key: str, *, events=None) -> tuple[int, str]:
-        snapshot, digest, _ = self._wal_snapshot(role_key)
-        return len(snapshot), digest
 
     def _projection_matches_wal(self, role_key: str, index: dict[str, object]) -> bool:
         events, digest, _ = self._wal_snapshot(role_key)
