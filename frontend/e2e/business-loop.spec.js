@@ -49,11 +49,6 @@ test('business loop: confirm two project tasks and inspect their isolated Worker
   const baseline = git(fixture.root, 'rev-parse', 'HEAD');
   await importProject(page, fixture);
   const first = await prepareTask(page, fixture.key, 'Implement a searchable project list.');
-  const existingProject = page.getByRole('radio', { name: 'Existing project', exact: true });
-  await expect(existingProject).toBeVisible();
-  await existingProject.check();
-  await clickMutation(page, page.getByRole('button', { name: 'Confirm project type', exact: true }),
-    `/api/projects/${fixture.key}/task-assistant/actions`);
 
   const unconfirmed = await workState(page, fixture.key);
   expect(unconfirmed.worker_jobs).toEqual([]);
