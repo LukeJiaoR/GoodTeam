@@ -5,19 +5,18 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from threading import Lock
 
-PROVIDERS = ("agy", "claude", "codebuddy", "codex", "gemini", "opencode", "pi")
+from goodteam_os.workers import AGENT_CATALOG_ALIASES, _discover_agent
+
+PROVIDERS = tuple(sorted(set(AGENT_CATALOG_ALIASES.values())))
 _pool = ThreadPoolExecutor(max_workers=len(PROVIDERS), thread_name_prefix="model-discovery")
 _lock = Lock()
 _pending: dict[str, Future] = {}
 
 
 def _probe(provider):
-    from goodteam_os.workers import _discover_installed_agents
-
-    result = _discover_installed_agents(provider)
-    for agent in result:
-        agent["observed_at"] = datetime.now(UTC).isoformat()
-    return result
+    agent = _discover_agent(provider)
+    agent["observed_at"] = datetime.now(UTC).isoformat()
+    return agent
 
 
 def _release(provider, future):
@@ -27,7 +26,7 @@ def _release(provider, future):
 
 
 def _canonical_provider(provider):
-    return {"anthropic": "claude", "antigravity": "agy", "pi-rpc": "pi"}.get(provider, provider)
+    return AGENT_CATALOG_ALIASES.get(provider, provider)
 
 
 def discover(provider=""):
@@ -49,7 +48,7 @@ def discover(provider=""):
         if created:
             future.add_done_callback(lambda done, key=name: _release(key, done))
         futures.append(future)
-    return deepcopy([agent for future in futures for agent in future.result()])
+    return deepcopy([future.result() for future in futures])
 
 
 def validate_runtime_choice(runtime, previous=None, *, catalogs=None):
