@@ -1,5 +1,5 @@
 """[INPUT]: 本地 Worker 作业、隔离工作区、运行配置和任务锁。
-[OUTPUT]: WorkerJobStore、CLI 与会话执行入口，校验 Git 或只读目录工作区。
+[OUTPUT]: WorkerJobStore、CLI 与会话执行入口，以及已注册后端的模型目录。
 [POS]: 列出已发布作业，调用原生运行器，结束心跳后记录终态。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -857,6 +857,11 @@ CLI_BACKENDS: dict[str, CliBackendSpec] = {
     "agy": AGY_BACKEND,
     "antigravity": AGY_BACKEND,
     "opencode": OPENCODE_BACKEND,
+}
+
+AGENT_CATALOG_ALIASES = {
+    **{alias: spec.which_name for alias, spec in CLI_BACKENDS.items()},
+    **{alias: spec.name for alias, spec in SESSION_BACKENDS.items()},
 }
 
 PROVIDER_BY_ADAPTER = {
@@ -3735,32 +3740,16 @@ def worker_backend_doctor(mode: str) -> dict[str, Any]:
                 "hint": _codex_auth_hint(available, auth_env, auth_file_present),
             }
         )
-    elif spec.which_name == "claude":
-        auth_present = any(auth_env.values())
-        # The claude CLI can also run from a `claude login` session we can't
-        # detect here, so the binary being present is the hard requirement.
-        report.update(
-            {
-                "auth_present": auth_present,
-                "ready": available,
-                "hint": _claude_auth_hint(available, auth_present),
-            }
-        )
-    elif spec.which_name == "codebuddy":
-        auth_present = any(auth_env.values())
-        hint = _generic_cli_hint(spec, available, auth_present)
-        if available and not auth_present:
-            hint = "Uses the CodeBuddy CLI login. Run codebuddy as the GoodTeam service user to sign in."
-        report.update(auth_present=auth_present, ready=available, hint=hint)
+        return report
+    auth_present = any(auth_env.values())
+    if spec.which_name == "claude":
+        # Claude can also use a CLI login session we cannot detect here.
+        hint = _claude_auth_hint(available, auth_present)
+    elif spec.which_name == "codebuddy" and available and not auth_present:
+        hint = "Uses the CodeBuddy CLI login. Run codebuddy as the GoodTeam service user to sign in."
     else:
-        auth_present = any(auth_env.values())
-        report.update(
-            {
-                "auth_present": auth_present,
-                "ready": available,
-                "hint": _generic_cli_hint(spec, available, auth_present),
-            }
-        )
+        hint = _generic_cli_hint(spec, available, auth_present)
+    report.update(auth_present=auth_present, ready=available, hint=hint)
     return report
 
 
@@ -3948,109 +3937,19 @@ def _redacted_command_shape(spec: CliBackendSpec) -> list[str]:
     return shapes.get(spec.which_name, [spec.which_name, "<redacted-arguments>"])
 
 
-def _discover_installed_agents(provider: str = "") -> list[dict[str, Any]]:
-    """Discover distinct CLI backends registered in CLI_BACKENDS.
-
-    Alias keys are collapsed into one canonical backend entry and reported with
-    their alias list.
-    """
-    aliases_by_spec: dict[int, list[str]] = {}
-    spec_by_id: dict[int, CliBackendSpec] = {}
-    for backend_key, spec in CLI_BACKENDS.items():
-        spec_id = id(spec)
-        spec_by_id.setdefault(spec_id, spec)
-        aliases_by_spec.setdefault(spec_id, []).append(backend_key)
-
-    discovered: list[dict[str, Any]] = []
-    canonical_by_spec: dict[int, str] = {}
-    for spec_id, keys in aliases_by_spec.items():
-        spec = spec_by_id[spec_id]
-        canonical_by_spec[spec_id] = spec.which_name if spec.which_name in keys else spec.name
-
-    for spec_id in sorted(aliases_by_spec, key=lambda value: canonical_by_spec[value]):
-        spec = spec_by_id[spec_id]
-        aliases = sorted(aliases_by_spec[spec_id])
-        canonical = canonical_by_spec[spec_id]
-        if provider and provider not in aliases:
-            continue
-        report = worker_backend_doctor(canonical)
-        # Always query the installed agent. A failed probe must not masquerade
-        # as a successful catalog using bundled or previously returned names.
-        models: tuple[str, ...] = ()
-        models_source = "unavailable" if spec.which_name in {"codex", "codebuddy", "agy", "opencode"} else "unsupported"
-        model_capabilities: dict[str, dict[str, Any]] = {}
-        connection = ProviderStore().active() if canonical == "codex" else None
-        model_default = (connection or {}).get("model") or spec.model_default
-        if spec.which_name == "claude" and report.get("available"):
-            # Claude Code does not expose a stable non-interactive model-list
-            # command. Its documented aliases and current full model names are
-            # safe to offer once the CLI itself is present; dispatch still lets
-            # Claude validate the selected model at runtime.
-            models = spec.models
-            models_source = "static"
-        elif spec.which_name == "codex" and report.get("available"):
-            if connection:
-                from goodteam_os.providers import fetch_models
-                try:
-                    live_models = {name: {} for name in fetch_models(connection)["models"]}
-                except ProviderError as exc:
-                    live_models = None
-                    report["hint"] = str(exc)
-            else:
-                live_models = _query_codex_models(str(report.get("command_path", "")))
-            if live_models:
-                models = tuple(live_models)
-                model_capabilities = live_models
-                models_source = "live"
-        elif spec.which_name == "codebuddy" and report.get("available"):
-            from goodteam_os.codebuddy_manager import query_codebuddy_models
-
-            catalog = query_codebuddy_models(str(report["command_path"]))
-            if catalog:
-                model_capabilities, model_default = catalog
-                models = tuple(model_capabilities)
-                models_source = "live"
-                report["hint"] = "CodeBuddy CLI returned its model list."
-            else:
-                report["hint"] = "CodeBuddy CLI did not return a model list. Check the CLI login and try again."
-        elif spec.which_name == "agy" and report.get("available"):
-            live_models = _query_agy_models(str(report.get("command_path", "")))
-            if live_models:
-                models = live_models
-                models_source = "live"
-        elif spec.which_name == "opencode" and report.get("available"):
-            live_models = _query_opencode_models(str(report.get("command_path", "")))
-            if live_models:
-                models = live_models
-                models_source = "live"
-        discovered.append(
-            {
-                "backend": canonical,
-                "aliases": aliases,
-                "available": bool(report.get("available", False)),
-                "ready": bool(report.get("ready", False)),
-                "command": str(report.get("command", "")),
-                "command_path": str(report.get("command_path", "")),
-                "hint": str(report.get("hint", "")),
-                "models": list(dict.fromkeys(models)),
-                "models_source": models_source,
-                "model_default": model_default,
-                "model_capabilities": model_capabilities,
-                "reasoning_depths": [] if connection else list(BACKEND_REASONING_DEPTHS.get(canonical, ())),
-            }
-        )
-    if provider and provider not in {"pi", "pi-rpc"}:
-        return discovered
-    pi_report = worker_backend_doctor("pi")
-    discovered.append(
-        {
-            "backend": "pi",
-            "aliases": ["pi", "pi-rpc"],
-            "available": bool(pi_report.get("available")),
-            "ready": bool(pi_report.get("ready")),
+def _discover_agent(canonical: str) -> dict[str, Any]:
+    """Observe one canonical agent; the discovery scheduler owns fan-out."""
+    report = worker_backend_doctor(canonical)
+    aliases = sorted(alias for alias, name in AGENT_CATALOG_ALIASES.items() if name == canonical)
+    if canonical == "pi":
+        return {
+            "backend": canonical,
+            "aliases": aliases,
+            "available": bool(report.get("available")),
+            "ready": bool(report.get("ready")),
             "command": "pi",
-            "command_path": str(pi_report.get("command_path") or ""),
-            "hint": str(pi_report.get("hint") or ""),
+            "command_path": str(report.get("command_path") or ""),
+            "hint": str(report.get("hint") or ""),
             "models": [],
             "models_source": "unsupported",
             "model_default": "auto",
@@ -4058,8 +3957,58 @@ def _discover_installed_agents(provider: str = "") -> list[dict[str, Any]]:
             "runtime_kind": "persistent_session",
             "capabilities": list(capabilities_dict()),
         }
-    )
-    return sorted(discovered, key=lambda item: str(item["backend"]))
+    spec = CLI_BACKENDS[canonical]
+    models: tuple[str, ...] = ()
+    models_source = "unavailable" if canonical in {"codex", "codebuddy", "agy", "opencode"} else "unsupported"
+    model_capabilities: dict[str, dict[str, Any]] = {}
+    connection = ProviderStore().active() if canonical == "codex" else None
+    model_default = (connection or {}).get("model") or spec.model_default
+    if report.get("available"):
+        command_path = str(report.get("command_path", ""))
+        if canonical == "claude":
+            # Claude has no stable non-interactive model-list command.
+            models, models_source = spec.models, "static"
+        elif canonical == "codex":
+            if connection:
+                from goodteam_os.providers import fetch_models
+
+                try:
+                    live_models = {name: {} for name in fetch_models(connection)["models"]}
+                except ProviderError as exc:
+                    live_models = None
+                    report["hint"] = str(exc)
+            else:
+                live_models = _query_codex_models(command_path)
+            if live_models:
+                models, models_source, model_capabilities = tuple(live_models), "live", live_models
+        elif canonical == "codebuddy":
+            from goodteam_os.codebuddy_manager import query_codebuddy_models
+
+            catalog = query_codebuddy_models(str(report["command_path"]))
+            if catalog:
+                model_capabilities, model_default = catalog
+                models, models_source = tuple(model_capabilities), "live"
+                report["hint"] = "CodeBuddy CLI returned its model list."
+            else:
+                report["hint"] = "CodeBuddy CLI did not return a model list. Check the CLI login and try again."
+        elif canonical in {"agy", "opencode"}:
+            query_models = _query_agy_models if canonical == "agy" else _query_opencode_models
+            if names := query_models(command_path):
+                models, models_source = names, "live"
+    return {
+        "backend": canonical,
+        "aliases": aliases,
+        "available": bool(report.get("available", False)),
+        "ready": bool(report.get("ready", False)),
+        "command": str(report.get("command", "")),
+        "command_path": str(report.get("command_path", "")),
+        "hint": str(report.get("hint", "")),
+        "models": list(dict.fromkeys(models)),
+        "models_source": models_source,
+        "model_default": model_default,
+        "model_capabilities": model_capabilities,
+        "reasoning_depths": [] if connection else list(BACKEND_REASONING_DEPTHS.get(canonical, ())),
+    }
 
 
 def discover_installed_agents(provider: str = "") -> list[dict[str, Any]]:
