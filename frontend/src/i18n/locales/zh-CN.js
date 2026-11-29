@@ -1301,7 +1301,6 @@ export const zhCN = {
   'work.plan.approval.rejectedState': '该阶段已被拒绝。',
   'work.plan.approval.pendingState': '尚未流转到该审批门（需按工作流顺序推进）。',
   'work.errors.runNotFound': '当前项目历史投影中没有运行 {{runId}}。',
-  'review.recommendation.reason.clean': '当前审批没有记录专属于本决策的阻塞信号。',
   'knowledge.title': '知识',
   'knowledge.description': '项目理解、源码索引、产物、文档和持久记忆。',
   'knowledge.views.label': '知识视图',

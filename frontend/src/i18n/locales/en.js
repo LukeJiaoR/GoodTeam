@@ -1301,7 +1301,6 @@ export const en = {
   'work.plan.approval.rejectedState': 'This stage was rejected.',
   'work.plan.approval.pendingState': 'Waiting for prior workflow stages to complete before approval opens.',
   'work.errors.runNotFound': 'Run {{runId}} is not available in this project’s current history projection.',
-  'review.recommendation.reason.clean': 'No approval-specific blocking signal is recorded.',
   'knowledge.title': 'Knowledge',
   'knowledge.description': 'Project understanding, source indexes, artifacts, documentation, and durable memory.',
   'knowledge.views.label': 'Knowledge views',

@@ -23,10 +23,3 @@ export function reviewGateName(gate, t) {
   const value = t(key);
   return value !== key ? value : String(gate).toUpperCase();
 }
-
-export function recommendationReasonText(reason, t) {
-  if (!reason) return '';
-  if (typeof reason === 'string') return reason;
-  if (reason.kind === 'clean') return t('review.recommendation.reason.clean');
-  return reason.text || reason.kind || '';
-}
