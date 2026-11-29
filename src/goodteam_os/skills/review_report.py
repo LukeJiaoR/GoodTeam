@@ -63,24 +63,31 @@ def _evidence_ids(value: object, known: set[str], field: str, *, required: bool)
     return list(ids)
 
 
+def _review_object(entries):
+    result = {}
+    for key, value in entries:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def _reject_review_constant(_value):
+    raise ValueError("nonfinite value")
+
+
+def decode_turn_json(data: str | bytes) -> Any:
+    """Reject duplicate keys and nonfinite JSON tokens before protocol validation."""
+    return json.loads(data, object_pairs_hook=_review_object, parse_constant=_reject_review_constant)
+
+
 def decode_report(data: bytes) -> dict:
     """Do not repair Markdown fences, missing keys, nonfinite values or JSON."""
     if not isinstance(data, bytes) or not data or len(data) > MAX_REPORT_BYTES:
         _error("review_report_size", "The final report must be nonempty and within its byte limit.")
 
-    def pairs(entries):
-        result = {}
-        for key, value in entries:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
-    def constant(_value):
-        raise ValueError("nonfinite value")
-
     try:
-        value = json.loads(data.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+        value = decode_turn_json(data.decode("utf-8"))
         canonical_json(value).encode("utf-8")
     except (UnicodeError, ValueError, TypeError, RecursionError) as exc:
         raise SkillError("review_report_json", "The final report must be one finite, duplicate-free UTF-8 JSON object.") from exc
