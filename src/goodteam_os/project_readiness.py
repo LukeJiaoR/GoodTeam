@@ -7,6 +7,7 @@ import logging
 import os
 import secrets
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -220,41 +221,33 @@ class ProjectReadinessStore:
         """
 
         key = normalize_project_key(project_key)
+
+        def apply(readiness):
+            if readiness_validator is not None:
+                readiness_validator(readiness)
+            updated = transform(copy.deepcopy(readiness))
+            if not isinstance(updated, dict):
+                raise ValueError("readiness transform must return a JSON object")
+            return updated
+
         if database_configured():
-            with state_documents.document_lock(self._path(key)):
-                readiness = self.read(key)
-                if readiness is None:
-                    raise ValueError(f"No readiness found for project: {key}")
-                if readiness_validator is not None:
-                    readiness_validator(readiness)
-                updated = transform(copy.deepcopy(readiness))
-                if not isinstance(updated, dict):
-                    raise ValueError("readiness transform must return a JSON object")
-                self._write(key, updated)
-                return updated
-        if self.workspace_fd is not None:
-            return self._mutate_anchored(
-                key,
-                transform,
-                readiness_validator=readiness_validator,
-            )
-        readiness = self.read(key)
-        if readiness is None:
-            raise ValueError(f"No readiness found for project: {key}")
-        if readiness_validator is not None:
-            readiness_validator(readiness)
-        updated = transform(copy.deepcopy(readiness))
-        if not isinstance(updated, dict):
-            raise ValueError("readiness transform must return a JSON object")
-        self._write(key, updated)
-        return updated
+            lock = state_documents.document_lock(self._path(key))
+        elif self.workspace_fd is not None:
+            return self._mutate_anchored(key, apply)
+        else:
+            lock = nullcontext()
+        with lock:
+            readiness = self.read(key)
+            if readiness is None:
+                raise ValueError(f"No readiness found for project: {key}")
+            updated = apply(readiness)
+            self._write(key, updated)
+            return updated
 
     def _mutate_anchored(
         self,
         key: str,
         transform: Callable[[dict[str, object]], dict[str, object]],
-        *,
-        readiness_validator: Callable[[dict[str, object]], None] | None,
     ) -> dict[str, object]:
         descriptors = self._open_project_directory_chain(key, create=False)
         if descriptors is None:
@@ -265,11 +258,7 @@ class ProjectReadinessStore:
                 key,
                 descriptors,
             )
-            if readiness_validator is not None:
-                readiness_validator(readiness)
-            updated = transform(copy.deepcopy(readiness))
-            if not isinstance(updated, dict):
-                raise ValueError("readiness transform must return a JSON object")
+            updated = transform(readiness)
             self._write_anchored(
                 key,
                 updated,

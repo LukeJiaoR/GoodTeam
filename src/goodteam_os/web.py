@@ -2124,31 +2124,7 @@ def handle_project_api_get(
         key = _decode_project_api_key(artifact_match.group(1))
         step_id = _decode_readiness_step_id(artifact_match.group(2))
         key, _target, root = _project_target_and_root(workspace, key)
-        readiness = ProjectReadinessExecutor(workspace).status(key, root)
-        step = next(
-            (
-                value
-                for value in readiness.get("steps", [])
-                if isinstance(value, dict) and value.get("id") == step_id
-            ),
-            None,
-        )
-        if step is None:
-            raise ReadinessExecutionError(
-                "readiness_step_not_found",
-                f"Unknown readiness step: {step_id}",
-                details={"step_id": step_id},
-                recovery=["reload_project"],
-            )
-        refs = list(step.get("artifact_refs", []) or [])
-        if not refs:
-            raise ReadinessExecutionError(
-                "readiness_artifact_not_found",
-                "This readiness step has no artifact.",
-                details={"step_id": step_id},
-                recovery=["reload_project", "retry_readiness"],
-            )
-        return 200, ProjectReadinessExecutor(workspace).artifact(key, root, str(refs[-1]))
+        return 200, ProjectReadinessExecutor(workspace).step_artifact(key, root, step_id)
     return None
 
 

@@ -526,13 +526,6 @@ class ProjectReadinessExecutor:
                 }
             )
             if step_id == "new_project_init":
-                if not self._valid_new_inputs(values):
-                    raise ReadinessExecutionError(
-                        "readiness_input_invalid",
-                        "Project goal and brief are required.",
-                        details={"step_id": step_id},
-                        recovery=["complete_required_fields"],
-                    )
                 state["inputs"].update(values)
                 self._complete_new_plan_steps(state, execution_id, attempt, timestamp)
                 spawn_preflight = True
@@ -551,22 +544,8 @@ class ProjectReadinessExecutor:
                 execution["current_step_id"] = "constraints_confirmation"
                 state["lifecycle"] = "attention_required"
             elif step_id == "constraints_confirmation":
-                if values.get("confirmed") is not True:
-                    raise ReadinessExecutionError(
-                        "readiness_input_invalid",
-                        "Constraint confirmation is required.",
-                        details={"step_id": step_id},
-                        recovery=["confirm_constraints"],
-                    )
                 spawn_preflight = True
             elif step_id == "worker_preflight":
-                if values.get("confirmed") is not True:
-                    raise ReadinessExecutionError(
-                        "readiness_input_invalid",
-                        "Worker preflight uncertainty must be explicitly acknowledged.",
-                        details={"step_id": step_id},
-                        recovery=["confirm_worker_preflight"],
-                    )
                 execution.update(
                     {
                         "status": "complete",
@@ -709,6 +688,18 @@ class ProjectReadinessExecutor:
             return _advance_revision(state, timestamp)
 
         return mutate_project_readiness(self.workspace, key, root, transform)
+
+    def step_artifact(self, project_key: str, root: Path, step_id: str) -> dict[str, object]:
+        step = _find_step(self.status(project_key, root), step_id)
+        refs = list(step.get("artifact_refs", []) or [])
+        if not refs:
+            raise ReadinessExecutionError(
+                "readiness_artifact_not_found",
+                "This readiness step has no artifact.",
+                details={"step_id": step_id},
+                recovery=["reload_project", "retry_readiness"],
+            )
+        return self.artifact(project_key, root, str(refs[-1]))
 
     def artifact(
         self,

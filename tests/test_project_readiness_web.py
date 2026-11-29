@@ -140,6 +140,9 @@ def test_failed_preflight_can_retry_and_wait_for_confirmation(tmp_path):
     assert waiting["execution"]["attempt"] == 2 and step["completed_at"] is None
     assert step["input_requirements"]["message"] == step["error"]["message"] == "check manually"
     assert executor.artifact(key, root, step["artifact_refs"][0])["content"]["status"] == "warn"
+    with pytest.raises(web.ReadinessExecutionError, match="explicitly acknowledged"):
+        executor.submit_input(key, root, step["id"], {"confirmed": False}, background=False)
+    assert executor.status(key, root) == waiting
     ready = executor.submit_input(key, root, step["id"], {"confirmed": True}, background=False)
     assert ready["lifecycle"] == "ready" and ready["execution"]["current_step_id"] == ""
 
