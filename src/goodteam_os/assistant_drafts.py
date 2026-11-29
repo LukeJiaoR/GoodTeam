@@ -1,5 +1,5 @@
 """[INPUT]: 助手会话、原始任务卡和 Team 版本。
-[OUTPUT]: 编辑草稿并提交已确认任务批次。
+[OUTPUT]: 将草稿绑定到原始任务卡，并提交已确认批次。
 [POS]: 选中任务的确认与准备。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -152,6 +152,48 @@ def confirm_mode(service, store, *, root, mode):
         service.confirm_mode(service.workspace, store.project_key, root, mode)
 
 
+def _bind_draft_to_task(root, project_key, session, proposal):
+    from goodteam_os.project_iteration import normalize_write_domains
+    from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
+
+    text = str(proposal.get("exact_request") or "")
+    if not text.strip():
+        raise ValueError("A task request is required.")
+    assignment = proposal.get("assignment") or {}
+    reference = f"assistant-draft:{proposal['id']}:{proposal['revision']}"
+    fields = dict(title=text.strip().splitlines()[0], description=text,
+                  role=assignment.get("role", "planner"),
+                  execution_policy=assignment.get("execution_policy", "read_only"),
+                  acceptance_criteria=assignment.get("acceptance_criteria", []),
+                  dependencies=assignment.get("dependencies", []),
+                  external_refs=[reference])
+    for name in ("write_domains", "worker_id", "delegation", "web_search"):
+        if name in assignment:
+            fields[name] = assignment[name]
+    if fields.get("execution_policy") == "read_only" and fields.get("write_domains") == []:
+        fields.pop("write_domains")
+    if fields.get("write_domains") is not None:
+        domains = normalize_write_domains(fields["write_domains"])
+        if domains is None:
+            raise ValueError("The task assignment has invalid write domains.")
+        fields["write_domains"] = domains
+    if fields.get("delegation") and "source_messages" not in fields["delegation"]:
+        sources = {item.get("message_id"): item for item in session.get("timeline", [])}
+        fields["delegation"] = {**fields["delegation"], "source_messages": [
+            {"message_id": identifier, "content": sources[identifier]["content"]}
+            for identifier in proposal.get("source_message_ids", [])]}
+    tasks = LocalTaskStore(root, project_key)
+    matches = [task for task in tasks.list_tasks() if reference in task.get("external_refs", [])]
+    if len(matches) > 1:
+        raise ValueError("The original draft refers to multiple task cards.")
+    task = matches[0] if matches else tasks.create_task(**fields)
+    if any(task.get(name, "workspace_write" if name == "execution_policy" else
+                    [] if name in {"dependencies", "acceptance_criteria", "write_domains"} else None)
+           != value for name, value in fields.items() if name != "external_refs"):
+        raise ValueError("The draft differs from its original task card.")
+    return {**proposal, "project_task_id": task["id"], "project_task_digest": task_evidence_digest(task)}
+
+
 def start_selected_project_task(service, *, project_key, root, request):
     """A selected Role task uses the queue's existing batch, even when alone.
 
@@ -160,7 +202,6 @@ def start_selected_project_task(service, *, project_key, root, request):
     """
     from goodteam_os.assistant_queue import require_queued_project_task
     from goodteam_os.project_iteration_execution import run_queued_iteration_batch
-    from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
 
     store = TaskAssistantSessionStore(service.workspace, project_key)
     with conversation_lock(store):
@@ -169,78 +210,31 @@ def start_selected_project_task(service, *, project_key, root, request):
         proposal_id = str(request.get("proposal_id", ""))
         # Preparation submits an input against the selected draft, not a new
         # task. Keep its existing identity even when the UI omits proposal_id.
-        if request.get("action") == "continue_preparation" and not proposal_id:
+        preparing = request.get("action") == "continue_preparation"
+        if preparing and not proposal_id:
             proposal_id = str(proposal.get("id", ""))
         queued = next((item for item in session.get("queued_task_proposals", [])
                        if item.get("id") == proposal_id), None)
-        revision = request.get("expected_revision")
-        if request.get("action") == "continue_preparation":
-            revision = proposal.get("revision")
-        if (proposal.get("id") == proposal_id and proposal.get("project_task_id")
-                and (not queued or not queued.get("project_task_id"))):
-            if (type(revision) is not int or proposal.get("revision") != revision
-                    or proposal.get("status") == "cancelled" or proposal.get("pending_change")
-                    or proposal.get("needs_clarification")):
-                raise ValueError("Confirm the current task draft with no unresolved changes.")
-            # Recover queue publication, not a second card for an already bound
-            # draft. Its original digest remains the admission evidence.
-            queued = {**proposal, "status": "selected", "confirmed": False, "run_id": ""}
-            def restore_queue(current):
-                current["queued_task_proposals"] = [item for item in current.get("queued_task_proposals", [])
-                                                     if item["id"] != proposal_id] + [queued]
-                return current
-            store._mutate(restore_queue)
-        if not queued or not queued.get("project_task_id") or (
-                proposal.get("id") == proposal_id and not proposal.get("project_task_id")):
+        revision = proposal.get("revision") if preparing else request.get("expected_revision")
+        needs_card = not proposal.get("project_task_id")
+        if not queued or not queued.get("project_task_id") or (proposal.get("id") == proposal_id and needs_card):
             if (proposal.get("id") != proposal_id or type(revision) is not int
                     or proposal.get("revision") != revision or proposal.get("status") == "cancelled"
                     or proposal.get("pending_change") or proposal.get("needs_clarification")):
                 raise ValueError("Confirm the current task draft with no unresolved changes.")
-            text = str(proposal.get("exact_request") or "")
-            if not text.strip():
-                raise ValueError("A task request is required.")
-            assignment = proposal.get("assignment") or {}
-            reference = f"assistant-draft:{proposal_id}:{revision}"
-            fields = dict(title=text.strip().splitlines()[0], description=text,
-                          role=assignment.get("role", "planner"),
-                          execution_policy=assignment.get("execution_policy", "read_only"),
-                          acceptance_criteria=assignment.get("acceptance_criteria", []),
-                          dependencies=assignment.get("dependencies", []),
-                          external_refs=[reference])
-            for name in ("write_domains", "worker_id", "delegation", "web_search"):
-                if name in assignment:
-                    fields[name] = assignment[name]
-            if fields.get("execution_policy") == "read_only" and fields.get("write_domains") == []:
-                fields.pop("write_domains")
-            if fields.get("write_domains") is not None:
-                from goodteam_os.project_iteration import normalize_write_domains
-                domains = normalize_write_domains(fields["write_domains"])
-                if domains is None:
-                    raise ValueError("The task assignment has invalid write domains.")
-                fields["write_domains"] = domains
-            if fields.get("delegation") and "source_messages" not in fields["delegation"]:
-                sources = {item.get("message_id"): item for item in session.get("timeline", [])}
-                fields["delegation"] = {**fields["delegation"], "source_messages": [
-                    {"message_id": identifier, "content": sources[identifier]["content"]}
-                    for identifier in proposal.get("source_message_ids", [])]}
-            tasks = LocalTaskStore(root, project_key)
-            matches = [task for task in tasks.list_tasks() if reference in task.get("external_refs", [])]
-            if len(matches) > 1:
-                raise ValueError("The original draft refers to multiple task cards.")
-            task = matches[0] if matches else tasks.create_task(**fields)
-            if any(task.get(name, "workspace_write" if name == "execution_policy" else
-                            [] if name in {"dependencies", "acceptance_criteria", "write_domains"} else None)
-                   != value for name, value in fields.items() if name != "external_refs"):
-                raise ValueError("The draft differs from its original task card.")
-            proposal = {**proposal, "project_task_id": task["id"],
-                        "project_task_digest": task_evidence_digest(task)}
+            # A missing queue entry reuses the card and digest already bound to the draft.
+            if needs_card:
+                proposal = _bind_draft_to_task(root, project_key, session, proposal)
             queued = {**proposal, "status": "selected", "confirmed": False, "run_id": ""}
-            def bind(current):
-                current["proposed_task"] = proposal
+
+            def publish_selection(current):
+                if needs_card:
+                    current["proposed_task"] = proposal
                 current["queued_task_proposals"] = [item for item in current.get("queued_task_proposals", [])
                                                      if item["id"] != proposal_id] + [queued]
                 return current
-            store._mutate(bind)
+
+            store._mutate(publish_selection)
         if type(revision) is not int or revision != queued.get("revision"):
             raise ValueError("Confirm the latest selected task revision.")
         expected_team_revision = request.get("expected_team_revision")

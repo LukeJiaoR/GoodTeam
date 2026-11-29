@@ -51,6 +51,8 @@ def test_selected_role_draft_keeps_task_and_uses_same_batch_once(tmp_path, monke
             web.handle_project_api_post(tmp_path, path, {**request, 'expected_team_revision': 1})
         assert not store.read()['proposed_task'].get('confirmed')
     if prepare_first:
+        # Restore the selected queue entry from the draft's original card.
+        store._mutate(lambda session: {**session, 'queued_task_proposals': []})
         team_revision = TeamControlPlaneStore(tmp_path, 'DEMO').load_or_migrate(legacy_target={})['revision']
         write = TaskAssistantSessionStore._write
 
@@ -65,6 +67,8 @@ def test_selected_role_draft_keeps_task_and_uses_same_batch_once(tmp_path, monke
                 web.handle_project_api_post(tmp_path, path, {**request, 'expected_team_revision': team_revision})
         saved = store.read()
         assert saved['proposed_task']['selected_team_revision'] == team_revision
+        assert [item['project_task_digest'] for item in saved['queued_task_proposals']] == [proposal['project_task_digest']]
+        assert [item['id'] for item in LocalTaskStore(root, 'DEMO').list_tasks()] == [task['id']]
         assert not saved.get('project_task_batches')
         status, result = web.handle_project_api_post(tmp_path, path,
             {'action': 'continue_preparation', 'step_id': 'worker_preflight', 'values': {}})

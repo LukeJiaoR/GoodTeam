@@ -1,5 +1,5 @@
 """[INPUT]: 项目任务账、任务摘要与会话。
-[OUTPUT]: 队列提案标识、任务校验与待确认条目。
+[OUTPUT]: 绑定原任务卡的队列提案、校验及待确认条目。
 [POS]: Manager 与人工请求共用的队列。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from goodteam_os.assistant_requests import conversation_lock, response
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
+from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
 
 
 QUEUE_ACTIONS = {"queue_task", "edit_queued_task", "discard_queued_task", "select_queued_task", "configure_queued_search"}
@@ -102,7 +103,6 @@ def require_queued_project_task(root, project_key, proposal):
     task_id = proposal.get("project_task_id")
     if not task_id:
         return None
-    from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
     from goodteam_os.project_iteration import _internal
 
     store = LocalTaskStore(root, project_key)
@@ -121,6 +121,15 @@ def require_queued_project_task(root, project_key, proposal):
     return task
 
 
+def project_task_proposal(task, *, proposal_id, text, source, source_message_ids):
+    return {
+        "id": proposal_id, "exact_request": text, "revision": 1,
+        "source": source, "source_message_ids": source_message_ids,
+        "status": "queued", "confirmed": False, "run_id": "", "created_at": datetime.now(UTC).isoformat(),
+        "project_task_id": task["id"], "project_task_digest": task_evidence_digest(task),
+    }
+
+
 def _project_task_request(task):
     """Carry exact existing backlog work into the normal human-reviewable draft."""
     parts = [f"Project task {task['id']}: {task['title']}"]
@@ -135,8 +144,7 @@ def _project_task_request(task):
     if task.get("web_search") is not None:
         import json
         parts.append("Explicit Web Search allowance (not an amount budget): " + json.dumps(task["web_search"], sort_keys=True))
-    result = "\n\n".join(parts)
-    return result
+    return "\n\n".join(parts)
 
 
 def iteration_proposal_id(project_key, backlog_version, task_id):
@@ -153,7 +161,6 @@ def queue_manager_iteration_choice(*, workspace, project_key, root, expected_bac
     from goodteam_os.project_iteration import (
         latest_iteration_choice, rank_project_backlog, validate_iteration_choice,
     )
-    from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
 
     if (not isinstance(expected_backlog_version, str)
             or not expected_backlog_version.startswith("sha256:")
@@ -193,26 +200,12 @@ def queue_manager_iteration_choice(*, workspace, project_key, root, expected_bac
                 raise ValueError("The Manager recommendation does not have its original session event.")
             prepared = []
             for task in selected:
-                digest = task_evidence_digest(task)
                 proposal_id = iteration_proposal_id(project_key, snapshot["version"], task["id"])
-                prepared.append({
-                    "id": proposal_id,
-                    "exact_request": _project_task_request(task),
-                    "revision": 1,
-                    # Manager evidence is not a user-authored message.
-                    # Keep provenance separate so later human draft edits can
-                    # use the existing user-message validation unchanged.
-                    "source_message_ids": [],
-                    "source_event_id": event_id,
-                    "status": "queued",
-                    "confirmed": False,
-                    "run_id": "",
-                    "created_at": datetime.now(UTC).isoformat(),
-                    "project_task_id": task["id"],
-                    "project_task_digest": digest,
-                    "web_search": task.get("web_search"),
-                    "source": "manager_project_iteration",
-                })
+                # A recommendation is bound to its Manager event. Only human-authored text has source message IDs.
+                proposal = project_task_proposal(task, proposal_id=proposal_id, text=_project_task_request(task),
+                                                 source="manager_project_iteration", source_message_ids=[])
+                proposal.update(source_event_id=event_id, web_search=task.get("web_search"))
+                prepared.append(proposal)
 
             def append(session):
                 queue = session.setdefault("queued_task_proposals", [])
@@ -256,7 +249,6 @@ def configure_queued_search(store, root, project_key, request):
     Caller owns the conversation lock. A crash between ledger and queue writes
     fails closed at the existing digest check; it never starts a Worker.
     """
-    from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
     from goodteam_os.web_search import search_policy
     from goodteam_os.providers import ProviderStore
 
@@ -312,8 +304,6 @@ def queue_project_request(*, workspace, project_key, root, request_id, text,
     Planner methods decide the decomposition. This intake neither implements the
     request nor invents Worker assignments from natural-language text.
     """
-    from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
-
     identity = sha256(f"project-request:{project_key}:{request_id}".encode()).hexdigest()
     reference = "project-request:" + identity
     store = TaskAssistantSessionStore(workspace, project_key)
@@ -342,11 +332,9 @@ def queue_project_request(*, workspace, project_key, root, request_id, text,
                 or task.get("worker_id") or task.get("delegation") or task.get("web_search")
                 or task.get("write_domains")):
             raise ValueError("The original request task changed before queue publication.")
-        proposal = {"id": identity, "revision": 1, "exact_request": text,
-            "source_message_ids": [request_id], "source": "project_request", "status": "queued",
-            "confirmed": False, "run_id": "", "created_at": datetime.now(UTC).isoformat(),
-            "project_task_id": task["id"], "project_task_digest": task_evidence_digest(task),
-            "runtime_request": runtime, "request_metadata": context, "request_criteria": criteria}
+        proposal = project_task_proposal(task, proposal_id=identity, text=text,
+                                         source="project_request", source_message_ids=[request_id])
+        proposal.update(runtime_request=runtime, request_metadata=context, request_criteria=criteria)
         def enqueue(current):
             current.setdefault("queued_task_proposals", []).append(proposal)
             return current
