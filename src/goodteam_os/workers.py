@@ -18,6 +18,7 @@ from collections.abc import Callable
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from shutil import copy2, which
 from typing import Any, TYPE_CHECKING
@@ -712,30 +713,22 @@ def _codex_summary(exit_code: int, stderr: str) -> str:
     return f"Codex CLI exited with code {exit_code}."
 
 
-def _claude_summary(exit_code: int, stderr: str) -> str:
-    if exit_code == 0:
-        return "Claude Code CLI exited with code 0."
-    normalized = stderr.lower()
-    if "invalid_api_key" in normalized or "invalid api key" in normalized or "authentication" in normalized:
-        return f"Claude Code CLI exited with code {exit_code}: authentication failed (check ANTHROPIC_API_KEY)."
-    if "401 unauthorized" in normalized:
-        return f"Claude Code CLI exited with code {exit_code}: 401 Unauthorized."
-    if "rate limit" in normalized or " 429 " in f" {normalized} ":
-        return f"Claude Code CLI exited with code {exit_code}: rate limited."
-    return f"Claude Code CLI exited with code {exit_code}."
+def _provider_cli_summary(exit_code: int, stderr: str, *, name: str, authentication: str) -> str:
+    prefix = f"{name} CLI exited with code {exit_code}"
+    if exit_code != 0:
+        normalized = stderr.lower()
+        if any(message in normalized for message in ("invalid_api_key", "invalid api key", "authentication")):
+            return f"{prefix}: {authentication}."
+        if "401 unauthorized" in normalized:
+            return f"{prefix}: 401 Unauthorized."
+        if "rate limit" in normalized or " 429 " in f" {normalized} ":
+            return f"{prefix}: rate limited."
+    return f"{prefix}."
 
 
-def _gemini_summary(exit_code: int, stderr: str) -> str:
-    if exit_code == 0:
-        return "Gemini CLI exited with code 0."
-    normalized = stderr.lower()
-    if "invalid_api_key" in normalized or "invalid api key" in normalized or "authentication" in normalized:
-        return f"Gemini CLI exited with code {exit_code}: authentication failed."
-    if "401 unauthorized" in normalized:
-        return f"Gemini CLI exited with code {exit_code}: 401 Unauthorized."
-    if "rate limit" in normalized or " 429 " in f" {normalized} ":
-        return f"Gemini CLI exited with code {exit_code}: rate limited."
-    return f"Gemini CLI exited with code {exit_code}."
+_claude_summary = partial(_provider_cli_summary, name="Claude Code",
+                          authentication="authentication failed (check ANTHROPIC_API_KEY)")
+_gemini_summary = partial(_provider_cli_summary, name="Gemini", authentication="authentication failed")
 
 
 def _cli_preflight(spec: CliBackendSpec, binary: str, model: str) -> dict[str, Any]:
