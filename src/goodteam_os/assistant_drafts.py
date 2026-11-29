@@ -280,9 +280,7 @@ def start_selected_project_task(service, *, project_key, root, request):
                         raise SkillConflict("team_revision_changed", "Team changed after confirmation; review it before starting.")
             require_queued_project_task(root, project_key, proposal)
             if request.get("action") == "confirm_task":
-                store.confirm_task(proposal_id, expected_revision=revision)
-                store._mutate(lambda value: {**value, "proposed_task": {**value["proposed_task"],
-                    "selected_team_revision": expected_team_revision}})
+                store.confirm_task(proposal_id, expected_revision=revision, selected_team_revision=expected_team_revision)
             else:
                 if not proposal.get("confirmed"):
                     raise ValueError("Confirm this selected task before continuing preparation.")

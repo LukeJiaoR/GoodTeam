@@ -114,7 +114,7 @@ test_role_loop_composition.py: Real Manager choice -> queue -> batch -> Role met
 test_role_runtime_source.py: Explicit configuration reuse reaches original Worker jobs, not a new pool.
 test_role_skill_input.py: Ordinary Role input contract only; no native runtime or paid invocation.
 test_running_human_board.py: Real grant/ledger/question/answer/queue path; Manager and capability are fixtures.
-test_selected_task_entry.py: 验证单任务确认和批次确认复用队列准入。
+test_selected_task_entry.py: 验证单任务确认复用队列准入，确认写入中断后按原团队版本恢复。
 test_skill_library.py: 验证 skill library 的行为。
 test_task_assistant.py: Project research uses task intake; import and reads never start inspection.
 test_task_assistant_session.py: 验证 task assistant session 的行为。

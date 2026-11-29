@@ -1,5 +1,5 @@
 """[INPUT]: 项目身份、会话文档与事务锁。
-[OUTPUT]: 持久化消息、草稿和任务确认。
+[OUTPUT]: 持久化会话时间线、草稿和绑定团队版本的任务确认。
 [POS]: 助手会话原始记录。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -22,6 +22,7 @@ from goodteam_os import state_documents
 SCHEMA_VERSION = "task_assistant_session.v2"
 _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
+_NO_TEAM_CONFIRMATION = object()
 
 
 class TaskAssistantSessionStore:
@@ -57,27 +58,10 @@ class TaskAssistantSessionStore:
         if not identifier or actor not in {"user", "task_assistant", "system"} or not str(content).strip():
             raise ValueError("Task Assistant message is invalid")
 
-        def mutate(session: dict[str, object]) -> dict[str, object]:
-            timeline = list(session["timeline"])
-            existing = next((item for item in timeline if item.get("message_id") == identifier), None)
-            expected = {"actor": actor, "content": str(content), "run_id": str(run_id)}
-            if attachments is not None:
-                expected["attachments"] = attachments
-            if existing is not None:
-                if all(existing.get(key) == value for key, value in expected.items()):
-                    return session
-                raise ValueError("message_id is already used with different content")
-            timeline.append(
-                {
-                    "message_id": identifier,
-                    **expected,
-                    "created_at": _now(),
-                }
-            )
-            session["timeline"] = timeline
-            return session
-
-        return self._mutate(mutate)
+        fields = {"actor": actor, "content": str(content), "run_id": str(run_id)}
+        if attachments is not None:
+            fields["attachments"] = attachments
+        return self._append_entry(identifier, fields)
 
     def initialize_context(self, mode_hint: dict[str, object]) -> dict[str, object]:
         mode = str(mode_hint.get("mode", "unconfirmed"))
@@ -105,22 +89,20 @@ class TaskAssistantSessionStore:
         event_name = str(event).strip()
         if not identifier or not event_name or actor not in {"task_assistant", "system"}:
             raise ValueError("Task Assistant event is invalid")
+        return self._append_entry(identifier, {
+            "actor": actor, "event": event_name, "content": str(content),
+            "run_id": str(run_id), "details": dict(details or {}),
+        })
 
+    def _append_entry(self, identifier: str, fields: dict[str, object]) -> dict[str, object]:
         def mutate(session: dict[str, object]) -> dict[str, object]:
             timeline = list(session["timeline"])
             existing = next((item for item in timeline if item.get("message_id") == identifier), None)
-            expected = {
-                "actor": actor,
-                "event": event_name,
-                "content": str(content),
-                "run_id": str(run_id),
-                "details": dict(details or {}),
-            }
             if existing is not None:
-                if all(existing.get(key) == value for key, value in expected.items()):
+                if all(existing.get(key) == value for key, value in fields.items()):
                     return session
                 raise ValueError("message_id is already used with different content")
-            timeline.append({"message_id": identifier, **expected, "created_at": _now()})
+            timeline.append({"message_id": identifier, **fields, "created_at": _now()})
             session["timeline"] = timeline
             return session
 
@@ -240,7 +222,8 @@ class TaskAssistantSessionStore:
 
         return self._mutate(mutate)
 
-    def confirm_task(self, proposal_id: str, *, expected_revision=None) -> dict[str, object]:
+    def confirm_task(self, proposal_id: str, *, expected_revision=None,
+                     selected_team_revision=_NO_TEAM_CONFIRMATION) -> dict[str, object]:
         def mutate(session: dict[str, object]) -> dict[str, object]:
             proposal = dict(session.get("proposed_task") or {})
             if proposal.get("id") != proposal_id or proposal.get("status") == "cancelled":
@@ -254,6 +237,8 @@ class TaskAssistantSessionStore:
             if proposal.get("confirmed"):
                 return session
             proposal["confirmed"] = True
+            if selected_team_revision is not _NO_TEAM_CONFIRMATION:
+                proposal["selected_team_revision"] = selected_team_revision
             session["proposed_task"] = proposal
             session["status"] = "preparing_to_start"
             return session

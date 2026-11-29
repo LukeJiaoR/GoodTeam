@@ -66,6 +66,7 @@ def test_task_confirmation_is_idempotent_and_keeps_proposal_editable_before_conf
     repeated = store.confirm_task(proposal_id)
 
     assert confirmed["proposed_task"]["confirmed"] is True
+    assert "selected_team_revision" not in confirmed["proposed_task"]
     assert confirmed["status"] == "preparing_to_start"
     assert repeated == confirmed
 

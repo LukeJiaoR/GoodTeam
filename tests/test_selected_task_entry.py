@@ -10,6 +10,7 @@ from goodteam_os.assistant_queue import handle_queue_action
 from goodteam_os.task_assistant import TaskAssistantService
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
+from goodteam_os.team_control_plane import TeamControlPlaneStore
 from test_dispatch_isolation import repository
 
 
@@ -50,10 +51,21 @@ def test_selected_role_draft_keeps_task_and_uses_same_batch_once(tmp_path, monke
             web.handle_project_api_post(tmp_path, path, {**request, 'expected_team_revision': 1})
         assert not store.read()['proposed_task'].get('confirmed')
     if prepare_first:
-        # Resume a draft whose Team confirmation was already persisted.
-        store.confirm_task(proposal['id'], expected_revision=1)
-        store._mutate(lambda session: {**session, 'proposed_task': {
-            **session['proposed_task'], 'selected_team_revision': None}})
+        team_revision = TeamControlPlaneStore(tmp_path, 'DEMO').load_or_migrate(legacy_target={})['revision']
+        write = TaskAssistantSessionStore._write
+
+        def interrupt_after_confirmation(session_store, session):
+            write(session_store, session)
+            if (session.get('proposed_task') or {}).get('confirmed'):
+                raise OSError('interrupted after saving confirmation')
+
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(TaskAssistantSessionStore, '_write', interrupt_after_confirmation)
+            with pytest.raises(OSError, match='interrupted after saving confirmation'):
+                web.handle_project_api_post(tmp_path, path, {**request, 'expected_team_revision': team_revision})
+        saved = store.read()
+        assert saved['proposed_task']['selected_team_revision'] == team_revision
+        assert not saved.get('project_task_batches')
         status, result = web.handle_project_api_post(tmp_path, path,
             {'action': 'continue_preparation', 'step_id': 'worker_preflight', 'values': {}})
     else:
@@ -61,6 +73,8 @@ def test_selected_role_draft_keeps_task_and_uses_same_batch_once(tmp_path, monke
     assert status == 202 and result['execution_started'] is True
     run_id = result['run_id']
     batch = store.read()['project_task_batches'][run_id]
+    if prepare_first:
+        assert batch['expected_team_revision'] == team_revision
     assert batch['selected_proposal_id'] == proposal['id']
     assert batch['tracks'][0]['role'] == 'research'
     assert batch['tracks'][0]['execution_policy'] == 'read_only'
