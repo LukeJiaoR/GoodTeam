@@ -1,6 +1,6 @@
 """[INPUT]: 本地 Worker 作业、隔离工作区、运行配置和任务锁。
 [OUTPUT]: WorkerJobStore、CLI 与会话执行入口，校验 Git 或只读目录工作区。
-[POS]: 保存作业引用，调用原生运行器并记录结果。
+[POS]: 保存作业引用，调用原生运行器，结束心跳后记录终态。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import fcntl
@@ -15,7 +15,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1865,7 +1865,6 @@ class WorkerJobStore:
                if job.get("phase") == "project_running_observation" else {}),
         )
         stop_heartbeat = threading.Event()
-        heartbeat_thread: threading.Thread | None = None
         running_summary = "Pi RPC session is running."
         started_at = self._now()
         prompt = None
@@ -1896,36 +1895,27 @@ class WorkerJobStore:
             if method_input is not None:
                 base_extra["method_packages_status"] = "broker_available"
                 session_extra.update(method_packages_status="broker_available")
-            self._write_status(job_root, job, "running", running_summary, extra=session_extra)
-            heartbeat_thread = threading.Thread(
-                target=self._heartbeat_until_stopped,
-                args=(job_root, job, stop_heartbeat),
-                kwargs={"summary": running_summary, "extra": session_extra},
-                daemon=True,
-            )
-            heartbeat_thread.start()
-            if not runtime.already_settled:
-                if method_input is None:
-                    prompt = self._worker_prompt(job_root, job, model=config.model or "auto")
-                    self._input_receipt(job_root, job, prompt, stage="transport_attempt")
-                    transport_ref = self._memory_transport(job_root, job, prompt)
-                else:
-                    prompt = method_input.prompt()
-                if str(job.get("worker_session_ref") or "").strip():
-                    runtime.send_resume_prompt(prompt)
-                else:
-                    runtime.send_prompt(prompt)
-                if method_input is not None:
-                    base_extra["method_input_status"] = "prompt_acknowledged"
-                    session_extra["method_input_status"] = "prompt_acknowledged"
+            with self._running_heartbeat(job_root, job, running_summary, session_extra, stop_heartbeat):
+                if not runtime.already_settled:
+                    if method_input is None:
+                        prompt = self._worker_prompt(job_root, job, model=config.model or "auto")
+                        self._input_receipt(job_root, job, prompt, stage="transport_attempt")
+                        transport_ref = self._memory_transport(job_root, job, prompt)
+                    else:
+                        prompt = method_input.prompt()
+                    if str(job.get("worker_session_ref") or "").strip():
+                        runtime.send_resume_prompt(prompt)
+                    else:
+                        runtime.send_prompt(prompt)
+                    if method_input is not None:
+                        base_extra["method_input_status"] = "prompt_acknowledged"
+                        session_extra["method_input_status"] = "prompt_acknowledged"
 
-            def tick() -> None:
-                self._process_pi_controls(job_root, job, runtime)
+                def tick() -> None:
+                    self._process_pi_controls(job_root, job, runtime)
 
-            runtime.wait_until_settled(PI_OVERALL_TIMEOUT_SECONDS, tick=tick)
-            self._fail_pending_pi_controls(job_root, job, "Pi session settled before RPC acknowledgement")
-            stop_heartbeat.set()
-            heartbeat_thread.join(timeout=1)
+                runtime.wait_until_settled(PI_OVERALL_TIMEOUT_SECONDS, tick=tick)
+                self._fail_pending_pi_controls(job_root, job, "Pi session settled before RPC acknowledgement")
             if runtime.aborted:
                 aborted = PiRpcError("Pi session was aborted (local or Runtime cancellation)")
                 aborted.failure_class = "pi_aborted"
@@ -1965,9 +1955,6 @@ class WorkerJobStore:
             ), prompt, transport_ref)
         except (PiRpcError, TimeoutError, ValueError, FileNotFoundError) as exc:
             self._fail_pending_pi_controls(job_root, job, f"Pi session stopped before RPC acknowledgement: {exc}")
-            stop_heartbeat.set()
-            if heartbeat_thread is not None:
-                heartbeat_thread.join(timeout=1)
             failure_class = getattr(exc, "failure_class", "pi_overall_timeout" if isinstance(exc, TimeoutError) else "pi_session_mismatch")
             summary = f"Pi session failed [{failure_class}]: {exc}"
             result_path.write_text(f"# Worker Result\n\nStatus: failed\n\n{summary}\n", encoding="utf-8")
@@ -1991,9 +1978,6 @@ class WorkerJobStore:
                 },
             ), prompt, transport_ref)
         finally:
-            stop_heartbeat.set()
-            if heartbeat_thread is not None and heartbeat_thread is not threading.current_thread():
-                heartbeat_thread.join(timeout=1)
             runtime.close()
 
     def _process_pi_controls(
@@ -2996,135 +2980,110 @@ class WorkerJobStore:
         stop_heartbeat = threading.Event()
         returncode = 1
         transport_ref = None
-        try:
-            if correction:
-                timeout_seconds = min(timeout_seconds, int(authority.assert_dispatchable(task_input)))
-                if timeout_seconds < 1:
-                    raise ValueError("correction_time_budget_exhausted")
-            base_extra["timeout_seconds"] = timeout_seconds
-            self._input_receipt(job_root, job, prompt, stage="transport_attempt")
-            if use_pty and self._launch_authorizer is not None:
-                raise ValueError("Guarded Manager launch requires the pipe transport.")
-            if use_pty:
-                # The PTY path manages its own child process internally; we don't
-                # hold a Popen here. Status starts running before the (blocking) run.
-                running_extra = {**base_extra, "exit_code": None, "timeout_seconds": timeout_seconds, "pid": None}
-                self._write_status(
-                    job_root,
-                    job,
-                    "running",
-                    running_summary,
-                    extra={**running_extra, "heartbeat_at": self._now()},
-                )
-                heartbeat_thread = threading.Thread(
-                    target=self._heartbeat_until_stopped,
-                    args=(job_root, job, stop_heartbeat),
-                    kwargs={"summary": running_summary, "extra": running_extra},
-                    daemon=True,
-                )
-                heartbeat_thread.start()
-                transport_ref = self._memory_transport(job_root, job, prompt)
-                returncode, stdout, stderr = _run_command_in_pty(
-                    process_command,
-                    cwd=runtime_context.runtime_cwd,
-                    env=worker_env,
-                    process_input=process_input,
-                    timeout_seconds=timeout_seconds,
-                )
-            else:
-                transport_ref = self._memory_transport(job_root, job, prompt)
+        terminal_error = None
+        with ExitStack() as heartbeats:
+            try:
                 if correction:
-                    authority.check_native_current(task_input)
-                def launch():
-                    if method_input is not None:
-                        method_input.provider.private_input(method_input.ref)
-                    return subprocess.Popen(
-                        process_command, cwd=runtime_context.runtime_cwd, env=worker_env,
-                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                        text=True, start_new_session=True)
-                process = self._launch_authorizer(job, launch) if self._launch_authorizer is not None else launch()
-                if method_input is not None:
-                    base_extra["method_input_status"] = "transport_attempted"
-                running_extra = {**base_extra, "exit_code": None, "timeout_seconds": timeout_seconds, "pid": process.pid}
-                self._write_status(
-                    job_root,
-                    job,
-                    "running",
-                    running_summary,
-                    extra={**running_extra, "heartbeat_at": self._now()},
-                )
-                heartbeat_thread = threading.Thread(
-                    target=self._heartbeat_until_stopped,
-                    args=(job_root, job, stop_heartbeat),
-                    kwargs={"summary": running_summary, "extra": running_extra},
-                    daemon=True,
-                )
-                heartbeat_thread.start()
-                if correction:
-                    from goodteam_os.execution.correction_loop import CorrectionLoopService
-                    from goodteam_os.execution.correction_process import communicate_correction
-                    loop = CorrectionLoopService(self.project_root)
-                    def check_current():
-                        loop.admit_worker_dispatch(task_input)
-                        authority.check_native_current(task_input)
-                    stdout, stderr = communicate_correction(process, process_input, seconds=timeout_seconds,
-                        check_current=check_current)
-                elif native_events:
-                    from goodteam_os.native_worker_events import communicate_native_worker
-
-                    stdout, stderr = communicate_native_worker(process, process_input, timeout=timeout_seconds,
-                        job_root=job_root, job=job, redact=safe_output)
+                    timeout_seconds = min(timeout_seconds, int(authority.assert_dispatchable(task_input)))
+                    if timeout_seconds < 1:
+                        raise ValueError("correction_time_budget_exhausted")
+                base_extra["timeout_seconds"] = timeout_seconds
+                self._input_receipt(job_root, job, prompt, stage="transport_attempt")
+                if use_pty and self._launch_authorizer is not None:
+                    raise ValueError("Guarded Manager launch requires the pipe transport.")
+                if use_pty:
+                    # The PTY path manages its own child process internally; we don't
+                    # hold a Popen here. Status starts running before the (blocking) run.
+                    running_extra = {**base_extra, "exit_code": None, "pid": None}
+                    heartbeats.enter_context(self._running_heartbeat(
+                        job_root, job, running_summary, running_extra, stop_heartbeat))
+                    transport_ref = self._memory_transport(job_root, job, prompt)
+                    returncode, stdout, stderr = _run_command_in_pty(
+                        process_command,
+                        cwd=runtime_context.runtime_cwd,
+                        env=worker_env,
+                        process_input=process_input,
+                        timeout_seconds=timeout_seconds,
+                    )
                 else:
-                    stdout, stderr = process.communicate(input=process_input, timeout=timeout_seconds)
-                returncode = int(process.returncode if process.returncode is not None else 1)
-        except NativeWorkerAborted as exc:
-            stop_heartbeat.set()
-            stdout_path.write_text(safe_output(exc.stdout), encoding="utf-8")
-            stderr_path.write_text(safe_output(exc.stderr), encoding="utf-8")
-            result_path.write_text("Worker stopped by its owner. Result acceptance remains pending.\n", encoding="utf-8")
-            return _WorkerOutcome(self._write_status(job_root, job, "aborted", "Native Worker stopped.",
-                extra={**base_extra, "exit_code": process.returncode, "termination_confirmed": True}), prompt, transport_ref)
-        except subprocess.TimeoutExpired as exc:
-            stop_heartbeat.set()
-            partial_stdout = safe_output(_timeout_text(exc.output))
-            stdout_path.write_text(partial_stdout, encoding="utf-8")
-            stderr_path.write_text(safe_output(_timeout_text(exc.stderr)), encoding="utf-8")
-            if process is not None and not correction:
-                from goodteam_os.skills.review_process import _terminate
+                    transport_ref = self._memory_transport(job_root, job, prompt)
+                    if correction:
+                        authority.check_native_current(task_input)
+                    def launch():
+                        if method_input is not None:
+                            method_input.provider.private_input(method_input.ref)
+                        return subprocess.Popen(
+                            process_command, cwd=runtime_context.runtime_cwd, env=worker_env,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, start_new_session=True)
+                    process = self._launch_authorizer(job, launch) if self._launch_authorizer is not None else launch()
+                    if method_input is not None:
+                        base_extra["method_input_status"] = "transport_attempted"
+                    running_extra = {**base_extra, "exit_code": None, "pid": process.pid}
+                    heartbeats.enter_context(self._running_heartbeat(
+                        job_root, job, running_summary, running_extra, stop_heartbeat))
+                    if correction:
+                        from goodteam_os.execution.correction_loop import CorrectionLoopService
+                        from goodteam_os.execution.correction_process import communicate_correction
+                        loop = CorrectionLoopService(self.project_root)
+                        def check_current():
+                            loop.admit_worker_dispatch(task_input)
+                            authority.check_native_current(task_input)
+                        stdout, stderr = communicate_correction(process, process_input, seconds=timeout_seconds,
+                            check_current=check_current)
+                    elif native_events:
+                        from goodteam_os.native_worker_events import communicate_native_worker
 
-                # Do not publish a terminal result or permit retry until the
-                # tools launched by this ordinary Worker have also stopped.
-                try:
-                    _terminate(process)
-                finally:
-                    for stream in (process.stdin, process.stdout, process.stderr):
-                        if stream is not None:
-                            stream.close()
-            summary = f"{label} timed out after {timeout_seconds} seconds."
-            result_path.write_text(
-                f"# Worker Result\n\nStatus: failed\n\n{summary}\n",
-                encoding="utf-8",
-            )
-            return _WorkerOutcome(self._write_status(
-                job_root,
-                job,
-                "failed",
-                summary,
-                extra={**base_extra, "exit_code": None, "timeout_seconds": timeout_seconds,
-                       **observed_usage(partial_stdout, "failed")},
-            ), prompt, transport_ref)
-        finally:
-            stop_heartbeat.set()
-            if correction and process is not None:
-                # A parent's successful exit does not prove descendants stopped.
-                # Failure to confirm cleanup leaves the durable attempt unknown.
-                from goodteam_os.execution.candidate_process import _terminate
-                try:
-                    _terminate(process)
-                finally:
-                    for stream in (process.stdin, process.stdout, process.stderr):
-                        if stream is not None:
-                            stream.close()
+                        stdout, stderr = communicate_native_worker(process, process_input, timeout=timeout_seconds,
+                            job_root=job_root, job=job, redact=safe_output)
+                    else:
+                        stdout, stderr = process.communicate(input=process_input, timeout=timeout_seconds)
+                    returncode = int(process.returncode if process.returncode is not None else 1)
+            except NativeWorkerAborted as exc:
+                stop_heartbeat.set()
+                stdout_path.write_text(safe_output(exc.stdout), encoding="utf-8")
+                stderr_path.write_text(safe_output(exc.stderr), encoding="utf-8")
+                result_path.write_text("Worker stopped by its owner. Result acceptance remains pending.\n", encoding="utf-8")
+                terminal_error = ("aborted", "Native Worker stopped.",
+                                  {**base_extra, "exit_code": process.returncode, "termination_confirmed": True})
+            except subprocess.TimeoutExpired as exc:
+                stop_heartbeat.set()
+                partial_stdout = safe_output(_timeout_text(exc.output))
+                stdout_path.write_text(partial_stdout, encoding="utf-8")
+                stderr_path.write_text(safe_output(_timeout_text(exc.stderr)), encoding="utf-8")
+                if process is not None and not correction:
+                    from goodteam_os.skills.review_process import _terminate
+
+                    # Do not publish a terminal result or permit retry until the
+                    # tools launched by this ordinary Worker have also stopped.
+                    try:
+                        _terminate(process)
+                    finally:
+                        for stream in (process.stdin, process.stdout, process.stderr):
+                            if stream is not None:
+                                stream.close()
+                summary = f"{label} timed out after {timeout_seconds} seconds."
+                result_path.write_text(
+                    f"# Worker Result\n\nStatus: failed\n\n{summary}\n",
+                    encoding="utf-8",
+                )
+                terminal_error = ("failed", summary, {**base_extra, "exit_code": None, "timeout_seconds": timeout_seconds,
+                                                     **observed_usage(partial_stdout, "failed")})
+            finally:
+                stop_heartbeat.set()
+                if correction and process is not None:
+                    # A parent's successful exit does not prove descendants stopped.
+                    # Failure to confirm cleanup leaves the durable attempt unknown.
+                    from goodteam_os.execution.candidate_process import _terminate
+                    try:
+                        _terminate(process)
+                    finally:
+                        for stream in (process.stdin, process.stdout, process.stderr):
+                            if stream is not None:
+                                stream.close()
+        if terminal_error is not None:
+            status, summary, extra = terminal_error
+            return _WorkerOutcome(self._write_status(job_root, job, status, summary, extra=extra), prompt, transport_ref)
         stdout, stderr = safe_output(stdout), safe_output(stderr)
         if (job_root / "setup-result.json").is_file():
             base_extra["worker_setup"] = json.loads((job_root / "setup-result.json").read_text(encoding="utf-8"))
@@ -3157,23 +3116,23 @@ class WorkerJobStore:
             extra={**base_extra, "exit_code": returncode, **observed_usage(stdout, status)},
         ), prompt, transport_ref)
 
-    def _heartbeat_until_stopped(
-        self,
-        job_root: Path,
-        job: dict[str, Any],
-        stop_event: threading.Event,
-        *,
-        summary: str,
-        extra: dict[str, Any],
-    ) -> None:
-        while not stop_event.wait(WORKER_HEARTBEAT_INTERVAL_SECONDS):
-            self._write_status(
-                job_root,
-                job,
-                "running",
-                summary,
-                extra={**extra, "heartbeat_at": self._now()},
-            )
+    @contextmanager
+    def _running_heartbeat(self, job_root: Path, job: dict[str, Any], summary: str,
+                           extra: dict[str, Any], stop: threading.Event):
+        self._write_status(job_root, job, "running", summary, extra=extra)
+
+        def heartbeat():
+            while not stop.wait(WORKER_HEARTBEAT_INTERVAL_SECONDS):
+                self._write_status(job_root, job, "running", summary, extra={**extra, "heartbeat_at": self._now()})
+
+        thread = threading.Thread(target=heartbeat, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            # Finish any in-flight status write before publishing a terminal result.
+            stop.set()
+            thread.join()
 
     def _worker_prompt(self, job_root: Path, job: dict[str, Any], *, model: str | None = None) -> str:
         from goodteam_os.skills.worker_requests import reject_unverified_runtime_entry
