@@ -1,5 +1,5 @@
 """[INPUT]: GoodTeam 请求、工作区与项目服务。
-[OUTPUT]: Web 服务、项目登记与任务交付 API、历史执行和操作记录查询。
+[OUTPUT]: Dashboard HTTP 响应、项目查询及任务执行入口。
 [POS]: 校验 HTTP 请求并路由至工作区和项目服务。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -3636,6 +3636,69 @@ def render_frontend_assets_diagnostic(workspace: Path, error: FrontendAssetsNotF
 </html>"""
 
 
+def _dashboard_query(workspace: Path, path: str, query: dict[str, list[str]]):
+    def param(name, default=""):
+        return query.get(name, [default])[0]
+
+    def integer(name, default):
+        try:
+            return int(param(name, default))
+        except ValueError:
+            return default
+
+    project_key = param("project")
+
+    def project_root():
+        config = _project_config_for_key(workspace, project_key)
+        return resolve_project_runtime_root(dict(load_project_target(config).get("repos", {})))
+
+    if path == "/api/goal-history":
+        return 200, build_goal_history(workspace, project_key, limit=_goal_page_limit(query, default=20),
+                                       before=param("before"))
+    if path == "/api/state":
+        options = {"goal_limit": _goal_page_limit(query)} if "goal_limit" in query else {}
+        return 200, build_project_work_state(workspace, project_key, **options)
+    if path in {"/api/devloop", "/api/server-actions/audit"}:
+        try:
+            root = project_root() if project_key else None
+        except Exception:
+            root = None
+        if path == "/api/devloop":
+            return 200, build_dev_loop(root)
+        return 200, build_server_action_audit_log(root, limit=_server_action_audit_limit(param("limit", "25")))
+    if path == "/api/fs/list":
+        return 200, list_directory_for_picker(param("path"))
+    if path == "/api/memory":
+        if not project_key:
+            return 200, {"project_key": "", "roles": []}
+        return 200, build_memory_overview(project_root(), project_key)
+    if path == "/api/memory/events":
+        role = param("role").strip()
+        if not project_key or not role:
+            raise ValueError("project and role are required.")
+        return 200, build_memory_events(project_root(), project_key, role, query=param("q").strip(),
+                                        limit=integer("limit", 50), include_execution=param("include_execution") == "true")
+    if path == "/api/memory/event":
+        event_id = param("id").strip()
+        if not project_key or not event_id:
+            raise ValueError("project and id are required.")
+        detail = build_memory_event_detail(project_root(), event_id)
+        if detail is None:
+            raise ProjectApiError("memory_event_not_found", f"Memory event not found: {event_id}", 404,
+                                  details={"event_id": event_id}, recovery=["return_to_project_knowledge"])
+        return 200, detail
+    if path == "/api/memory/cross":
+        role, text = param("role").strip(), param("q").strip()
+        scope = [key.strip() for key in param("scope").split(",") if key.strip()]
+        if not role or not text or not scope:
+            raise ValueError("role, q, and non-empty scope are required.")
+        return 200, retrieve_cross_project_memory(workspace, role, text, scope=scope, k=integer("k", 5))
+    if path == "/api/agents":
+        provider = param("provider").strip()
+        return 200, {"agents": discover_installed_agents(provider) if provider else discover_installed_agents()}
+    return None
+
+
 def serve(
     workspace: Path,
     host: str = "127.0.0.1",
@@ -3670,179 +3733,22 @@ def serve(
             if _send_chat_attachment(self, workspace, parsed.path):
                 return
             query = parse_qs(parsed.query)
-            project_key = query.get("project", [""])[0]
             if maybe_send_favicon_response(self, parsed.path):
                 return
             if parsed.path in {"/", "/index.html"} and frontend_error is not None:
                 self._send_html(503, render_frontend_assets_diagnostic(workspace, frontend_error))
                 return
-            execution_response = handle_execution_get(parsed.path, query)
-            if execution_response is not None:
-                status, payload = execution_response
-                self._send_json(status, payload)
-                return
-            try:
-                project_response = handle_project_api_get(workspace, parsed.path, **runtime_kwargs)
-            except Exception as exc:
-                self._send_api_error(exc)
-                return
-            if project_response is not None:
-                status, payload = project_response
-                self._send_json(status, payload)
-                return
-            if parsed.path == "/api/goal-history":
+            response = handle_execution_get(parsed.path, query)
+            if response is None:
                 try:
-                    self._send_json(200, build_goal_history(
-                        workspace, project_key, limit=_goal_page_limit(query, default=20),
-                        before=query.get("before", [""])[0],
-                    ))
+                    response = handle_project_api_get(workspace, parsed.path, **runtime_kwargs)
+                    if response is None:
+                        response = _dashboard_query(workspace, parsed.path, query)
                 except Exception as exc:
                     self._send_api_error(exc)
-                return
-            if parsed.path == "/api/state":
-                try:
-                    res_data = build_project_work_state(
-                        workspace, project_key,
-                        **({"goal_limit": _goal_page_limit(query)} if "goal_limit" in query else {}),
-                    )
-                    self._send_json(200, res_data)
-                except Exception as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/devloop":
-                project_root = None
-                if project_key:
-                    try:
-                        project_config = _project_config_for_key(workspace, project_key)
-                        project_root = resolve_project_runtime_root(
-                            dict(load_project_target(project_config).get("repos", {}))
-                        )
-                    except Exception:
-                        project_root = None
-                self._send_json(200, build_dev_loop(project_root))
-                return
-            if parsed.path == "/api/server-actions/audit":
-                project_root = None
-                if project_key:
-                    try:
-                        project_config = _project_config_for_key(workspace, project_key)
-                        project_root = resolve_project_runtime_root(
-                            dict(load_project_target(project_config).get("repos", {}))
-                        )
-                    except Exception:
-                        project_root = None
-                self._send_json(
-                    200,
-                    build_server_action_audit_log(
-                        project_root,
-                        limit=_server_action_audit_limit(query.get("limit", ["25"])[0]),
-                    ),
-                )
-                return
-            if parsed.path == "/api/fs/list":
-                try:
-                    self._send_json(200, list_directory_for_picker(query.get("path", [""])[0]))
-                except FsListBadRequestError as exc:
-                    self._send_api_error(exc)
-                except FsListNotFoundError as exc:
-                    self._send_api_error(exc)
-                except FsListPermissionError as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/memory":
-                try:
-                    if not project_key:
-                        self._send_json(200, {"project_key": "", "roles": []})
-                        return
-                    project_config = _project_config_for_key(workspace, project_key)
-                    repos = dict(load_project_target(project_config).get("repos", {}))
-                    project_root = resolve_project_runtime_root(repos)
-                    self._send_json(200, build_memory_overview(project_root, project_key))
-                except Exception as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/memory/events":
-                try:
-                    role = query.get("role", [""])[0].strip()
-                    memory_query = query.get("q", [""])[0].strip()
-                    if not project_key or not role:
-                        raise ValueError("project and role are required.")
-                    try:
-                        limit = int(query.get("limit", ["50"])[0])
-                    except ValueError:
-                        limit = 50
-                    project_config = _project_config_for_key(workspace, project_key)
-                    repos = dict(load_project_target(project_config).get("repos", {}))
-                    project_root = resolve_project_runtime_root(repos)
-                    self._send_json(
-                        200,
-                        build_memory_events(
-                            project_root,
-                            project_key,
-                            role,
-                            query=memory_query,
-                            limit=limit,
-                            include_execution=query.get("include_execution", ["false"])[0] == "true",
-                        ),
-                    )
-                except Exception as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/memory/event":
-                try:
-                    event_id = query.get("id", [""])[0].strip()
-                    if not project_key or not event_id:
-                        raise ValueError("project and id are required.")
-                    project_config = _project_config_for_key(workspace, project_key)
-                    repos = dict(load_project_target(project_config).get("repos", {}))
-                    project_root = resolve_project_runtime_root(repos)
-                    event_detail = build_memory_event_detail(project_root, event_id)
-                    if event_detail is None:
-                        raise ProjectApiError(
-                            "memory_event_not_found",
-                            f"Memory event not found: {event_id}",
-                            404,
-                            details={"event_id": event_id},
-                            recovery=["return_to_project_knowledge"],
-                        )
-                    else:
-                        self._send_json(200, event_detail)
-                except Exception as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/memory/cross":
-                try:
-                    role = query.get("role", [""])[0].strip()
-                    memory_query = query.get("q", [""])[0].strip()
-                    scope = [
-                        key.strip()
-                        for key in query.get("scope", [""])[0].split(",")
-                        if key.strip()
-                    ]
-                    if not role or not memory_query or not scope:
-                        raise ValueError("role, q, and non-empty scope are required.")
-                    try:
-                        limit = int(query.get("k", ["5"])[0])
-                    except ValueError:
-                        limit = 5
-                    report = retrieve_cross_project_memory(
-                        workspace,
-                        role,
-                        memory_query,
-                        scope=scope,
-                        k=limit,
-                    )
-                    self._send_json(200, report)
-                except Exception as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/agents":
-                try:
-                    provider = query.get("provider", [""])[0].strip()
-                    agents = discover_installed_agents(provider) if provider else discover_installed_agents()
-                    self._send_json(200, {"agents": agents})
-                except Exception as exc:
-                    self._send_api_error(exc)
+                    return
+            if response is not None:
+                self._send_json(*response)
                 return
             if not parsed.path.startswith("/api/") and dist_dir is not None:
                 rel_path = parsed.path.lstrip("/")
@@ -3875,12 +3781,6 @@ def serve(
                     except Exception:
                         pass
 
-            if parsed.path not in {"/", "/index.html"}:
-                self.send_error(404)
-                return
-            if frontend_error is not None:
-                self._send_html(503, render_frontend_assets_diagnostic(workspace, frontend_error))
-                return
             self.send_error(404)
 
         def do_POST(self) -> None:
@@ -4148,20 +4048,6 @@ def serve(
             self.end_headers()
             self.wfile.write(body)
             self.wfile.flush()
-
-        def _send_text(self, payload: str) -> None:
-            body = payload.encode("utf-8")
-            try:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.end_headers()
-                self.wfile.write(body)
-                self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                self.close_connection = True
 
         def log_message(self, format: str, *args: object) -> None:
             return
