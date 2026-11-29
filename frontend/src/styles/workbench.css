@@ -466,8 +466,6 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row button[data-send-icon="true"]:not(:disabled) { background: var(--product-accent-strong); border-color: var(--product-accent-strong); color: var(--product-on-accent); }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-composer-modes button { min-height: 36px; padding: 4px 8px; font-size: var(--chat-control); }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-composer-modes button[aria-pressed="true"] { border-radius: 6px; font-weight: 400; }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools .team-change-context > button,
-.product-shell--studio .work-workspace-shell[data-workspace] .team-change-context-help > summary { width: 28px; height: 28px; min-height: 28px; }
 
 /* A single quiet worker card, using the existing execution projection. */
 .conversation-attachment-menu { position: relative; flex-shrink: 0; font-size: 12px; }

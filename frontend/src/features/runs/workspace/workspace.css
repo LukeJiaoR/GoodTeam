@@ -698,180 +698,16 @@
   margin: 0;
 }
 
-.work-workspace-shell .team-attention__actions,
-.work-workspace-shell .team-attention__form > div,
-.work-workspace-shell .team-attention__confirm > div {
+.work-workspace-shell .team-attention__form > div {
   display: flex;
   gap: 0.55rem;
   align-items: center;
   flex-wrap: wrap;
 }
 
-.work-workspace-shell .team-attention__form,
-.work-workspace-shell .team-attention__confirm {
+.work-workspace-shell .team-attention__form {
   display: grid;
   gap: 0.55rem;
-}
-
-.work-workspace-shell .team-approval-brief {
-  display: grid;
-  gap: 0.8rem;
-  min-width: 0;
-}
-
-.work-workspace-shell .team-approval-brief__decision,
-.work-workspace-shell .team-approval-brief__recommendation {
-  display: grid;
-  gap: 0.45rem;
-  min-width: 0;
-  padding: 0.8rem;
-  background: var(--work-material-deep);
-  border-radius: 13px;
-  box-shadow: var(--work-shadow-inset);
-}
-
-.work-workspace-shell .team-approval-brief__kicker,
-.work-workspace-shell .team-approval-brief__scope-block > span,
-.work-workspace-shell .team-approval-brief__recovery > span,
-.work-workspace-shell .team-approval-brief__fact-group > span {
-  color: var(--work-text-muted);
-  font-size: 0.68rem;
-  font-weight: 720;
-  letter-spacing: 0.045em;
-  text-transform: uppercase;
-}
-
-.work-workspace-shell .team-approval-brief__decision > p,
-.work-workspace-shell .team-approval-brief__decision blockquote,
-.work-workspace-shell .team-approval-brief__section > p,
-.work-workspace-shell .team-approval-brief__recommendation > p,
-.work-workspace-shell .team-approval-brief__recommendation > small {
-  margin: 0;
-}
-
-.work-workspace-shell .team-approval-brief__decision > p {
-  color: var(--work-text);
-  font-size: 0.9rem;
-  font-weight: 630;
-  line-height: 1.48;
-}
-
-.work-workspace-shell .team-approval-brief__decision blockquote {
-  margin-inline: 0;
-  padding-left: 0.65rem;
-  color: var(--work-text-muted);
-  border-left: 2px solid color-mix(in srgb, var(--work-accent) 35%, transparent);
-  font-size: 0.78rem;
-  line-height: 1.45;
-}
-
-.work-workspace-shell .team-approval-brief code {
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-  color: var(--work-text-muted);
-  font-size: 0.68rem;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  word-break: break-word;
-}
-
-.work-workspace-shell .team-approval-brief__section {
-  display: grid;
-  gap: 0.55rem;
-  min-width: 0;
-  padding-top: 0.75rem;
-  border-top: 1px solid color-mix(in srgb, var(--work-shadow) 16%, transparent);
-}
-
-.work-workspace-shell .team-approval-brief__section h4 {
-  margin: 0;
-  color: var(--work-text);
-  font-size: 0.82rem;
-}
-
-.work-workspace-shell .team-approval-brief__scope-block,
-.work-workspace-shell .team-approval-brief__recovery,
-.work-workspace-shell .team-approval-brief__fact-group {
-  display: grid;
-  gap: 0.32rem;
-}
-
-.work-workspace-shell .team-approval-brief ul {
-  display: grid;
-  gap: 0.3rem;
-  margin: 0;
-  padding-left: 1rem;
-}
-
-.work-workspace-shell .team-approval-brief li,
-.work-workspace-shell .team-approval-brief__section > p,
-.work-workspace-shell .team-approval-brief__empty {
-  color: var(--work-text-muted);
-  font-size: 0.76rem;
-  line-height: 1.45;
-}
-
-.work-workspace-shell .team-approval-brief__empty {
-  margin: 0;
-  font-style: italic;
-}
-
-.work-workspace-shell .team-approval-brief__evidence-list,
-.work-workspace-shell .team-approval-brief__mission-blockers > ul,
-.work-workspace-shell .team-approval-brief__risk-list {
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.work-workspace-shell .team-approval-brief__evidence-list > li,
-.work-workspace-shell .team-approval-brief__mission-blockers > ul > li,
-.work-workspace-shell .team-approval-brief__risk-list > li {
-  display: grid;
-  gap: 0.22rem;
-  min-width: 0;
-  padding: 0.55rem 0.6rem;
-  background: color-mix(in srgb, var(--work-material-deep) 72%, transparent);
-  border-radius: 10px;
-}
-
-.work-workspace-shell .team-approval-brief__evidence-list > li > div {
-  display: flex;
-  gap: 0.5rem;
-  align-items: baseline;
-  justify-content: space-between;
-}
-
-.work-workspace-shell .team-approval-brief__evidence-list strong {
-  color: var(--work-text-muted);
-  font-size: 0.65rem;
-}
-
-.work-workspace-shell .team-approval-brief__mission-blockers {
-  padding: 0.75rem;
-  background: color-mix(in srgb, var(--work-warning) 7%, transparent);
-  border: 1px solid color-mix(in srgb, var(--work-warning) 22%, transparent);
-  border-radius: 11px;
-}
-
-.work-workspace-shell .team-approval-brief__evidence-list > li[data-status="passed"] strong,
-.work-workspace-shell .team-approval-brief__evidence-list > li[data-status="ok"] strong,
-.work-workspace-shell .team-approval-brief__recommendation[data-verdict="approve"] > strong {
-  color: var(--work-success);
-}
-
-.work-workspace-shell .team-approval-brief__evidence-list > li[data-status="failed"] strong,
-.work-workspace-shell .team-approval-brief__evidence-list > li[data-status="failed_invocation"] strong,
-.work-workspace-shell .team-approval-brief__recommendation[data-verdict="reject"] > strong,
-.work-workspace-shell .team-approval-brief__recommendation[data-verdict="changes_requested"] > strong,
-.work-workspace-shell .team-approval-brief__recommendation[data-verdict="request_changes"] > strong {
-  color: var(--work-danger);
-}
-
-.work-workspace-shell .team-approval-brief__recommendation {
-  border-left: 3px solid color-mix(in srgb, var(--work-accent) 60%, transparent);
 }
 
 .work-workspace-shell .work-historical-view {
@@ -1287,8 +1123,7 @@
   line-height: 1.5;
 }
 
-.work-workspace-shell .team-attention__form,
-.work-workspace-shell .team-attention__confirm {
+.work-workspace-shell .team-attention__form {
   padding-top: 0.75rem;
   border-top: 1px solid color-mix(in srgb, var(--work-shadow) 16%, transparent);
 }
@@ -1310,68 +1145,6 @@
   resize: vertical;
 }
 
-.work-workspace-shell .team-intent-commit {
-  display: grid;
-  gap: 0.75rem;
-  padding: 0.85rem;
-  background: color-mix(in srgb, var(--work-material-deep) 72%, transparent);
-  border: 1px solid color-mix(in srgb, var(--work-accent) 14%, transparent);
-  border-radius: 14px;
-  box-shadow: var(--work-shadow-inset);
-}
-
-.work-workspace-shell .team-intent-commit[data-status="ambiguous"],
-.work-workspace-shell .team-intent-commit[data-status="stale"] {
-  border-color: color-mix(in srgb, var(--work-danger) 30%, transparent);
-}
-
-.work-workspace-shell .team-intent-commit__heading {
-  display: flex;
-  gap: 0.7rem;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.work-workspace-shell .team-intent-commit__heading > strong {
-  font-size: 0.92rem;
-  line-height: 1.4;
-}
-
-.work-workspace-shell .team-intent-commit > p {
-  color: var(--work-text-muted);
-  font-size: 0.82rem;
-  line-height: 1.5;
-}
-
-.work-workspace-shell .team-intent-commit__interpretation {
-  display: grid;
-  gap: 0.5rem;
-  margin: 0;
-  padding: 0.8rem 0.9rem 0.8rem 2.15rem;
-  background: var(--work-material);
-  border-radius: 12px;
-  box-shadow: var(--work-shadow-raised);
-}
-
-.work-workspace-shell .team-intent-commit__interpretation li {
-  padding-left: 0.15rem;
-  color: var(--work-text);
-  font-size: 0.86rem;
-  line-height: 1.5;
-}
-
-.work-workspace-shell .team-intent-commit__boundary {
-  padding-top: 0.65rem;
-  border-top: 1px solid color-mix(in srgb, var(--work-shadow) 16%, transparent);
-}
-
-.work-workspace-shell .team-intent-commit__actions {
-  display: flex;
-  gap: 0.55rem;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
 .work-workspace-shell .team-manager-controls {
   padding: 0;
   background: transparent;
@@ -1389,19 +1162,6 @@
 .work-workspace-shell .team-manager-controls > button:hover {
   color: var(--work-danger);
   background: color-mix(in srgb, var(--work-danger) 8%, transparent);
-}
-
-.work-workspace-shell .team-manager-controls .team-attention__confirm {
-  position: absolute;
-  right: 1rem;
-  bottom: 4.2rem;
-  left: 1rem;
-  z-index: 5;
-  padding: 0.85rem;
-  background: var(--work-material);
-  border: 0;
-  border-radius: 16px;
-  box-shadow: var(--work-shadow-raised);
 }
 
 .work-workspace-shell .team-manager-dock {
@@ -1846,6 +1606,4 @@
 .work-workspace-shell .team-manager-entry textarea { height: 4rem; min-height: 4rem; max-height: 10rem; padding: .6rem .8rem; }
 .work-workspace-shell .conversation-submit-row { display: flex; gap: .75rem; align-items: center; justify-content: space-between; }
 .work-workspace-shell .team-manager-entry .conversation-submit-row .product-button { flex-shrink: 0; width: auto; }
-.work-workspace-shell .team-change-context-help summary { font-weight: 650; cursor: pointer; }
-.work-workspace-shell .team-change-context-help summary:focus-visible { outline: 2px solid var(--work-accent); outline-offset: 2px; }
 .work-workspace-shell .team-workspace--composing .team-manager-dock { max-height: none; }

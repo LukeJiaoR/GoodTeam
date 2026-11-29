@@ -278,12 +278,6 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; min-width: 0; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row [data-send-icon="true"] { width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row .project-composer-modes { flex-wrap: wrap; gap: 0; }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools .team-change-context { border: 0; padding: 0; margin: 0; }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools .team-change-context > button { width: 44px; height: 44px; min-height: 44px; margin: 0; padding: 0; border: 0; background: transparent; color: var(--work-text-muted); }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-change-context-help { position: relative; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-change-context-help > summary { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; list-style: none; color: var(--work-text-muted); border-radius: 50%; cursor: pointer; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-change-context-help > summary::-webkit-details-marker { display: none; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-change-context-help__body { position: absolute; z-index: 10; bottom: calc(100% + 8px); inset-inline-start: -7rem; width: min(18rem, 65vw); max-height: 12rem; overflow: auto; padding: 1rem; background: var(--work-surface); border: 1px solid var(--work-border); border-radius: 12px; box-shadow: var(--product-shadow); font-size: var(--chat-control); }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details { position: relative; margin-inline-start: auto; color: var(--work-text-muted); font-size: var(--chat-meta); }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details > summary { display: flex; align-items: center; justify-content: center; width: 32px; height: 28px; border-radius: 6px; list-style: none; cursor: pointer; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details > summary::-webkit-details-marker { display: none; }
