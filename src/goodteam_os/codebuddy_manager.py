@@ -26,7 +26,7 @@ class _CodeBuddyAcp(CodexAppServer):
         if any((parent / ".codebuddy" / "models.json").exists() for parent in (cwd, *cwd.parents)):
             raise ValueError("CodeBuddy ACP cannot load a workspace model endpoint override.")
         env = worker_environment(cwd)
-        env.update(CODEBUDDY_CONFIG_DIR=str(config), CODEBUDDY_DEFER_TOOL_LOADING="0")
+        env.update(CODEBUDDY_CONFIG_DIR=str(config))
         command = [binary, "--acp", "--agent", "cli", "--setting-sources", "", "--tools", "",
                    "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "dontAsk",
                    "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false}', *args]

@@ -6,11 +6,11 @@ from goodteam_os import project_iteration_execution as execution
 from goodteam_os.project_iteration import project_iteration_backlog
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.tasks import LocalTaskStore
+from test_dispatch_isolation import repository
 
 
 def test_manager_starts_independent_b_before_a_finishes_and_retains_both(tmp_path, monkeypatch):
-    root = tmp_path / 'source'
-    root.mkdir()
+    root = repository(tmp_path / 'source')
     config = tmp_path / 'projects/demo.local.yaml'
     config.parent.mkdir()
     config.write_text(f'key: DEMO\nrepos:\n  root: {root}\nworker_backend:\n  mode: fake\n')

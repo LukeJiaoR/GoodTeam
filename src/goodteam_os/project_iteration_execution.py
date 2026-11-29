@@ -1,4 +1,4 @@
-"""[INPUT]: 已授权的队列任务、项目任务与运行配置。
+"""[INPUT]: 已授权的队列任务、项目任务、Git 基线与运行配置。
 [OUTPUT]: 隔离 Worker 的执行输入、结果正文与批次记录。
 [POS]: Manager 下发、人工确认和续跑共用批次准入与隔离派工。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -22,6 +22,7 @@ from goodteam_os.assistant_requests import conversation_lock
 from goodteam_os.dispatch import dispatch_tracks
 from goodteam_os.dispatch_workspace import dispatch_artifact_root, prepare_dispatch_workspace
 from goodteam_os.project_iteration import _internal, _validate_parallel_group, rank_project_backlog
+from goodteam_os.repository_snapshot import inspect_repository_git
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.tasks import LocalTaskStore, project_task_intent, task_evidence_digest
 from goodteam_os.tasks import TASK_INTENT_FIELDS as TASK_INTENT_FIELDS
@@ -57,6 +58,14 @@ def active_project_batch(workspace, project_key):
 
 class ProjectBatchResourceBusy(ValueError):
     """Valid separate batches temporarily overlap an occupied write domain."""
+
+
+class ProjectGitBaselineRequired(ValueError):
+    """The queued task has no Git commit from which to create Worker workspaces."""
+
+
+class BatchReportPending(ValueError):
+    """The recorded batch has no published terminal report."""
 
 
 def _require_execution_slot(workspace, project_key, run_id, *, task_ids=None):
@@ -342,12 +351,15 @@ def _claim_batch(*, workspace, project_key, root, project_config, proposal_ids, 
         if len(tasks) > 1:
             _validate_parallel_group([candidates[task["id"]] for task in tasks])
         from goodteam_os.project_candidate_handoff import candidate_for_tasks
-
-        candidate_source = candidate_for_tasks(workspace=workspace, project_key=project_key, root=root,
-            session=session, tasks=tasks, continuation_id=expected_continuation_id)
         from goodteam_os.worker_setup import load_worker_setup
 
         worker_setup = load_worker_setup(project_config)
+        needs_git = worker_setup or any(dispatch_policy(task) != "read_only" for task in tasks)
+        if needs_git and inspect_repository_git(root)["state"] != "valid_head":
+            raise ProjectGitBaselineRequired("Writing tasks or configured setup require an initial Git commit. Open Git "
+                                             "baseline and recovery in Work before starting the queued task.")
+        candidate_source = candidate_for_tasks(workspace=workspace, project_key=project_key, root=root,
+            session=session, tasks=tasks, continuation_id=expected_continuation_id)
         tracks = _runtime_tracks(workspace, project_config, project_key, root, tasks, proposals)
         _require_authority(workspace, project_key, root, project_config, expected_authority)
         batch = {"run_id": run_id, "dispatch_run_id": dispatch_id, "proposal_ids": list(proposal_ids),
@@ -402,7 +414,7 @@ def iteration_batch_report(*, workspace, project_key, root, run_id):
     dispatch_id = effective_dispatch_id(batch)
     raw = read_bytes(dispatch_artifact_root(root, dispatch_id) / "report.json")
     if raw is None:
-        raise ValueError("The existing dispatch has not published a terminal result.")
+        raise BatchReportPending("The existing dispatch has not published a terminal result.")
     report = json.loads(raw)
     if report.get("run_id") != dispatch_id or report.get("project_root") != str(Path(root).resolve()):
         raise ValueError("Dispatch report belongs to another batch.")
@@ -495,15 +507,21 @@ def _publish_batch_result(workspace, project_key, root, batch, report, status):
             raise ValueError("The batch result event belongs to another publication.")
         old_evidence = previous.get("details", {}).get("source_evidence", {})
         old_results = old_evidence.get("worker_results")
-        if ("schema_version" not in old_evidence and isinstance(old_results, list)
-                and all(isinstance(item, dict) and "job_id" not in item for item in old_results)):
+        if old_results == [] and (report or {}).get("jobs"):
+            # The same confirmation can resume after an error before dispatch.
+            # Preserve that notice and publish the later Worker receipts once.
+            event_id += ":worker-results"
+        elif ("schema_version" not in old_evidence and isinstance(old_results, list)
+              and all(isinstance(item, dict) and "job_id" not in item for item in old_results)):
             # Only the pre-handle format retains its original bytes across this
             # upgrade. New publications still require an exact replay below.
             return
     proposals = [item for item in session.get("queued_task_proposals", [])
                  if item.get("run_id") == batch["run_id"]]
     chinese = any(re.search(r"[\u3400-\u9fff]", item["exact_request"]) for item in proposals)
-    if status == "review":
+    if status == "review" and (report or {}).get("integration", {}).get("reason") == "read_only_directory_snapshot":
+        heading = "只读 Worker 结果已返回，供审阅。" if chinese else "Read-only Worker results returned for review."
+    elif status == "review":
         heading = ("Worker 结果已返回，等待候选验收与交付。" if chinese else
                    "Worker results returned. Candidate acceptance and delivery are pending.")
         legacy_heading = ("Worker 结果已返回，尚未完成独立审查与交付确认。" if chinese else

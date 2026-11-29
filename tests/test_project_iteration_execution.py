@@ -190,7 +190,7 @@ def test_codebuddy_worker_settles_project_batches_from_final_json(tmp_path, monk
     binaries = tmp_path / "bin"
     binaries.mkdir()
     binary = binaries / "codebuddy"
-    binary.write_text(f"#!{sys.executable}\n" + r'''import json, os, sys
+    binary.write_text(f"#!{sys.executable}\n" + r'''import json, os, subprocess, sys
 from pathlib import Path
 
 if "--version" in sys.argv:
@@ -211,7 +211,24 @@ if "TASK_ABORT" in prompt:
 else:
     assert "CODEBUDDY_API_KEY" not in os.environ and "CODEBUDDY_AUTH_TOKEN" not in os.environ
     assert "CODEBUDDY_BASE_URL" not in os.environ
-    Path("isolated.txt").write_text("CodeBuddy fixture change\n")
+    if sys.platform == "darwin":
+        assert "mcp__goodteam__goodteam_terminal" in sys.argv
+        servers = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]
+        server = servers["goodteam"]
+        with subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as peer:
+            request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "goodteam_terminal", "arguments": {"command":
+                    "git status --short || exit $?; if printf denied > .git; then exit 3; fi; "
+                    "printf 'CodeBuddy fixture change\n' > isolated.txt"}}}
+            received, _ = peer.communicate(json.dumps(request) + "\n")
+        reply = json.loads(received)["result"]
+        command = json.loads(reply["content"][0]["text"])
+        assert not reply["isError"] and command["exit_code"] == 0, command
+        assert command["cwd"] == str(Path.cwd()) and "Operation not permitted" in command["stderr"]
+        assert Path(".git").read_text().startswith("gitdir: ")
+    else:
+        Path("isolated.txt").write_text("CodeBuddy fixture change\n")
     print(json.dumps([{"type": "result", "subtype": "success", "is_error": False,
                        "result": "Fixture CLI sign-in response\n"}]))
 ''')

@@ -1002,8 +1002,8 @@ def _project_git_baseline(root_path: Path) -> dict[str, object]:
     state["baseline_required"] = state["state"] != "valid_head"
     if state["baseline_required"]:
         state["error"] = (
-            "Git baseline required. Select the exact initial_files for /git-init, "
-            "or create the initial commit manually, then retry."
+            "Writing tasks, configured setup and Git delivery require an initial commit. "
+            "Choose the initial files in Git baseline and recovery, or create the commit manually."
         )
     return state
 
@@ -1032,6 +1032,11 @@ def _git_configured_identity(root_path: Path, warnings: list[str], expected_iden
     )
 
 
+def _empty_project_git_files(project_name: str) -> dict[str, str]:
+    return {"README.md": f"# {project_name}\n",
+            ".gitignore": ".DS_Store\n.env\n.venv/\n__pycache__/\n.goodteam/\n"}
+
+
 def _initialize_project_git(
     *,
     root_path: Path,
@@ -1054,6 +1059,8 @@ def _initialize_project_git(
     root_identity = baseline["root_identity"]
 
     def run(command: list[str], *, env: dict[str, str] | None = None):
+        if scaffold_new_project and command[0] == "git":
+            command = ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", *command[1:]]
         return _run_git_project_command(command, root_path, warnings, env=env, expected_identity=root_identity)
 
     if init_git and baseline["state"] != "valid_head" and (selected_files or scaffold_new_project):
@@ -1063,14 +1070,10 @@ def _initialize_project_git(
             with AnchoredRepository(root_path, expected_identity=root_identity) as repository:
                 for path in selected_files:
                     repository.read_bytes(path, max_bytes=0)
-        readme = root_path / "README.md"
-        gitignore = root_path / ".gitignore"
         if scaffold_new_project:
             selected_files = []
-            for path, content in (
-                (readme, f"# {project_name}\n"),
-                (gitignore, ".DS_Store\n.env\n.venv/\n__pycache__/\n.goodteam/\n"),
-            ):
+            for name, content in _empty_project_git_files(project_name).items():
+                path = root_path / name
                 try:
                     with path.open("x", encoding="utf-8") as handle:
                         handle.write(content)
@@ -1080,7 +1083,8 @@ def _initialize_project_git(
 
         init = None
         if baseline["state"] == "non_git":
-            init = run(["git", "-C", str(root_path), "init", "-b", "main"])
+            init = run(["git", "-C", str(root_path), "init", "-b", "main",
+                        *(["--template="] if scaffold_new_project else [])])
         if baseline["state"] == "non_git" and (init is None or init.returncode != 0):
             stderr = "" if init is None else init.stderr.strip()
             warnings.append(f"git init failed{f': {stderr}' if stderr else ''}")
@@ -1145,7 +1149,8 @@ def _can_scaffold_project(root: Path, readiness: dict[str, object]) -> bool:
     )
 
 
-def initialize_project_git_for_request(workspace: Path, request: dict[str, object]) -> dict[str, object]:
+def initialize_project_git_for_request(workspace: Path, request: dict[str, object], *,
+                                       expected_root: Path | None = None) -> dict[str, object]:
     project_key = str(request.get("project_key", "") or "").strip()
     if not project_key:
         raise ValueError("project_key is required.")
@@ -1154,6 +1159,8 @@ def initialize_project_git_for_request(workspace: Path, request: dict[str, objec
     root_path = resolve_project_runtime_root(dict(target.get("repos", {})))
     if root_path is None:
         raise ValueError(f"No runtime root found for project: {normalize_project_key(project_key)}")
+    if expected_root is not None and root_path != expected_root:
+        raise ValueError("The configured project root changed before Git initialization.")
     scaffold = request.get("scaffold_new_project") is True
     if scaffold:
         readiness = read_bound_project_readiness(workspace, normalize_project_key(project_key), root_path)

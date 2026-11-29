@@ -1,4 +1,4 @@
-"""[INPUT]: 接收一次 Manager 请求的工具定义和回调。
+"""[INPUT]: 接收一次 Manager 或 Worker 会话的工具定义和回调。
 [OUTPUT]: 通过本地 MCP 返回工具定义与结果。
 [POS]: CodeBuddy 的 stdio 进程通过私有 socket 调用 GoodTeam。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -63,7 +63,7 @@ class ManagerMcp(ThreadingUnixStreamServer):
                 content = [{"type": "text", "text": item["text"]} for item in reply["contentItems"]]
                 result = {"content": content, "isError": not reply["success"]}
             except Exception:
-                result = {"content": [{"type": "text", "text": "This Manager tool call is no longer available."}],
+                result = {"content": [{"type": "text", "text": "This GoodTeam tool call is no longer available."}],
                           "isError": True}
         elif method == "ping":
             result = {}

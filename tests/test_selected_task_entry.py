@@ -10,12 +10,12 @@ from goodteam_os.assistant_queue import handle_queue_action
 from goodteam_os.task_assistant import TaskAssistantService
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
+from test_dispatch_isolation import repository
 
 
 @pytest.mark.parametrize("prepare_first", [False, True])
 def test_selected_role_draft_keeps_task_and_uses_same_batch_once(tmp_path, monkeypatch, prepare_first):
-    root = tmp_path / 'source'
-    root.mkdir()
+    root = repository(tmp_path / 'source')
     config = tmp_path / 'project.yaml'
     config.write_text(f'key: DEMO\nrepos:\n  root: {root}\nworker_backend:\n  mode: fake\n')
     task = LocalTaskStore(root, 'DEMO').create_task(title='Investigate failures', description='Read the known inputs.',

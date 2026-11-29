@@ -41,6 +41,8 @@ The batch adapter uses the shared dispatch pool. Each writing Worker runs in
 a retained Git copy and records the actual changed paths. The pool applies
 write-domain and capacity checks before dispatch. A batch can enter review
 only when its required job results can be attributed to the original tasks.
+Read-only batches without a Git commit can retain a directory snapshot instead.
+Their reports are bound to the snapshot and do not supply a landed Git result.
 
 Optional batch quality checks bind the candidate commit to host-run checks
 and independent Reviewer reports. A bounded correction uses that evidence

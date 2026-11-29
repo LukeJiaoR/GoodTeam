@@ -9,10 +9,14 @@ authorizes the configured Workers for those exact task revisions.
 The Task Assistant uses the existing `dispatch_tracks` pool, with at most ten
 simultaneous Workers and queued overflow. Tasks can share a Worker role; each
 task has its own track and Worker job identity. Concurrent writers need
-explicit disjoint `write_domains`. Each Worker runs in a retained Git copy;
-captured changes are checked against the approved paths before fan-in. A
-read-only task retains the existing read-only runtime policy and must produce
-no repository changes. Batch admission checks task claims, write-domain conflicts and Goal authority.
+explicit disjoint `write_domains`. Writing tasks run in a retained Git copy;
+captured changes are checked against the approved paths before fan-in. Manager
+can choose a read-only assignment for investigation or planning. When there is
+no Git commit yet, a batch of read-only tasks without project setup can use an
+isolated directory snapshot with the same task and Worker identities. The
+original directory is unchanged. These reports are review evidence and have no
+Git delivery candidate. Batch admission checks task claims, write-domain
+conflicts and Goal authority.
 
 The existing queue saves confirmation and runtime inputs before execution.
 The original project cards receive the batch/dispatch/job IDs. Retrying the

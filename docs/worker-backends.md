@@ -170,9 +170,12 @@ The CLI validates the saved sign-in when a task runs. See Tencent's
 In **Team**, configure a role and select `codebuddy` as its Agent.
 Leave the model empty for the CLI default or enter a CodeBuddy model ID.
 Confirm queued tasks as usual. The adapter gives CodeBuddy file tools in
-the isolated Git copy. Read-only tasks receive Read, Glob and Grep.
-Writable tasks also receive Edit and Write. Configure project batch checks
-to run shell-based tests.
+the isolated workspace. Read-only tasks receive Read, Glob and Grep.
+Writable tasks also receive Edit and Write. On macOS, both can run local shell
+commands and checks through `goodteam_terminal`. The sandbox gives each command
+temporary scratch space and limits file writes to a writable task's own
+workspace. Network operations and writes to Git metadata are unavailable in
+this tool. Batch fan-in checks changed paths before review.
 Projects carrying `.codebuddy/models.json` need a separate source
 configuration for this backend because the CLI loads that file as a model
 endpoint override.

@@ -1,13 +1,10 @@
-"""[INPUT]: 任务助手会话和 Manager 作业。
+"""[INPUT]: 任务助手会话、已排序的 Work 时间线和 Manager 作业。
 [OUTPUT]: 投影队列、草稿、会话和 Manager 活动。
 [POS]: 为 Work 提供项目会话状态。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 
 from collections.abc import Mapping
-
-from goodteam_os.conversation_projection import dedupe_timeline
-
 
 def is_assistant_activity(record: Mapping) -> bool:
     # Older manager turns predate a separate activity kind. Keep their durable
@@ -26,7 +23,7 @@ def build_project_assistant(session, workspace, *, project_key, jobs=()):
         "id": f"project-assistant:{project_key}",
         "project_key": project_key,
         "status": status,
-        "timeline": dedupe_timeline(workspace.get("manager_timeline", [])),
+        "timeline": workspace.get("manager_timeline", []),
         "runtime": session.get("runtime"),
         "assistant_requests": requests,
         "pending_team_decision": session.get("pending_team_decision"),

@@ -142,6 +142,10 @@ def worker_environment_instructions(environment, *, setup_tool=None, workspace=N
     import json
 
     context = {key: val for key, val in environment.items() if key not in {"setup", "configured_setup_cwd"}}
+    if environment.get("source_git_state") in {"non_git", "unborn"}:
+        context["snapshot_scope"] = ("The Worker directory is a read-only copy of the project without Git metadata. "
+                                     "The source Git state was observed by GoodTeam. Runtime directories, sensitive paths, "
+                                     "and nonregular entries were excluded from the snapshot.")
     setup = environment.get("setup")
     if setup:
         context["configured_setup_command"] = setup["command"]

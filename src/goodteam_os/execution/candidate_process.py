@@ -27,7 +27,8 @@ def now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def run_explicit_command(argv: list[str], root: Path, *, seconds: int, capture_review_output=False) -> dict:
+def run_explicit_command(argv: list[str], root: Path, *, seconds: int, capture_review_output=False,
+                         prepare_command=None, check_current=None) -> dict:
     started = now()
     result = {"status": "unknown", "reason": "validation_spawn_failed", "exit_code": None,
               "started_at": started, "finished_at": "", "producer": "local_operator_process"}
@@ -38,6 +39,10 @@ def run_explicit_command(argv: list[str], root: Path, *, seconds: int, capture_r
     with tempfile.TemporaryDirectory(prefix="goodteam-validation-home-") as home:
         env = {"PATH": os.defpath, "HOME": home, "TMPDIR": home, "LC_ALL": "C.UTF-8",
                "PYTHONDONTWRITEBYTECODE": "1", "GIT_TERMINAL_PROMPT": "0"}
+        if prepare_command is not None:
+            argv = prepare_command(argv, Path(home).resolve(), env)
+        if check_current is not None:
+            check_current()
         try:
             process = subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, close_fds=True, bufsize=0)
@@ -52,6 +57,8 @@ def run_explicit_command(argv: list[str], root: Path, *, seconds: int, capture_r
                         os.set_blocking(stream.fileno(), False)
                         selector.register(stream, selectors.EVENT_READ, name)
                     while selector.get_map() or process.poll() is None:
+                        if check_current is not None:
+                            check_current()
                         if time.monotonic() >= deadline:
                             result["reason"] = "validation_timeout"
                             break
