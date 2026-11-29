@@ -1,5 +1,5 @@
 """[INPUT]: 已授权的队列任务、项目任务、Git 基线与运行配置。
-[OUTPUT]: 隔离 Worker 的执行输入、结果正文与批次记录。
+[OUTPUT]: 隔离 Worker 的执行输入、可重放的批次结果与会话证据。
 [POS]: Manager 下发、人工确认和续跑共用批次准入与隔离派工。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -422,14 +422,23 @@ def iteration_batch_report(*, workspace, project_key, root, run_id):
     return report
 
 
+def _update_result(record, **fields):
+    if all(record.get(key) == value for key, value in fields.items()):
+        return False
+    record.update(fields, updated_at=datetime.now(UTC).isoformat())
+    return True
+
+
 def _settle_batch(workspace, project_key, root, batch, report=None, error=""):
     from goodteam_os.project_iteration_recovery import effective_dispatch_id
 
+    dispatch_id = effective_dispatch_id(batch)
     tasks = LocalTaskStore(root, project_key)
     jobs = {item.get("project_task_id"): item for item in (report or {}).get("jobs", [])}
     bindings = {binding["task_id"]: binding for binding in batch["task_bindings"]}
     task_statuses = {}
     with tasks._lock():
+        changed = False
         ledger = tasks._read()
         for task in ledger["tasks"]:
             if task.get("run_id") != batch["run_id"] or task.get("execution_origin") != "task_assistant_batch":
@@ -447,13 +456,13 @@ def _settle_batch(workspace, project_key, root, batch, report=None, error=""):
             # sibling failed. The batch's blocked fan-in still prevents delivery.
             intent_matches = project_task_intent(task) == bindings[task["id"]]["task_intent"]
             reviewable = intent_matches and job.get("outcome") == "ok" and job.get("attribution_status") == "captured"
-            task.update(status="review" if reviewable else "blocked", dispatch_job_id=job.get("job_id", ""),
-                        dispatch_run_id=job.get("dispatch_run_id", effective_dispatch_id(batch)),
-                        delivery_verified=False,
-                        execution_error=error if intent_matches else "Project task intent changed during execution.",
-                        updated_at=datetime.now(UTC).isoformat())
+            if _update_result(task, status="review" if reviewable else "blocked", dispatch_job_id=job.get("job_id", ""),
+                              dispatch_run_id=job.get("dispatch_run_id", dispatch_id), delivery_verified=False,
+                              execution_error=error if intent_matches else "Project task intent changed during execution."):
+                changed = True
             task_statuses[task["id"]] = task["status"]
-        tasks._write(ledger)
+        if changed:
+            tasks._write(ledger)
     status = "review" if (report or {}).get("all_ok") and all(
         task_statuses.get(identifier) in {"review", "done"} for identifier in batch["task_ids"]) else "blocked"
 
@@ -461,8 +470,8 @@ def _settle_batch(workspace, project_key, root, batch, report=None, error=""):
         saved = session["project_task_batches"][batch["run_id"]]
         if saved.get("status") in {"delivered", "abandoned"}:
             return session
-        saved.update(status=status, error=error, report_path=str(dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json"),
-                     integration=(report or {}).get("integration", {}), updated_at=datetime.now(UTC).isoformat())
+        _update_result(saved, status=status, error=error, report_path=str(dispatch_artifact_root(root, dispatch_id) / "report.json"),
+                       integration=(report or {}).get("integration", {}))
         for item in session["queued_task_proposals"]:
             if item.get("run_id") == batch["run_id"]:
                 item["status"] = task_statuses.get(item.get("project_task_id"), "blocked")
@@ -470,7 +479,7 @@ def _settle_batch(workspace, project_key, root, batch, report=None, error=""):
 
     TaskAssistantSessionStore(workspace, project_key)._mutate(persist)
     _publish_batch_result(workspace, project_key, root, batch, report, status)
-    return {"run_id": batch["run_id"], "dispatch_run_id": effective_dispatch_id(batch), "status": status,
+    return {"run_id": batch["run_id"], "dispatch_run_id": dispatch_id, "status": status,
             "execution_started": True, "report": report,
             "task_assistant_session": TaskAssistantSessionStore(workspace, project_key).read()}
 
@@ -550,6 +559,43 @@ def _publish_batch_result(workspace, project_key, root, batch, report, status):
                                                     "worker_results": evidence}})
 
 
+def _dispatch_initial_batch(*, workspace, project_key, root, batch):
+    from goodteam_os.project_candidate_handoff import verify_candidate_for_batch
+
+    scope = dict(workspace=workspace, project_key=project_key, root=root)
+    store = TaskAssistantSessionStore(workspace, project_key)
+
+    def require_authority():
+        _require_authority(workspace, project_key, root, batch["project_config"], batch.get("expected_authority"))
+        _require_continuation(store.read(), batch.get("expected_continuation_id"))
+        _require_goal_source(workspace, project_key, batch.get("goal_source"), batch["run_id"])
+
+    try:
+        with project_batch_guard(workspace, project_key):
+            _require_execution_slot(workspace, project_key, batch["run_id"], task_ids=batch.get("task_ids"))
+            require_authority()
+            _claim_tasks(root, project_key, batch)
+    except (ProjectBatchBusyError, ProjectBatchResourceBusy):
+        # Only the short, not-yet-executed admission was busy.
+        return None
+
+    def check_start(*_):
+        require_authority()
+        known = {t["id"]: t for t in LocalTaskStore(root, project_key).list_tasks()}
+        if any(binding["task_id"] not in known
+               or project_task_intent(known[binding["task_id"]]) != binding["task_intent"]
+               for binding in batch["task_bindings"]):
+            raise ValueError("The original task scope changed before Worker launch.")
+        verify_candidate_for_batch(**scope, batch=batch)
+
+    candidate_source = verify_candidate_for_batch(**scope, batch=batch)
+    return dispatch_tracks(project_root=Path(root).resolve(), tracks=batch["tracks"],
+        projects_dir=Path(workspace) / "projects", logical_task_id=batch["run_id"], require_isolation=True,
+        capacity_check_start=check_start,
+        **({"worker_setup": batch["worker_setup"]} if batch.get("worker_setup") else {}),
+        **({"candidate_source": candidate_source} if candidate_source is not None else {}))
+
+
 def _execute_batch(*, workspace, project_key, root, batch):
     from goodteam_os.dispatch_workspace import dispatch_workspace_lock
     from goodteam_os.project_iteration_recovery import effective_dispatch_id
@@ -558,47 +604,18 @@ def _execute_batch(*, workspace, project_key, root, batch):
         batch = TaskAssistantSessionStore(workspace, project_key).read()["project_task_batches"][batch["run_id"]]
         if batch.get("status") in {"delivered", "abandoned"}:
             return {"run_id": batch["run_id"], "status": batch["status"], "execution_started": False}
+        scope = dict(workspace=workspace, project_key=project_key, root=root)
         try:
-            if batch.get("current_recovery_attempt"):
-                from goodteam_os.project_iteration_recovery import execute_recovery
+            if (dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json").exists():
+                report = iteration_batch_report(**scope, run_id=batch["run_id"])
+            elif batch.get("current_recovery_attempt"):
+                from goodteam_os.project_iteration_recovery import dispatch_recovery
 
-                return execute_recovery(workspace=workspace, project_key=project_key, root=root, batch=batch)
-            report_path = dispatch_artifact_root(root, batch["dispatch_run_id"]) / "report.json"
-            if report_path.exists():
-                report = iteration_batch_report(workspace=workspace, project_key=project_key, root=root,
-                                                run_id=batch["run_id"])
-                return _settle_batch(workspace, project_key, root, batch, report=report)
-            try:
-                with project_batch_guard(workspace, project_key):
-                    _require_execution_slot(workspace, project_key, batch["run_id"], task_ids=batch.get("task_ids"))
-                    _require_authority(workspace, project_key, root, batch["project_config"], batch.get("expected_authority"))
-                    _require_continuation(TaskAssistantSessionStore(workspace, project_key).read(), batch.get("expected_continuation_id"))
-                    _require_goal_source(workspace, project_key, batch.get("goal_source"), batch["run_id"])
-                    _claim_tasks(root, project_key, batch)
-            except (ProjectBatchBusyError, ProjectBatchResourceBusy):
-                # Only the short, not-yet-executed admission was busy.
-                return {"run_id": batch["run_id"], "status": batch["status"], "execution_started": False}
-            def check_start(*_):
-                _require_goal_source(workspace, project_key, batch.get("goal_source"), batch["run_id"])
-                _require_continuation(TaskAssistantSessionStore(workspace, project_key).read(), batch.get("expected_continuation_id"))
-                _require_authority(workspace, project_key, root, batch["project_config"], batch.get("expected_authority"))
-                known = {t["id"]: t for t in LocalTaskStore(root, project_key).list_tasks()}
-                if any(binding["task_id"] not in known
-                       or project_task_intent(known[binding["task_id"]]) != binding["task_intent"]
-                       for binding in batch["task_bindings"]):
-                    raise ValueError("The original task scope changed before Worker launch.")
-                from goodteam_os.project_candidate_handoff import verify_candidate_for_batch
-
-                verify_candidate_for_batch(workspace=workspace, project_key=project_key, root=root, batch=batch)
-            from goodteam_os.project_candidate_handoff import verify_candidate_for_batch
-
-            candidate_source = verify_candidate_for_batch(workspace=workspace, project_key=project_key,
-                                                          root=root, batch=batch)
-            report = dispatch_tracks(project_root=Path(root).resolve(), tracks=batch["tracks"],
-                projects_dir=Path(workspace) / "projects", logical_task_id=batch["run_id"], require_isolation=True,
-                capacity_check_start=check_start,
-                **({"worker_setup": batch["worker_setup"]} if batch.get("worker_setup") else {}),
-                **({"candidate_source": candidate_source} if candidate_source is not None else {}))
+                report = dispatch_recovery(**scope, batch=batch)
+            else:
+                report = _dispatch_initial_batch(**scope, batch=batch)
+                if report is None:
+                    return {"run_id": batch["run_id"], "status": batch["status"], "execution_started": False}
         except Exception as exc:
             _settle_batch(workspace, project_key, root, batch, error=str(exc))
             raise

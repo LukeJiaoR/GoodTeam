@@ -1,5 +1,5 @@
 """[INPUT]: 原批次、终止凭据和 Manager 或用户的恢复决定。
-[OUTPUT]: 原任务卡的恢复校验、运行记录和重试结果。
+[OUTPUT]: 原任务卡的恢复校验、重试派工报告和放弃记录。
 [POS]: 复用原派工批次，仅为已终止的失败任务启动新尝试。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -507,10 +507,10 @@ def _admit_manager_retry(current, batch, command, pending, evidence):
     )
 
 
-def execute_recovery(*, workspace, project_key, root, batch):
-    """Called under the existing batch execution guard/Worker thread registry."""
+def dispatch_recovery(*, workspace, project_key, root, batch):
+    """Dispatch the admitted retry whose report is still missing."""
     from goodteam_os.dispatch import dispatch_tracks
-    from goodteam_os.project_iteration_execution import _settle_batch, _require_authority, _require_goal_source, _require_continuation
+    from goodteam_os.project_iteration_execution import _require_authority, _require_goal_source, _require_continuation
 
     store = TaskAssistantSessionStore(workspace, project_key)
     command_id = batch["current_recovery_attempt"]
@@ -519,32 +519,27 @@ def execute_recovery(*, workspace, project_key, root, batch):
         _require_goal_source(workspace, project_key, batch.get("goal_source"), batch["run_id"])
         _require_continuation(store.read(), command.get("manager_continuation_id"))
 
-    report_path = dispatch_artifact_root(root, command["dispatch_run_id"]) / "report.json"
-    if report_path.exists():
-        report = json.loads(read_bytes(report_path))
+    _require_authority(workspace, project_key, root, batch["project_config"], batch.get("expected_authority"))
+    read_dispatch_recovery(Path(root), command["source"])
+    if command["started"]:
+        # A reserved transport is not a new permission after restart. All
+        # original attempt jobs need durable returns before report recovery.
+        from goodteam_os.workers import WorkerJobStore
+        found = [job for job in WorkerJobStore(root).list_jobs() if job.get("run_id") == command["dispatch_run_id"]]
+        if len(found) != len(command["tracks"]):
+            raise ValueError("Recovery dispatch outcome is unknown; no replacement attempt was started.")
+        for job in found:
+            dispatch_job_terminal(Path(root), {**job, "job_id": job["id"], "dispatch_run_id": command["dispatch_run_id"]})
     else:
-        _require_authority(workspace, project_key, root, batch["project_config"], batch.get("expected_authority"))
-        read_dispatch_recovery(Path(root), command["source"])
-        if command["started"]:
-            # A reserved transport is not a new permission after restart. All
-            # original attempt jobs need durable returns before report recovery.
-            from goodteam_os.workers import WorkerJobStore
-            found = [job for job in WorkerJobStore(root).list_jobs() if job.get("run_id") == command["dispatch_run_id"]]
-            if len(found) != len(command["tracks"]):
-                raise ValueError("Recovery dispatch outcome is unknown; no replacement attempt was started.")
-            for job in found:
-                dispatch_job_terminal(Path(root), {**job, "job_id": job["id"], "dispatch_run_id": command["dispatch_run_id"]})
-        else:
-            check_start()
-            def started(session):
-                _require_continuation(session, command.get("manager_continuation_id"))
-                session["project_task_batches"][batch["run_id"]]["recovery_commands"][command_id]["started"] = True
-                return session
-            store._mutate(started)
-        reconcile_recovery_tasks(root, project_key, batch, command)
-        report = dispatch_tracks(project_root=Path(root).resolve(), tracks=command["tracks"],
-            projects_dir=Path(workspace) / "projects", logical_task_id=command["attempt_id"],
-            require_isolation=True, recovery_source=command["source"],
-            capacity_check_start=check_start,
-            **({"worker_setup": batch["worker_setup"]} if batch.get("worker_setup") else {}))
-    return _settle_batch(workspace, project_key, root, batch, report=report)
+        check_start()
+        def started(session):
+            _require_continuation(session, command.get("manager_continuation_id"))
+            session["project_task_batches"][batch["run_id"]]["recovery_commands"][command_id]["started"] = True
+            return session
+        store._mutate(started)
+    reconcile_recovery_tasks(root, project_key, batch, command)
+    return dispatch_tracks(project_root=Path(root).resolve(), tracks=command["tracks"],
+        projects_dir=Path(workspace) / "projects", logical_task_id=command["attempt_id"],
+        require_isolation=True, recovery_source=command["source"],
+        capacity_check_start=check_start,
+        **({"worker_setup": batch["worker_setup"]} if batch.get("worker_setup") else {}))
