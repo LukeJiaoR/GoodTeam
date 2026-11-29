@@ -98,15 +98,9 @@ def warnings_surface(
                 "message": "No rationale artifact is available.",
             }
         )
-    contract_warning = _task_contract_warning(evidence)
-    if contract_warning:
-        warnings.append(contract_warning)
-    runtime_policy_warning = _runtime_policy_warning(evidence)
-    if runtime_policy_warning:
-        warnings.append(runtime_policy_warning)
-    broker_status_warning = _broker_status_warning(evidence)
-    if broker_status_warning:
-        warnings.append(broker_status_warning)
+    for key in ("task_contract", "runtime_policy", "github_broker_status"):
+        if warning := _fallback_warning(evidence.get(key)):
+            warnings.append(warning)
     warnings.extend(_rationale_mapping_warnings(diff, rationale))
     integrity = evidence.get("memory_provenance_integrity")
     if _has_broken_memory_integrity(integrity):
@@ -119,52 +113,14 @@ def warnings_surface(
     return _dedupe_warnings(warnings)
 
 
-def _task_contract_warning(evidence: dict[str, Any]) -> dict[str, str] | None:
-    contract = evidence.get("task_contract")
-    if not isinstance(contract, dict) or contract.get("available"):
+def _fallback_warning(surface: object) -> dict[str, str] | None:
+    if not isinstance(surface, dict) or surface.get("available"):
         return None
-    warning = contract.get("fallback_warning")
+    warning = surface.get("fallback_warning")
     if not isinstance(warning, dict):
         return None
     code = str(warning.get("code", "")).strip()
-    if not code:
-        return None
-    return {
-        "code": code,
-        "message": str(warning.get("message", "")),
-    }
-
-
-def _runtime_policy_warning(evidence: dict[str, Any]) -> dict[str, str] | None:
-    policy = evidence.get("runtime_policy")
-    if not isinstance(policy, dict) or policy.get("available"):
-        return None
-    warning = policy.get("fallback_warning")
-    if not isinstance(warning, dict):
-        return None
-    code = str(warning.get("code", "")).strip()
-    if not code:
-        return None
-    return {
-        "code": code,
-        "message": str(warning.get("message", "")),
-    }
-
-
-def _broker_status_warning(evidence: dict[str, Any]) -> dict[str, str] | None:
-    status = evidence.get("github_broker_status")
-    if not isinstance(status, dict) or status.get("available"):
-        return None
-    warning = status.get("fallback_warning")
-    if not isinstance(warning, dict):
-        return None
-    code = str(warning.get("code", "")).strip()
-    if not code:
-        return None
-    return {
-        "code": code,
-        "message": str(warning.get("message", "")),
-    }
+    return {"code": code, "message": str(warning.get("message", ""))} if code else None
 
 
 def _rationale_mapping_warnings(
