@@ -225,41 +225,6 @@ def read_bound_project_readiness(
         raise _workspace_not_isolated_error(workspace, root) from exc
 
 
-def _verify_workspace_identity(workspace: Path, workspace_fd: int) -> None:
-    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
-    current_fd = os.open(workspace, flags)
-    try:
-        if descriptor_identity(current_fd) != descriptor_identity(workspace_fd):
-            raise OSError(errno.ENOTDIR, "GoodTeam workspace directory changed")
-    finally:
-        os.close(current_fd)
-
-
-def _validate_project_root_identity(
-    readiness: dict[str, object],
-    root: Path,
-    *,
-    project_key: str,
-) -> None:
-    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(root, flags)
-    try:
-        current = os.fstat(descriptor)
-    finally:
-        os.close(descriptor)
-    stored = readiness.get("root_identity")
-    if (
-        not isinstance(stored, dict)
-        or stored.get("device") != current.st_dev
-        or stored.get("inode") != current.st_ino
-    ):
-        raise ProjectImportError(
-            "project_readiness_mismatch",
-            "Project readiness root identity does not match the requested project.",
-            details={"project_key": project_key},
-        )
-
-
 def _validate_project_readiness_binding(
     readiness: dict[str, object],
     *,
