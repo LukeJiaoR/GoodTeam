@@ -55,18 +55,8 @@ def _snapshot() -> GitHubIssueSnapshot:
     )
 
 
-def _install_fake_api(monkeypatch, client: FakeGitHubClient):
-    from goodteam_os.execution.api import ExecutionAPI
-
-    def factory(project_root, *, github_client=None, clock=None):
-        return ExecutionAPI(project_root, github_client=client, clock=clock)
-
-    monkeypatch.setattr(cli, "ExecutionAPI", factory)
-
-
-def test_execution_cli_commands_emit_stable_json(tmp_path, monkeypatch, capsys):
+def test_execution_cli_replays_history_as_json_without_writing(tmp_path, capsys):
     client = FakeGitHubClient()
-    _install_fake_api(monkeypatch, client)
 
     run = ExecutionOrchestrator(tmp_path, client).intake_github_issue(
         repo="LukeJiaoR/GoodTeam", issue_number=230, adapter="fake"
@@ -78,15 +68,27 @@ def test_execution_cli_commands_emit_stable_json(tmp_path, monkeypatch, capsys):
     assert built["run"]["status"] == "succeeded" and "worker_job" in built
     assert "candidate_delivery" not in built
 
-    for command, key in [("pr", "binding"), ("ci", "ci"), ("replay", "events")]:
-        assert (
-            cli.main(["execution", command, "--execution-id", execution_id, "--project-root", str(tmp_path)])
-            == 0
-        )
-        payload = json.loads(capsys.readouterr().out)
-        assert payload["status"] == "ok"
-        assert payload["execution_id"] == execution_id
-        assert key in payload
+    from goodteam_os.execution.ledger import ExecutionLedger
+
+    ledger = ExecutionLedger(tmp_path)
+    before = ledger.read_events(execution_id)
+    assert cli.main(["execution", "replay", "--execution-id", execution_id, "--project-root", str(tmp_path)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "ok"
+    assert payload["execution_id"] == execution_id
+    assert payload["events"]
+    assert ledger.read_events(execution_id) == before
+
+
+def test_execution_cli_has_no_legacy_write_commands(capsys):
+    parser = cli.build_parser()
+    for command in ("pr", "ci", "record-review-decision", "start-correction-loop", "stop-correction-loop",
+                    "prepare-correction-worker", "run-correction-worker", "validate-candidate",
+                    "continue-automatic-review", "stop-automatic-review"):
+        with pytest.raises(SystemExit) as exc_info:
+            parser.parse_args(["execution", command])
+        assert exc_info.value.code == 2
+        assert f"invalid choice: {command!r}" in capsys.readouterr().err
 
 
 def test_execution_cli_missing_required_args_returns_parser_error(tmp_path):
@@ -94,3 +96,33 @@ def test_execution_cli_missing_required_args_returns_parser_error(tmp_path):
         cli.main(["execution", "replay", "--project-root", str(tmp_path)])
 
     assert exc_info.value.code == 2
+
+
+def test_approved_batch_quality_keeps_the_existing_runtime_authorities(tmp_path, monkeypatch):
+    from goodteam_os import project_iteration_quality, web
+    from goodteam_os.execution import correction_native
+    from goodteam_os.skills import codex_runtime
+
+    review, correction = object(), object()
+    observed = {}
+    monkeypatch.setattr(codex_runtime, "review_worker_kwargs",
+                        lambda value: {"codex_review_admission": value} if value is not None else {})
+    monkeypatch.setattr(correction_native, "correction_worker_kwargs",
+                        lambda value: {"codex_correction_admission": value} if value is not None else {})
+    monkeypatch.setattr(web, "_project_target_and_root", lambda workspace, key: (key, {}, tmp_path))
+
+    def advance(**kwargs):
+        observed.update(kwargs)
+        return {"status": "observed"}
+
+    monkeypatch.setattr(project_iteration_quality, "advance_project_batch_quality", advance)
+    base = ["--workspace", str(tmp_path), "--project-key", "DEMO", "--run-id", "batch-1"]
+    authorities = dict(codex_review_admission=review, codex_correction_admission=correction)
+    digest = "a" * 64
+    assert cli.main(["batch-quality", "advance", *base, "--expected-input-digest", digest], **authorities) == 0
+    assert observed == {
+        "workspace": tmp_path, "root": tmp_path, "project_key": "DEMO", "run_id": "batch-1",
+        "confirmed": True, "expected_input_digest": digest, "billing_acknowledged": False, **authorities,
+    }
+    with pytest.raises(ValueError, match="batch-quality advance"):
+        cli.main(["batch-quality", "status", *base], **authorities)

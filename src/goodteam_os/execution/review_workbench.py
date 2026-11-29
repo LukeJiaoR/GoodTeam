@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import argparse
-import json
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +19,6 @@ from goodteam_os.execution.review_workbench_diff import diff_surface
 from goodteam_os.execution.review_workbench_rationale_mapping import (
     map_changed_files_to_rationale,
 )
-from goodteam_os.execution.review_workbench_renderer import render_review_workbench
 from goodteam_os.execution.review_workbench_report import retained_report
 from goodteam_os.execution.review_workbench_surfaces import (
     latest_review_decision,
@@ -157,20 +154,6 @@ class ReviewWorkbenchService:
         )
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m goodteam_os.execution.review_workbench")
-    parser.add_argument("execution_id")
-    parser.add_argument("--project-root", type=Path, default=Path("."))
-    parser.add_argument("--json", action="store_true")
-    args = parser.parse_args(argv)
-    review = ReviewWorkbenchService(args.project_root).get_review(args.execution_id)
-    if args.json:
-        print(json.dumps(review, indent=2))
-    else:
-        print(render_review_workbench(review), end="")
-    return 0
-
-
 def _decision_payload(
     execution_id: str,
     *,
@@ -236,7 +219,3 @@ def _normalize_decision(decision: str) -> str:
         allowed = ", ".join(ALLOWED_REVIEW_DECISIONS)
         raise ValueError(f"Review decision must be one of: {allowed}")
     return normalized
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

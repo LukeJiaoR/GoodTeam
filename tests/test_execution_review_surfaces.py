@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
@@ -133,3 +135,16 @@ def _capture_dashboard_requests(workspace: Path, monkeypatch):
         )
 
     return simulate
+
+
+
+def test_product_history_does_not_import_the_legacy_dispatcher():
+    subprocess.run([sys.executable, "-c", """
+import sys
+from goodteam_os import cli, web
+legacy = ("goodteam_os.execution.api", "goodteam_os.execution.orchestrator")
+assert not any(module in sys.modules for module in legacy)
+from goodteam_os.execution import ExecutionAPI, ExecutionOrchestrator
+assert ExecutionAPI.__module__ == legacy[0]
+assert ExecutionOrchestrator.__module__ == legacy[1]
+"""], check=True)

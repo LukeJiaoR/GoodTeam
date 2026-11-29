@@ -4,7 +4,7 @@
 Manager 与 Goal 共用任务队列和隔离 Worker 池。
 
 AGENTS.md: 本目录的成员与职责边界。
-execution/: 执行身份、PR 绑定、审批与 Reviewer 服务。证据清单和记忆归档共用回放规则，GitHub 状态共用 PR 编号校验。
+execution/: 历史记录读取、执行身份、PR 绑定、审批与 Reviewer 服务。证据清单和记忆归档共用回放规则，GitHub 状态共用 PR 编号校验。
 memory_core/: 角色记忆的纯投影与上下文规则。
 skills/: Skill 包、绑定和快照。QA 默认方法先运行 Ego Skill 引导并附截图。Codex 读取固定文件，Pi 使用读取代理。
 __init__.py: GoodTeam Python 包入口。
@@ -19,7 +19,7 @@ assistant_requests.py: 会话请求接收、停止与中断恢复。
 assistant_runtime.py: Manager 运行时快照、状态与安全失败信息。
 assistant_workspace.py: 投影项目会话、草稿、队列与 Manager 活动。
 attempt_memory.py: Bounded, read-only ordinary Worker memory observations for one exact attempt.
-cli.py: 启动服务、接收 Issue 并调用批次质量和执行命令。
+cli.py: 启动服务、接收 Issue、管理批次质量并读取历史执行。
 codebuddy_manager.py: 从独立 ACP 会话读取 CodeBuddy 模型与档位。Manager 会话使用该轮 MCP 工具及受限终端。
 codebuddy_worker.py: 在隔离工作区提供 CodeBuddy 文件工具和受限终端，读取 CLI 最终结果。
 codex_app_server.py: Codex app-server 的 JSONL 双向传输；回调交给 Manager 服务。

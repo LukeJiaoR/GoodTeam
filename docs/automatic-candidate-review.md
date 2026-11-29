@@ -1,5 +1,7 @@
 # Automatic exact-candidate review
 
+> Historical reference: the standalone execution write commands and review POST routes shown below are retired. Use Work for current review and recovery, and see [batch quality](project-batch-quality.md) for the supported batch CLI. Existing execution records remain readable.
+
 The trusted application controller connects existing candidate checks to the
 registered independent Reviewer and consumes its retained report. It can return
 `reviewed` without writing a human attestation or waiting for a mandatory final

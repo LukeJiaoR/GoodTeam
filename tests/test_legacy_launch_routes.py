@@ -20,6 +20,10 @@ def test_retired_write_routes_are_not_served(tmp_path, monkeypatch):
                         ("/smoke-run", '{"suite":"not-a-suite"}'),
                         ("/server-actions/run", "{}"),
                         ("/executions/retired/run", "{}"),
+                        *((f"/executions/retired/{action}", "{}") for action in (
+                            "pr", "ci", "review-workbench/decision", "correction/start",
+                            "correction/stop", "correction/prepare-worker",
+                        )),
                     ):
                         connection = HTTPConnection(host, port, timeout=5)
                         try:

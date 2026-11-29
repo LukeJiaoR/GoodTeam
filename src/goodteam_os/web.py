@@ -31,7 +31,7 @@ from uuid import uuid4
 from goodteam_os import context as project_context
 from goodteam_os.database import provider_environment
 from goodteam_os.worker_capabilities import REASONING_DEPTHS
-from goodteam_os.execution import ExecutionAPI
+from goodteam_os.execution.history import ExecutionHistory
 from goodteam_os.frontend_assets import FrontendAssetsNotFound, resolve_frontend_dist
 from goodteam_os.manager_execution import ManagerExecutionError
 from goodteam_os.task_assistant import TaskAssistantService
@@ -3023,78 +3023,12 @@ def handle_execution_get(path: str, query: dict[str, list[str]]) -> tuple[int, d
     execution_id = match.group(1)
     surface = match.group(2) or ""
     try:
-        api = ExecutionAPI(_execution_project_root_from_query(query))
-        if surface == "ledger":
-            return 200, api.ledger(execution_id)
+        history = ExecutionHistory(_execution_project_root_from_query(query))
         if surface == "review-workbench":
-            return 200, api.get_review_workbench(execution_id)
-        return 200, api.replay(execution_id)
+            return 200, history.get_review_workbench(execution_id)
+        return 200, history.replay(execution_id)
     except ValueError as exc:
         return _execution_error_response(exc)
-
-
-def handle_execution_post(path: str, request: dict[str, object]) -> tuple[int, dict[str, object]] | None:
-    try:
-        correction_match = re.fullmatch(r"/executions/([^/]+)/correction/(start|stop|prepare-worker)", path)
-        if correction_match is not None:
-            api = ExecutionAPI(_execution_project_root_from_body(request))
-            execution_id, action = correction_match.groups()
-            if action == "stop":
-                return 200, api.stop_correction_loop(execution_id, loop_id=_required_str(request, "loop_id"))
-            if action == "prepare-worker":
-                return 200, api.prepare_correction_worker(execution_id, loop_id=_required_str(request, "loop_id"),
-                    receipt_id=_required_str(request, "validation_receipt"), head_sha=_required_str(request, "head"),
-                    operation_id=_required_str(request, "operation_id"))
-            return 200, api.start_correction_loop(execution_id,
-                receipt_id=_required_str(request, "validation_receipt"), head_sha=_required_str(request, "head"))
-
-        decision_match = re.fullmatch(r"/executions/([^/]+)/review-workbench/decision", path)
-        if decision_match is not None:
-            return _record_review_workbench_decision(decision_match.group(1), request)
-
-        match = re.fullmatch(r"/executions/([^/]+)/(pr|ci)", path)
-        if match is None:
-            return None
-        execution_id = match.group(1)
-        api = ExecutionAPI(_execution_project_root_from_body(request))
-        command = match.group(2)
-        if command == "pr":
-            return 200, api.create_or_reuse_pr(execution_id)
-        return 200, api.observe_ci(execution_id)
-    except ValueError as exc:
-        return _execution_error_response(exc)
-
-
-def _record_review_workbench_decision(
-    execution_id: str,
-    request: dict[str, object],
-) -> tuple[int, dict[str, object]]:
-    api = ExecutionAPI(_execution_project_root_from_body(request))
-    decision = _required_str(request, "decision").lower()
-    reviewer = _required_str(request, "reviewer")
-    reason = str(request.get("reason", "")).strip()
-    api.replay(execution_id)
-    if request.get("validation_receipt") or request.get("head"):
-        # The same-origin form records an explicit human attestation only. It
-        # cannot execute commands, accept delivery or authenticate independence.
-        result = api.attest_candidate_review(execution_id,
-            receipt_id=_required_str(request, "validation_receipt"), head_sha=_required_str(request, "head"),
-            reviewer=reviewer, decision=decision, reason=reason, origin="explicit_operator_workbench")
-        return 200, {"status": "recorded", "execution_id": execution_id, "human_record": result,
-                     "acceptance_status": "unknown"}
-    if decision == "approve":
-        review = api.get_review_workbench(execution_id)
-        workbench_status = str(review.get("status", "")).strip()
-        if workbench_status != "completed":
-            raise ValueError("approve decision requires completed execution")
-    result = api.record_review_decision(execution_id, decision, reviewer, reason)
-    review = api.get_review_workbench(execution_id)
-    return 200, {
-        **result,
-        "execution_id": execution_id,
-        "reviewer_decision": dict(review.get("reviewer_decision", {})),
-        "workbench_status": str(review.get("status", "")),
-    }
 
 
 def _execution_project_root_from_query(query: dict[str, list[str]]) -> Path:
@@ -3103,20 +3037,6 @@ def _execution_project_root_from_query(query: dict[str, list[str]]) -> Path:
     if not value.strip():
         raise ValueError("project_root is required")
     return Path(value)
-
-
-def _execution_project_root_from_body(request: dict[str, object]) -> Path:
-    value = str(request.get("project_root", "")).strip()
-    if not value:
-        raise ValueError("project_root is required")
-    return Path(value)
-
-
-def _required_str(request: dict[str, object], field_name: str) -> str:
-    value = str(request.get(field_name, "")).strip()
-    if not value:
-        raise ValueError(f"{field_name} is required")
-    return value
 
 
 def _execution_error_response(exc: ValueError) -> tuple[int, dict[str, object]]:
@@ -3795,11 +3715,7 @@ def serve(
             normalized_path = project_path
             if normalized_path.startswith("/api/"):
                 normalized_path = normalized_path.removeprefix("/api")
-            is_execution_path = bool(
-                re.fullmatch(r"/executions/[^/]+/(pr|ci|review-workbench/decision|correction/start|correction/stop|correction/prepare-worker)", normalized_path)
-            )
-
-            if not is_project_path and not is_skill_path and not is_execution_path and normalized_path not in {
+            if not is_project_path and not is_skill_path and normalized_path not in {
                 "/report-bug", "/context-estimate", "/context-generate",
                 "/project-config", "/project-delete", "/open-path",
                 "/fs/choose",
@@ -3820,21 +3736,6 @@ def serve(
                     )
                 )
                 return
-            if re.fullmatch(r"/executions/[^/]+/(review-workbench/decision|correction/start|correction/stop|correction/prepare-worker)", normalized_path):
-                if not _protected_execution_origin_is_trusted(
-                    origin=str(self.headers.get("Origin", "")), request_host=str(self.headers.get("Host", "")),
-                    server_host=host, server_port=self.server.server_port,
-                    fetch_site=str(self.headers.get("Sec-Fetch-Site", "")),
-                ):
-                    self._send_api_error(ProjectApiError("same_origin_required",
-                        "Protected execution records require the configured GoodTeam origin.", 403,
-                        recovery=["retry_from_goodteam_origin"]))
-                    return
-                if str(self.headers.get("Content-Type", "")).split(";", 1)[0].strip().lower() != "application/json":
-                    self._send_api_error(ProjectApiError("json_content_type_required",
-                        "Protected execution requests require application/json.", 415,
-                        recovery=["send_json_request"]))
-                    return
             if is_skill_path:
                 try:
                     client = ipaddress.ip_address(str(self.client_address[0]))
@@ -3895,14 +3796,6 @@ def serve(
                     self._send_json(status, result)
                     return
                 request = json.loads(raw_body.decode("utf-8") or "{}")
-                if is_execution_path:
-                    execution_response = handle_execution_post(normalized_path, request)
-                    if execution_response is None:
-                        self.send_error(404)
-                        return
-                    status, result = execution_response
-                    self._send_json(status, result)
-                    return
                 if normalized_path == "/fs/choose":
                     mode = str(request.get("mode", "")).strip().lower()
                     if mode not in {"file", "directory"}:

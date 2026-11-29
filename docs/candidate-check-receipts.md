@@ -1,5 +1,7 @@
 # Explicit candidate checks and acceptance visibility
 
+> Historical reference: the standalone execution write commands and review POST routes shown below are retired. Use Work for current review and recovery, and see [batch quality](project-batch-quality.md) for the supported batch CLI. Existing execution records remain readable.
+
 This slice adds one usable path from the original captured issue contract to an
 observed local command, an optional human record, and the existing Review
 Workbench. Running a check does not launch a model or establish acceptance by

@@ -1,5 +1,7 @@
 # Browser Review Workbench MVP
 
+> Historical reference: the standalone execution write commands and review POST routes shown below are retired. Use Work for current review and recovery, and see [batch quality](../project-batch-quality.md) for the supported batch CLI. Existing execution records remain readable.
+
 Historical design record. The standalone HTML page and CLI HTML export were
 retired; the execution review JSON and shared evidence services remain.
 

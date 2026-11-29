@@ -67,6 +67,10 @@ The desktop Web experience stays centered on one project conversation:
 | **Explicit human decisions** | Batch confirmations, task changes, and delivery decisions are bound to server-owned state. Model interpretation and Worker output provide advice and evidence, not authority. |
 | **Local-first records** | Conversations, confirmed batch records, task ledgers, Worker receipts, and memory persist in local workspace/project storage, with optional external integrations. |
 
+Use Work for active task review and recovery, or `goodteam batch-quality` for
+explicit checks and review on a confirmed batch. `goodteam execution replay`
+and `goodteam execution review` remain read-only for historical records.
+
 Explore [Worker backends and Pi controls](docs/worker-backends.md), [execution identity](docs/execution-identity.md), and the [review and approval guide](docs/review-and-approval-guide.md).
 
 For the project loop, read [continuation](docs/project-continuation.md),

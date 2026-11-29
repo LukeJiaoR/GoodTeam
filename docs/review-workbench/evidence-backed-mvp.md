@@ -9,11 +9,13 @@ projects its canonical evidence into a reviewable contract:
 ExecutionAPI(project_root).get_review_workbench(execution_id)
 ```
 
-The textual renderer is available through:
+For historical CLI reads, use the JSON command:
 
 ```bash
-python -m goodteam_os.execution.review_workbench <execution_id> --project-root <repo>
+goodteam execution review --execution-id <execution_id> --project-root <repo>
 ```
+
+The former standalone text renderer is retired.
 
 When using the local server, the same canonical object is exposed at:
 
@@ -21,11 +23,8 @@ When using the local server, the same canonical object is exposed at:
 /api/executions/<execution_id>/review-workbench?project_root=<repo>
 ```
 
-The guarded decision API is available through the local server:
-
-```text
-POST /api/executions/<execution_id>/review-workbench/decision
-```
+The historic decision POST endpoint is retired; use Work for current decisions.
+The history surfaces continue to display decisions already recorded.
 
 ## Evidence Source Contract
 

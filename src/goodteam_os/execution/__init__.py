@@ -27,7 +27,6 @@ from goodteam_os.execution.models import (
     LedgerEventType,
     TaskContract,
 )
-from goodteam_os.execution.orchestrator import ExecutionOrchestrator
 from goodteam_os.execution.path_claims import (
     PathClaim,
     PathClaimInference,
@@ -37,7 +36,16 @@ from goodteam_os.execution.pr import PullRequestBindingService
 from goodteam_os.execution.ci import CIStatusService
 from goodteam_os.execution.review_workbench import ReviewWorkbenchService
 from goodteam_os.execution.sandbox import SandboxGitAdapter, SandboxService
-from goodteam_os.execution.api import ExecutionAPI
+
+
+def __getattr__(name):
+    if name == "ExecutionAPI":
+        from goodteam_os.execution.api import ExecutionAPI
+        return ExecutionAPI
+    if name == "ExecutionOrchestrator":
+        from goodteam_os.execution.orchestrator import ExecutionOrchestrator
+        return ExecutionOrchestrator
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [

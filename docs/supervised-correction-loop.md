@@ -1,5 +1,7 @@
 # Supervised correction rounds
 
+> Historical reference: the standalone execution write commands and review POST routes shown below are retired. Use Work for current review and recovery, and see [batch quality](project-batch-quality.md) for the supported batch CLI. Existing execution records remain readable.
+
 The issue-execution Review Workbench connects exact candidate feedback to a
 bounded sequence of new candidates and actual local checks. Feedback can come
 from an optional human record or the independent Reviewer consumed by the
