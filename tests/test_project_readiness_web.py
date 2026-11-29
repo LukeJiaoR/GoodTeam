@@ -7,6 +7,7 @@ import pytest
 
 from goodteam_os import web
 from goodteam_os.project_import import ProjectImportError, confirm_project_mode, import_project
+from goodteam_os.project_readiness import ProjectReadinessStore
 
 
 def _sync_dispatch(
@@ -116,6 +117,29 @@ def test_new_project_api_persists_brief_and_never_writes_target(
     assert home["readiness"]["lifecycle"] == "ready"
     assert home["readiness"]["inputs"]["brief"] == "A project-ready workspace"
     assert list(root.iterdir()) == []
+
+
+def test_failed_mode_confirmation_restores_original_readiness_and_can_retry(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    root = tmp_path / "repo"
+    root.mkdir()
+    key = import_project(workspace, str(root))["project"]["project_key"]
+    path = workspace / "state" / "projects" / key / "readiness.json"
+    original = path.read_bytes()
+    inode = path.stat().st_ino
+
+    def fail_verification(_store, _key):
+        assert json.loads(path.read_bytes())["project_mode"] == "existing_project"
+        raise OSError("verification failed")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(ProjectReadinessStore, "_verify_anchored_write", fail_verification)
+        with pytest.raises(OSError, match="verification failed"):
+            confirm_project_mode(workspace, key, root, "existing_project")
+
+    assert path.read_bytes() == original
+    assert path.stat().st_ino == inode
+    assert confirm_project_mode(workspace, key, root, "existing_project")["project_mode"] == "existing_project"
 
 
 def test_readiness_step_artifact_api_uses_step_id_not_a_filesystem_path(

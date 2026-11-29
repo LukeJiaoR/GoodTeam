@@ -12,11 +12,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from goodteam_os._project_files import (
+    FileIdentity,
+    descriptor_identity,
+    entry_identity,
+    open_directory_at,
+    unlink_if_descriptor,
+)
 from goodteam_os.project_runtime import normalize_project_key
 from goodteam_os import state_documents
 from goodteam_os.database import database_configured
 
 
+_LOG = logging.getLogger(__name__)
 MANIFEST_NAMES = {
     "package.json",
     "pyproject.toml",
@@ -46,7 +54,6 @@ MODE_STEPS = {
         "worker_preflight",
     ],
 }
-FileIdentity = tuple[int, int]
 _EXPECTED_DESCRIPTOR_UNSET = object()
 
 
@@ -190,24 +197,11 @@ class ProjectReadinessStore:
         if mode not in MODE_STEPS:
             raise ValueError("mode must be new_project or existing_project")
 
-        key = normalize_project_key(project_key)
-        if database_configured():
-            return self.mutate(key, lambda readiness: _confirmed_mode_readiness(readiness, mode),
-                               readiness_validator=readiness_validator)
-        if self.workspace_fd is not None:
-            return self._confirm_mode_anchored(
-                key,
-                mode,
-                readiness_validator=readiness_validator,
-            )
-        readiness = self.read(key)
-        if readiness is None:
-            raise ValueError(f"No readiness found for project: {key}")
-        if readiness_validator is not None:
-            readiness_validator(readiness)
-        readiness = _confirmed_mode_readiness(readiness, mode)
-        self._write(key, readiness)
-        return readiness
+        return self.mutate(
+            project_key,
+            lambda readiness: _confirmed_mode_readiness(readiness, mode),
+            readiness_validator=readiness_validator,
+        )
 
     def mutate(
         self,
@@ -288,37 +282,6 @@ class ProjectReadinessStore:
                 os.close(readiness_descriptor)
             _close_descriptors(descriptors)
 
-    def _confirm_mode_anchored(
-        self,
-        key: str,
-        mode: str,
-        *,
-        readiness_validator: Callable[[dict[str, object]], None] | None,
-    ) -> dict[str, object]:
-        descriptors = self._open_project_directory_chain(key, create=False)
-        if descriptors is None:
-            raise ValueError(f"No readiness found for project: {key}")
-        readiness_descriptor: int | None = None
-        try:
-            readiness, readiness_descriptor = self._read_anchored_from_descriptors(
-                key,
-                descriptors,
-            )
-            if readiness_validator is not None:
-                readiness_validator(readiness)
-            confirmed = _confirmed_mode_readiness(readiness, mode)
-            self._write_anchored(
-                key,
-                confirmed,
-                descriptors=descriptors,
-                expected_descriptor=readiness_descriptor,
-            )
-            return confirmed
-        finally:
-            if readiness_descriptor is not None:
-                os.close(readiness_descriptor)
-            _close_descriptors(descriptors)
-
     def _verify_anchored_write(self, project_key: str) -> None:
         if database_configured():
             key = normalize_project_key(project_key)
@@ -341,16 +304,16 @@ class ProjectReadinessStore:
         if descriptors is None:
             raise OSError(errno.ENOTDIR, f"Readiness directory disappeared: {key}")
         try:
-            if tuple(_descriptor_identity(fd) for fd in descriptors) != tuple(
-                _descriptor_identity(fd) for fd in expected.descriptors
+            if tuple(descriptor_identity(fd) for fd in descriptors) != tuple(
+                descriptor_identity(fd) for fd in expected.descriptors
             ):
                 raise OSError(errno.ENOTDIR, f"Readiness directory changed: {key}")
             self._verify_current_chain(key, descriptors)
             try:
-                readiness_identity = _entry_identity(descriptors[-1], "readiness.json")
+                readiness_identity = entry_identity(descriptors[-1], "readiness.json")
             except FileNotFoundError as exc:
                 raise OSError(errno.ENOTDIR, f"Readiness file disappeared: {key}") from exc
-            if readiness_identity != _descriptor_identity(
+            if readiness_identity != descriptor_identity(
                 expected.readiness_descriptor
             ):
                 raise OSError(errno.ENOTDIR, f"Readiness file changed: {key}")
@@ -537,13 +500,13 @@ class ProjectReadinessStore:
                 readiness = json.load(readiness_file)
             self._verify_current_chain(key, descriptors)
             try:
-                current_identity = _entry_identity(project_fd, "readiness.json")
+                current_identity = entry_identity(project_fd, "readiness.json")
             except FileNotFoundError as exc:
                 raise OSError(
                     errno.ENOTDIR,
                     f"Readiness file disappeared: {key}",
                 ) from exc
-            if current_identity != _descriptor_identity(descriptor):
+            if current_identity != descriptor_identity(descriptor):
                 raise OSError(errno.ENOTDIR, f"Readiness file changed: {key}")
             if not isinstance(readiness, dict):
                 raise ValueError(f"readiness for {key!r} must be a JSON object")
@@ -588,7 +551,7 @@ class ProjectReadinessStore:
             else:
                 current_descriptor = os.dup(expected_descriptor)
             current_identity = (
-                _descriptor_identity(current_descriptor)
+                descriptor_identity(current_descriptor)
                 if current_descriptor is not None
                 else None
             )
@@ -606,7 +569,7 @@ class ProjectReadinessStore:
                     dst_dir_fd=project_fd,
                     follow_symlinks=False,
                 )
-                if _entry_identity(project_fd, backup_name) != current_identity:
+                if entry_identity(project_fd, backup_name) != current_identity:
                     raise OSError(errno.ENOTDIR, f"Readiness backup changed: {key}")
                 if _entry_identity_or_none(project_fd, "readiness.json") != current_identity:
                     raise OSError(errno.ENOTDIR, f"Readiness file changed: {key}")
@@ -627,7 +590,7 @@ class ProjectReadinessStore:
                 temporary.write("\n")
                 temporary.flush()
                 os.fsync(temporary.fileno())
-            published_identity = _descriptor_identity(published_descriptor)
+            published_identity = descriptor_identity(published_descriptor)
             self._verify_current_chain(key, descriptors)
             if _entry_identity_or_none(project_fd, "readiness.json") != current_identity:
                 raise OSError(errno.ENOTDIR, f"Readiness file changed: {key}")
@@ -657,7 +620,7 @@ class ProjectReadinessStore:
             )
             temporary_created = False
             self._verify_current_chain(key, descriptors)
-            if _entry_identity(project_fd, "readiness.json") != published_identity:
+            if entry_identity(project_fd, "readiness.json") != published_identity:
                 raise OSError(errno.ENOTDIR, f"Readiness file changed: {key}")
             self._anchored_writes[key] = transaction
             transaction = None
@@ -670,10 +633,11 @@ class ProjectReadinessStore:
                 transaction = None
             elif backup_name is not None and current_descriptor is not None:
                 try:
-                    _unlink_if_descriptor(
+                    unlink_if_descriptor(
                         project_fd,
                         backup_name,
                         current_descriptor,
+                        logger=_LOG,
                         restore_foreign=False,
                     )
                 except OSError:
@@ -682,10 +646,11 @@ class ProjectReadinessStore:
         finally:
             if temporary_created and published_descriptor is not None:
                 try:
-                    _unlink_if_descriptor(
+                    unlink_if_descriptor(
                         project_fd,
                         temporary_name,
                         published_descriptor,
+                        logger=_LOG,
                     )
                 except OSError:
                     pass
@@ -699,10 +664,11 @@ class ProjectReadinessStore:
     def _remove_anchored_backup(self, anchored: AnchoredWrite) -> None:
         if anchored.backup_name is None or anchored.backup_descriptor is None:
             return
-        _unlink_if_descriptor(
+        unlink_if_descriptor(
             anchored.descriptors[-1],
             anchored.backup_name,
             anchored.backup_descriptor,
+            logger=_LOG,
         )
 
     def _rollback_anchored_transaction(self, anchored: AnchoredWrite) -> None:
@@ -720,11 +686,12 @@ class ProjectReadinessStore:
                     if _entry_identity_or_none(
                         project_fd,
                         anchored.temporary_name,
-                    ) == _descriptor_identity(anchored.readiness_descriptor):
-                        _unlink_if_descriptor(
+                    ) == descriptor_identity(anchored.readiness_descriptor):
+                        unlink_if_descriptor(
                             project_fd,
                             anchored.temporary_name,
                             anchored.readiness_descriptor,
+                            logger=_LOG,
                         )
                 finally:
                     _close_anchored_descriptors(anchored)
@@ -735,7 +702,7 @@ class ProjectReadinessStore:
             anchored.backup_name is not None and anchored.backup_descriptor is not None
         )
         backup_identity = (
-            _descriptor_identity(anchored.backup_descriptor)
+            descriptor_identity(anchored.backup_descriptor)
             if anchored.backup_descriptor is not None
             else None
         )
@@ -744,7 +711,7 @@ class ProjectReadinessStore:
             != backup_identity
         ):
             raise OSError(errno.ENOTDIR, "Readiness backup changed during rollback")
-        readiness_identity = _descriptor_identity(anchored.readiness_descriptor)
+        readiness_identity = descriptor_identity(anchored.readiness_descriptor)
         for _attempt in range(256):
             current_identity = _entry_identity_or_none(project_fd, "readiness.json")
             if current_identity is None:
@@ -772,24 +739,26 @@ class ProjectReadinessStore:
             if has_backup and current_identity == backup_identity:
                 return
             if current_identity == readiness_identity:
-                _unlink_if_descriptor(
+                unlink_if_descriptor(
                     project_fd,
                     "readiness.json",
                     anchored.readiness_descriptor,
+                    logger=_LOG,
                 )
                 continue
             quarantine_name, quarantined_descriptor = self._quarantine_external_readiness(
                 anchored,
             )
-            logging.getLogger(__name__).warning(
+            _LOG.warning(
                 "Quarantined external readiness inode as %s",
                 quarantine_name,
             )
             try:
-                _unlink_if_descriptor(
+                unlink_if_descriptor(
                     project_fd,
                     "readiness.json",
                     quarantined_descriptor,
+                    logger=_LOG,
                 )
             finally:
                 os.close(quarantined_descriptor)
@@ -817,7 +786,7 @@ class ProjectReadinessStore:
             raise OSError(errno.EEXIST, "Could not allocate readiness quarantine name")
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(candidate, flags, dir_fd=project_fd)
-        if _entry_identity(project_fd, candidate) != _descriptor_identity(descriptor):
+        if entry_identity(project_fd, candidate) != descriptor_identity(descriptor):
             os.close(descriptor)
             raise OSError(errno.ENOTDIR, "Readiness quarantine changed")
         return candidate, descriptor
@@ -833,7 +802,7 @@ class ProjectReadinessStore:
         parent_fd = self.workspace_fd
         try:
             for name in ("state", "projects", normalize_project_key(project_key)):
-                descriptor = _open_directory_at(parent_fd, name, create=create)
+                descriptor = open_directory_at(parent_fd, name, create=create)
                 if descriptor is None:
                     _close_descriptors(descriptors)
                     return None
@@ -854,11 +823,11 @@ class ProjectReadinessStore:
                 pinned,
                 strict=True,
             ):
-                descriptor = _open_directory_at(parent_fd, name, create=False)
+                descriptor = open_directory_at(parent_fd, name, create=False)
                 if descriptor is None:
                     raise OSError(errno.ENOTDIR, f"Readiness directory disappeared: {name}")
                 current.append(descriptor)
-                if _descriptor_identity(descriptor) != _descriptor_identity(pinned_fd):
+                if descriptor_identity(descriptor) != descriptor_identity(pinned_fd):
                     raise OSError(errno.ENOTDIR, f"Readiness directory changed: {name}")
                 parent_fd = descriptor
         finally:
@@ -913,85 +882,11 @@ def _now() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _open_directory_at(parent_fd: int, name: str, *, create: bool) -> int | None:
-    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
-    if create:
-        try:
-            os.mkdir(name, mode=0o755, dir_fd=parent_fd)
-        except FileExistsError:
-            pass
-    try:
-        return os.open(name, flags, dir_fd=parent_fd)
-    except FileNotFoundError:
-        if not create:
-            return None
-        raise
-
-
-def _descriptor_identity(descriptor: int) -> FileIdentity:
-    stat_result = os.fstat(descriptor)
-    return stat_result.st_dev, stat_result.st_ino
-
-
-def _entry_identity(directory_fd: int, name: str) -> FileIdentity:
-    stat_result = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-    return stat_result.st_dev, stat_result.st_ino
-
-
 def _entry_identity_or_none(directory_fd: int, name: str) -> FileIdentity | None:
     try:
-        return _entry_identity(directory_fd, name)
+        return entry_identity(directory_fd, name)
     except FileNotFoundError:
         return None
-
-
-def _unlink_if_descriptor(
-    directory_fd: int,
-    name: str,
-    expected_descriptor: int,
-    *,
-    restore_foreign: bool = True,
-) -> None:
-    quarantine_name = f".{name}.{secrets.token_hex(16)}.quarantine"
-    try:
-        os.rename(
-            name,
-            quarantine_name,
-            src_dir_fd=directory_fd,
-            dst_dir_fd=directory_fd,
-        )
-    except FileNotFoundError:
-        return
-    try:
-        quarantined_identity = _entry_identity(directory_fd, quarantine_name)
-    except FileNotFoundError as exc:
-        raise OSError(
-            errno.ENOTDIR,
-            f"Quarantined entry disappeared: {name}",
-        ) from exc
-    if quarantined_identity == _descriptor_identity(expected_descriptor):
-        try:
-            os.unlink(quarantine_name, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pass
-        return
-    if restore_foreign:
-        try:
-            os.link(
-                quarantine_name,
-                name,
-                src_dir_fd=directory_fd,
-                dst_dir_fd=directory_fd,
-                follow_symlinks=False,
-            )
-        except FileExistsError:
-            pass
-        except OSError:
-            pass
-    logging.getLogger(__name__).warning(
-        "Preserved foreign replacement as %s",
-        quarantine_name,
-    )
 
 
 def _close_anchored_descriptors(anchored: AnchoredWrite) -> None:
