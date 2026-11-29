@@ -119,6 +119,31 @@ def test_new_project_api_persists_brief_and_never_writes_target(
     assert list(root.iterdir()) == []
 
 
+def test_failed_preflight_can_retry_and_wait_for_confirmation(tmp_path):
+    workspace = tmp_path / "workspace"
+    root = tmp_path / "repo"
+    root.mkdir()
+    key = import_project(workspace, str(root))["project"]["project_key"]
+    confirm_project_mode(workspace, key, root, "new_project")
+    reports = iter([{"status": "fail", "message": "offline"}, {"status": "warn", "message": "check manually"}])
+    executor = web.ProjectReadinessExecutor(workspace, preflight=lambda _key: next(reports))
+
+    failed = executor.start(key, root, {"goal": "Build", "brief": "Local project"}, background=False)
+    step = next(step for step in failed["steps"] if step["id"] == "worker_preflight")
+    assert failed["execution"]["status"] == step["status"] == "failed"
+    assert step["error"]["message"] == "offline" and step["completed_at"]
+    assert step["recovery"] == ["configure_worker", "retry_readiness"]
+
+    waiting = executor.retry(key, root, background=False)
+    step = next(step for step in waiting["steps"] if step["id"] == "worker_preflight")
+    assert waiting["execution"]["status"] == step["status"] == "needs_input"
+    assert waiting["execution"]["attempt"] == 2 and step["completed_at"] is None
+    assert step["input_requirements"]["message"] == step["error"]["message"] == "check manually"
+    assert executor.artifact(key, root, step["artifact_refs"][0])["content"]["status"] == "warn"
+    ready = executor.submit_input(key, root, step["id"], {"confirmed": True}, background=False)
+    assert ready["lifecycle"] == "ready" and ready["execution"]["current_step_id"] == ""
+
+
 def test_failed_mode_confirmation_restores_original_readiness_and_can_retry(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     root = tmp_path / "repo"

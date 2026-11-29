@@ -96,6 +96,24 @@ def _now() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def _advance_revision(state: dict[str, object], timestamp: str) -> dict[str, object]:
+    state["updated_at"] = timestamp
+    state["state_revision"] = int(state.get("state_revision", 0)) + 1
+    return state
+
+
+def _start_step(step: dict[str, object], execution_id: str, attempt: int, timestamp: str) -> None:
+    step.update(
+        status="running",
+        attempt=attempt,
+        execution_id=execution_id,
+        started_at=timestamp,
+        completed_at=None,
+        error=None,
+        recovery=[],
+    )
+
+
 def _reserve_runner(workspace: Path, key: str) -> tuple[str, str]:
     runner_key = (str(workspace), key)
     with _RUNNERS_GUARD:
@@ -313,14 +331,13 @@ class ProjectReadinessExecutor:
         key = normalize_project_key(project_key)
         root = Path(canonical_root(root))
         submitted = dict(inputs or {})
-        created = False
         should_run = False
         mode = ""
         execution_id = ""
         attempt = 0
 
         def transform(current: dict[str, object]) -> dict[str, object]:
-            nonlocal created, should_run, mode, execution_id, attempt
+            nonlocal should_run, mode, execution_id, attempt
             state = upgrade_readiness(current, root)
             mode = str(state.get("project_mode", ""))
             if mode not in {"new_project", "existing_project"}:
@@ -387,18 +404,8 @@ class ProjectReadinessExecutor:
                 state,
                 "repository_understanding" if mode == "existing_project" else "new_project_init",
             )
-            current_step.update(
-                {
-                    "status": "running",
-                    "attempt": attempt,
-                    "execution_id": execution_id,
-                    "started_at": timestamp,
-                    "completed_at": None,
-                    "error": None,
-                    "recovery": [],
-                    "input_requirements": None,
-                }
-            )
+            _start_step(current_step, execution_id, attempt, timestamp)
+            current_step["input_requirements"] = None
             if mode == "new_project" and not self._valid_new_inputs(submitted):
                 current_step["status"] = "needs_input"
                 current_step["input_requirements"] = self._new_input_request()
@@ -406,15 +413,12 @@ class ProjectReadinessExecutor:
                 state["lifecycle"] = "attention_required"
             else:
                 should_run = True
-            state["updated_at"] = timestamp
-            state["state_revision"] = int(state.get("state_revision", 0)) + 1
-            created = True
-            return state
+            return _advance_revision(state, timestamp)
 
         runner_key = _reserve_runner(self.workspace, key)
         try:
             readiness = mutate_project_readiness(self.workspace, key, root, transform)
-            if created and should_run:
+            if should_run:
                 runner = self._run_existing if mode == "existing_project" else self._run_new
                 self._dispatch(key, root, execution_id, attempt, runner, background)
                 return self.status(key, root, recover=False)
@@ -580,26 +584,14 @@ class ProjectReadinessExecutor:
                 )
             if spawn_preflight:
                 worker = _find_step(state, "worker_preflight")
-                worker.update(
-                    {
-                        "status": "running",
-                        "attempt": attempt,
-                        "execution_id": execution_id,
-                        "started_at": timestamp,
-                        "completed_at": None,
-                        "error": None,
-                        "recovery": [],
-                    }
-                )
+                _start_step(worker, execution_id, attempt, timestamp)
                 execution["status"] = "running"
                 execution["current_step_id"] = "worker_preflight"
                 execution["owner_pid"] = os.getpid()
                 execution["owner_token"] = _PROCESS_TOKEN
                 state["lifecycle"] = "preparing"
             execution["updated_at"] = timestamp
-            state["updated_at"] = timestamp
-            state["state_revision"] = int(state.get("state_revision", 0)) + 1
-            return state
+            return _advance_revision(state, timestamp)
 
         runner_key = _reserve_runner(self.workspace, key)
         try:
@@ -675,22 +667,10 @@ class ProjectReadinessExecutor:
                     "cancel_requested": False,
                 }
             )
-            step.update(
-                {
-                    "status": "running",
-                    "attempt": attempt,
-                    "execution_id": execution_id,
-                    "started_at": timestamp,
-                    "completed_at": None,
-                    "error": None,
-                    "recovery": [],
-                }
-            )
+            _start_step(step, execution_id, attempt, timestamp)
             state["lifecycle"] = "preparing"
-            state["updated_at"] = timestamp
-            state["state_revision"] = int(state.get("state_revision", 0)) + 1
             transitioned = True
-            return state
+            return _advance_revision(state, timestamp)
 
         runner_key = _reserve_runner(self.workspace, key)
         try:
@@ -726,9 +706,7 @@ class ProjectReadinessExecutor:
                 if step.get("status") in {"running", "needs_input"}:
                     step.update({"status": "cancelled", "completed_at": timestamp})
             state["lifecycle"] = "attention_required"
-            state["updated_at"] = timestamp
-            state["state_revision"] = int(state.get("state_revision", 0)) + 1
-            return state
+            return _advance_revision(state, timestamp)
 
         return mutate_project_readiness(self.workspace, key, root, transform)
 
@@ -835,9 +813,7 @@ class ProjectReadinessExecutor:
                 return state
             timestamp = _now()
             execution["updated_at"] = timestamp
-            state["updated_at"] = timestamp
-            state["state_revision"] = int(state.get("state_revision", 0)) + 1
-            return state
+            return _advance_revision(state, timestamp)
 
         mutate_project_readiness(self.workspace, key, root, transform)
 
@@ -906,9 +882,7 @@ class ProjectReadinessExecutor:
                         "status": "failed", "completed_at": timestamp, "updated_at": timestamp,
                     })
                     state["lifecycle"] = "attention_required"
-                    state["updated_at"] = timestamp
-                    state["state_revision"] = int(state.get("state_revision", 0)) + 1
-                    return state
+                    return _advance_revision(state, timestamp)
                 commands = list(overview.get("commands", []))
                 command_step = _find_step(state, "command_verification")
                 command_step.update(
@@ -932,9 +906,7 @@ class ProjectReadinessExecutor:
                     }
                 )
                 state["lifecycle"] = "attention_required"
-                state["updated_at"] = timestamp
-                state["state_revision"] = int(state.get("state_revision", 0)) + 1
-                return state
+                return _advance_revision(state, timestamp)
 
             mutate_project_readiness(self.workspace, key, root, transform)
         except Exception as exc:  # executor failures become safe persisted state
@@ -966,9 +938,7 @@ class ProjectReadinessExecutor:
                         "updated_at": timestamp,
                     }
                 )
-                state["updated_at"] = timestamp
-                state["state_revision"] = int(state.get("state_revision", 0)) + 1
-                return state
+                return _advance_revision(state, timestamp)
 
             mutate_project_readiness(self.workspace, key, root, transform)
             self._run_preflight(key, root, execution_id, attempt)
@@ -996,88 +966,41 @@ class ProjectReadinessExecutor:
                     timestamp,
                 )
                 worker = _find_step(state, "worker_preflight")
-                worker["execution_id"] = execution_id
-                worker["attempt"] = attempt
                 report_status = str(report.get("status", "fail"))
                 if report_status == "warn":
-                    worker.update(
-                        {
-                            "status": "needs_input",
-                            "completed_at": None,
-                            "artifact_refs": [artifact_ref],
-                            "input_requirements": {
-                                "step_id": "worker_preflight",
-                                "kind": "worker_preflight_confirmation",
-                                "message": str(
-                                    report.get(
-                                        "message",
-                                        "Worker readiness could not be determined safely.",
-                                    )
-                                ),
-                            },
-                            "error": {
-                                "code": "worker_preflight_needs_input",
-                                "message": str(
-                                    report.get(
-                                        "message",
-                                        "Worker readiness could not be determined safely.",
-                                    )
-                                ),
-                            },
-                            "recovery": ["confirm_worker_preflight", "configure_worker"],
-                        }
-                    )
-                    execution.update(
-                        {
-                            "status": "needs_input",
-                            "completed_at": None,
-                            "updated_at": timestamp,
-                        }
-                    )
-                    state["lifecycle"] = "attention_required"
-                elif report_status != "ready":
-                    worker.update(
-                        {
-                            "status": "failed",
-                            "completed_at": timestamp,
-                            "artifact_refs": [artifact_ref],
-                            "error": {
-                                "code": "worker_preflight_failed",
-                                "message": str(report.get("message", "Worker preflight did not pass.")),
-                            },
-                            "recovery": ["configure_worker", "retry_readiness"],
-                        }
-                    )
-                    execution.update(
-                        {
-                            "status": "failed",
-                            "completed_at": timestamp,
-                            "updated_at": timestamp,
-                        }
-                    )
-                    state["lifecycle"] = "attention_required"
+                    status = "needs_input"
+                    message = str(report.get("message", "Worker readiness could not be determined safely."))
+                    worker["input_requirements"] = {
+                        "step_id": "worker_preflight",
+                        "kind": "worker_preflight_confirmation",
+                        "message": message,
+                    }
+                    worker["error"] = {"code": "worker_preflight_needs_input", "message": message}
+                    worker["recovery"] = ["confirm_worker_preflight", "configure_worker"]
+                elif report_status == "ready":
+                    status = "complete"
+                    worker["error"] = None
+                    worker["recovery"] = []
+                    execution["current_step_id"] = ""
                 else:
-                    worker.update(
-                        {
-                            "status": "complete",
-                            "completed_at": timestamp,
-                            "artifact_refs": [artifact_ref],
-                            "error": None,
-                            "recovery": [],
-                        }
-                    )
-                    execution.update(
-                        {
-                            "status": "complete",
-                            "completed_at": timestamp,
-                            "updated_at": timestamp,
-                            "current_step_id": "",
-                        }
-                    )
-                    state["lifecycle"] = "ready"
-                state["updated_at"] = timestamp
-                state["state_revision"] = int(state.get("state_revision", 0)) + 1
-                return state
+                    status = "failed"
+                    worker["error"] = {
+                        "code": "worker_preflight_failed",
+                        "message": str(report.get("message", "Worker preflight did not pass.")),
+                    }
+                    worker["recovery"] = ["configure_worker", "retry_readiness"]
+
+                completed_at = None if status == "needs_input" else timestamp
+                worker.update(
+                    status=status,
+                    completed_at=completed_at,
+                    execution_id=execution_id,
+                    attempt=attempt,
+                    artifact_refs=[artifact_ref],
+                )
+                execution.update(status=status, completed_at=completed_at, updated_at=timestamp)
+                state["lifecycle"] = "ready" if status == "complete" else "attention_required"
+                return _advance_revision(state, timestamp)
 
             mutate_project_readiness(self.workspace, key, root, transform)
         except Exception as exc:
@@ -1197,9 +1120,7 @@ class ProjectReadinessExecutor:
                 }
             )
             state["lifecycle"] = "attention_required"
-            state["updated_at"] = timestamp
-            state["state_revision"] = int(state.get("state_revision", 0)) + 1
-            return state
+            return _advance_revision(state, timestamp)
 
         if root_changed:
             return mutate_project_readiness_root_failure(
