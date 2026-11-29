@@ -18,8 +18,6 @@
 .product-shell .file-location > summary:focus-visible > svg:last-child { transition: none; }
 .product-shell .project-launcher-entry > .file-location { margin: -0.75rem 1.15rem 0; padding: 0 0 0.6rem 3.65rem; }
 .product-shell .project-launcher-entry .file-location__content { margin-bottom: 0.5rem; }
-.product-shell .knowledge-document .file-location { width: 100%; }
-.product-shell .knowledge-artifacts aside li button small { margin-top: 0.3rem; }
 @media (max-width: 760px) {
   .product-shell .project-launcher-entry > .file-location { margin: -0.5rem 1rem 0; padding-left: 3.5rem; }
   .product-shell .file-location > summary, .product-shell .file-location__content > button { min-height: 42px; }

@@ -849,7 +849,6 @@
   justify-content: flex-end;
 }
 
-.product-shell .knowledge-artifacts button:focus-visible,
 .product-shell .knowledge-memory button:focus-visible {
   outline: 3px solid var(--product-focus);
   outline-offset: -2px;
@@ -1145,7 +1144,6 @@
 /* Approval Section */
 
 .product-shell pre { max-width: 100%; overflow: auto; padding: 0.8rem; background: var(--product-surface-muted); border-radius: 6px; font-size: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.product-shell .knowledge-artifact-rendered-wrap { min-height: 50dvh; max-height: 80dvh; overflow-y: auto; padding: 1.25rem 1.5rem; background: var(--product-surface-muted); border: 1px solid var(--product-border); border-radius: var(--product-radius); }
 .product-shell .repository-overview-raw-wrap { margin-bottom: 1.5rem; padding: 1.25rem 1.5rem; background: var(--product-surface-muted); border: 1px solid var(--product-border); border-radius: var(--product-radius); }
 
 .product-shell .knowledge-intro dl,
@@ -1160,16 +1158,10 @@
 .product-shell .knowledge-confirmed-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
 .product-shell .knowledge-confirmed-grid ul { margin: 0; padding-left: 1.25rem; }
 .product-shell .knowledge-confirmed-grid code { overflow-wrap: anywhere; }
-.product-shell .knowledge-artifacts,
 .product-shell .knowledge-memory { display: grid; grid-template-columns: minmax(14rem, 0.55fr) minmax(0, 1.45fr); gap: clamp(1.5rem, 4vw, 3.5rem); }
-.product-shell .knowledge-artifacts aside ol { margin: 0; padding: 0; list-style: none; }
-.product-shell .knowledge-artifacts aside button,
 .product-shell .knowledge-memory aside button { display: grid; width: 100%; padding: 0.7rem; color: var(--product-text); background: transparent; border: 0; border-bottom: 1px solid var(--product-border); text-align: left; cursor: pointer; }
-.product-shell .knowledge-artifacts aside button.is-active,
 .product-shell .knowledge-memory aside button.is-active { background: var(--product-surface-muted); }
-.product-shell .knowledge-artifacts small,
 .product-shell .knowledge-memory small { overflow: hidden; color: var(--product-text-muted); text-overflow: ellipsis; white-space: nowrap; }
-.product-shell .knowledge-artifacts article pre { min-height: 50dvh; font-size: 0.84rem; line-height: 1.6; }
 .product-shell .knowledge-memory section > label { margin-bottom: 1rem; }
 .product-shell .knowledge-memory section ol { margin: 0; padding: 0; list-style: none; }
 .product-shell .knowledge-memory section li { border-bottom: 1px solid var(--product-border); }
@@ -1192,7 +1184,6 @@
   .product-shell .product-page-header { flex-direction: column; }
   .product-shell .product-page-header__meta { justify-content: flex-start; }
   .product-shell .product-workspace-skeleton,
-  .product-shell .knowledge-artifacts,
   .product-shell .knowledge-memory,
   .product-shell .knowledge-confirmed-grid { grid-template-columns: minmax(0, 1fr); }
 }
@@ -1610,7 +1601,6 @@
   line-height: 1.5;
 }
 
-.knowledge-artifacts > aside > header,
 .knowledge-memory > aside > header {
   display: flex;
   gap: 0.65rem;
@@ -1621,7 +1611,6 @@
   border-bottom: 1px solid var(--product-border);
 }
 
-.knowledge-artifacts > aside > header > span,
 .knowledge-memory > aside > header > span {
   display: grid;
   width: 2rem;
@@ -1633,25 +1622,11 @@
   border-radius: 7px;
 }
 
-.knowledge-artifacts > aside > header > div {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.knowledge-artifacts > aside > header h2,
 .knowledge-memory > aside > header h2 {
   margin: 0;
   font-size: 0.86rem;
   font-weight: 680;
   letter-spacing: 0;
-}
-
-.knowledge-artifacts > aside > header small {
-  color: var(--product-text-muted);
-  font-size: 0.72rem;
 }
 
 .knowledge-page-count {
@@ -1755,15 +1730,12 @@
 .product-shell--work .knowledge-overview .repository-overview-grid { gap: 0.7rem; }
 .product-shell--work .knowledge-overview .repository-overview-group { padding: 0.85rem; background: var(--product-surface-muted); border-radius: 7px; }
 
-.product-shell--work .knowledge-artifacts,
 .product-shell--work .knowledge-memory {
   display: grid;
   grid-template-columns: minmax(14rem, 0.55fr) minmax(0, 1.65fr);
   gap: 0.8rem;
 }
 
-.product-shell--work .knowledge-artifacts > aside,
-.product-shell--work .knowledge-document,
 .product-shell--work .knowledge-memory > aside,
 .product-shell--work .knowledge-memory-workspace {
   min-width: 0;
@@ -1773,7 +1745,6 @@
   border-radius: 8px;
 }
 
-.product-shell--work .knowledge-artifacts > aside,
 .product-shell--work .knowledge-memory > aside {
   position: sticky;
   top: 5.6rem;
@@ -1781,29 +1752,14 @@
   max-height: calc(100dvh - 7rem);
   overflow-y: auto;
 }
-
-.product-shell--work .knowledge-artifacts aside ol { border: 0; }
-.product-shell--work .knowledge-artifacts aside button,
 .product-shell--work .knowledge-memory aside button {
   min-height: 4rem;
   padding: 0.7rem 0.8rem;
   border-bottom: 1px solid var(--product-border);
 }
 
-.product-shell--work .knowledge-artifacts aside button:hover,
 .product-shell--work .knowledge-memory aside button:hover { background: var(--product-surface-muted); }
-.product-shell--work .knowledge-artifacts aside button.is-active,
 .product-shell--work .knowledge-memory aside button.is-active { background: var(--product-accent-soft); box-shadow: inset 3px 0 0 var(--product-accent); }
-
-.knowledge-document > header {
-  min-height: 4rem;
-  padding: 0.8rem 1rem;
-  background: color-mix(in srgb, var(--product-surface-muted) 34%, var(--product-surface));
-  border-bottom: 1px solid var(--product-border);
-}
-
-.knowledge-document > header h2 { margin: 0; font-size: 1rem; }
-.product-shell--work .knowledge-artifact-rendered-wrap { min-height: calc(100dvh - 14rem); max-height: none; padding: clamp(1.2rem, 2vw, 2rem); background: var(--product-surface); border: 0; border-radius: 0; }
 
 .product-shell--work .knowledge-memory-workspace { padding: 1rem; }
 .knowledge-memory-search { margin: 0 0 1rem; }
@@ -1820,10 +1776,8 @@
   .knowledge-page-header { align-items: flex-start; flex-direction: column; }
 
   .product-shell--work .knowledge-overview,
-  .product-shell--work .knowledge-artifacts,
   .product-shell--work .knowledge-memory { grid-template-columns: minmax(0, 1fr); }
 
-  .product-shell--work .knowledge-artifacts > aside,
   .product-shell--work .knowledge-memory > aside { position: static; grid-column: auto; max-height: none; }
 
   .product-shell--work .knowledge-overview > .repository-overview,
