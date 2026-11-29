@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
+from goodteam_os._local_json import read_json_object
 from goodteam_os.execution.models import LedgerEvent
 from goodteam_os.execution.review_workbench_contract import json_ready
 from goodteam_os.execution.sandbox_policy import REDACTION_MARKER
@@ -71,7 +71,7 @@ def sandbox_surface(
                 }
             )
         return {"available": False, "reason": "sandbox_evidence_missing"}
-    metadata = read_json(Path(project_root) / ".goodteam" / "executions" / execution_id / "sandbox.json") or {}
+    metadata = read_json_object(Path(project_root) / ".goodteam" / "executions" / execution_id / "sandbox.json") or {}
     status = str(metadata.get("status", "unknown"))
     cleanup_required, cleanup_reason = _cleanup_warning(status)
     cleanup_recovery_required = status == "cleanup_failed"
@@ -108,13 +108,6 @@ def sandbox_surface(
             "events": [event.to_dict() for event in sandbox_events],
         }
     )
-
-
-def read_json(path: Path) -> dict[str, Any] | None:
-    if not path.is_file():
-        return None
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    return dict(payload) if isinstance(payload, dict) else None
 
 
 def _is_command_event(event: LedgerEvent) -> bool:

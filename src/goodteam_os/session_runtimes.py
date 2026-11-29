@@ -21,6 +21,7 @@ from shutil import which
 from typing import Any, Protocol
 from uuid import uuid4
 
+from goodteam_os._local_json import replace_json
 from goodteam_os.providers import PI_PROVIDER_ALIAS, PI_PROVIDER_KEY_ENV, ProviderStore, pi_connection_configuration
 from goodteam_os.pi_rpc import PiRpcError, PiRpcExited, PiRpcProcess, PiRpcRejected, monotonic_deadline, redact_pi_text
 from goodteam_os.database import provider_environment
@@ -231,7 +232,7 @@ class PiRpcSessionStore:
 
     def write_metadata(self, payload: dict[str, Any]) -> None:
         payload = {**payload, "updated_at": _now()}
-        _atomic_json(self.metadata_path, payload)
+        replace_json(self.metadata_path, payload)
 
     def append_protocol(self, record: dict[str, Any]) -> None:
         self._append(self.protocol_path, {"recorded_at": _now(), **record})
@@ -888,20 +889,6 @@ class PiSessionRuntime:
 def _model_value(data: Mapping[str, Any], key: str) -> str:
     model = data.get("model")
     return str(model.get(key) or "") if isinstance(model, dict) else ""
-
-
-def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
 
 
 def _now() -> str:

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from goodteam_os._local_json import read_json_object
 from goodteam_os.execution.github import GitHubExecutionBindingStore
 from goodteam_os.execution.ledger import ExecutionLedger
 from goodteam_os.execution.models import (
@@ -56,7 +57,7 @@ class PullRequestDiffArtifactService:
         artifact_path = artifact_json_path(self.project_root, execution_id)
         patch_path = artifact_patch_path(self.project_root, execution_id)
         patch_text = _patch_text(source)
-        existing = _read_json(artifact_path)
+        existing = read_json_object(artifact_path)
         payload = _artifact_payload(
             execution_id,
             repo=binding.repo,
@@ -216,13 +217,6 @@ def _write_artifacts(
     )
     if patch_text:
         patch_path.write_text(patch_text.rstrip() + "\n", encoding="utf-8")
-
-
-def _read_json(path: Path) -> dict[str, Any] | None:
-    if not path.is_file():
-        return None
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    return dict(payload) if isinstance(payload, dict) else None
 
 
 def _same_artifact(existing: dict[str, Any] | None, payload: dict[str, Any]) -> bool:

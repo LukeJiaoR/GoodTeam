@@ -43,6 +43,7 @@ test_goal_continuation_http.py: Real HTTP/background service/run/Worker evidence
 test_greenfield_recovery.py: 验证空项目的原批次恢复、结果重放及会话写入失败时的任务状态。
 test_init.py: 核对项目初始化、配置字符串往返、示例档位与注册表兼容性。
 test_legacy_launch_routes.py: 验证已退役的写入口返回 404，历史操作记录仍可读取。
+test_local_json.py: 核对 Worker 与 Pi 共用的原子本地 JSON 写入及替换失败回滚。
 test_iteration_context_inputs.py: Representative continuity, complete-prompt budget and planner replay contracts.
 test_manager_app_server_lifecycle.py: 验证 Manager 原生会话的首次仓库读取、并发控制、角色记忆与只读回退。
 test_manager_assignment.py: 验证 CodeBuddy 的只读终端与首次派工、Codex 根据 Worker 结果继续派工。

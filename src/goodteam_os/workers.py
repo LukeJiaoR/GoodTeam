@@ -25,6 +25,7 @@ from typing import Any, TYPE_CHECKING
 from uuid import uuid4
 
 from goodteam_os import codebuddy_worker
+from goodteam_os._local_json import replace_json
 from goodteam_os.codex_permissions import WORKSPACE_WRITE_ARGS, read_only_args
 from goodteam_os.skills.pi_methods import (
     METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, READONLY_CODEX_METHODS, RoleMethodInput,
@@ -3399,17 +3400,7 @@ class WorkerJobStore:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def _write_json(self, path: Path, payload: dict[str, Any]) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, indent=2)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        replace_json(path, payload, suffix=".tmp")
 
     def _now(self) -> str:
         return datetime.now(UTC).isoformat()
