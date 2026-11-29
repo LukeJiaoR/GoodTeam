@@ -1,4 +1,7 @@
+import json
+
 from goodteam_os.models import _parse_simple_yaml
+from goodteam_os.project_registry import ProjectRegistry
 from goodteam_os.projects import build_project_config, init_project, write_project_config
 
 
@@ -109,3 +112,18 @@ def test_init_project_writes_config_and_returns_doctor_report(tmp_path):
     preflight = report["worker_backend_preflight"]
     assert preflight["mode"] == "fake"
     assert preflight["ready"] is True
+
+
+def test_reregister_by_key_then_path_preserves_existing_registry_fields(tmp_path):
+    path = tmp_path / "projects.json"
+    legacy = {"key": "DEMO", "config_path": str(tmp_path / "old.yaml"), "state_path": "saved", "custom": 7}
+    path.write_text(json.dumps({"projects": [legacy]}))
+    config = tmp_path / "moved.yaml"
+    root = tmp_path / "repo"
+    registry = ProjectRegistry(path)
+
+    registry.register_project(config, key="demo", root=root)
+    registry.register_project(config)
+    entry, = registry.list_registered_projects()
+    assert entry.pop("updated_at")
+    assert entry == {**legacy, "config_path": str(config), "root": str(root)}
