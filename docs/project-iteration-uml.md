@@ -21,7 +21,7 @@ flowchart TB
     Delivery -->|已验证交付| Continuation
 ```
 
-Web 提供项目工作台，后台服务推进已授权的续跑。任务账和会话支持文件与 PostgreSQL 存储。派工工作区、Worker 结果和 Git 候选保留在本机，供后续检查。[Web 入口](../src/goodteam_os/web.py) · [CLI](../src/goodteam_os/cli.py) · [续跑服务](../src/goodteam_os/goal_continuation.py) · [状态存储](../src/goodteam_os/state_documents.py) · [隔离工作区](../src/goodteam_os/dispatch_workspace.py)
+Web 提供项目工作台，后台服务推进已授权的续跑。任务账和会话支持文件与 PostgreSQL 存储。派工工作区、Worker 结果和 Git 候选保留在本机，供后续检查。共享池最多并发 10 个 Worker，容量统计从已发布的作业及执行槽记录读取。[Web 入口](../src/goodteam_os/web.py) · [CLI](../src/goodteam_os/cli.py) · [续跑服务](../src/goodteam_os/goal_continuation.py) · [状态存储](../src/goodteam_os/state_documents.py) · [隔离工作区](../src/goodteam_os/dispatch_workspace.py) · [共享容量](../src/goodteam_os/dispatch_capacity.py)
 
 ## 1. 记录归属（类图）
 

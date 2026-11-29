@@ -49,14 +49,14 @@ def ready_parallel_tasks(workspace, project_key, root, session, value, tasks):
             or value['max_manager_calls'] is not None and value['manager_calls'] >= value['max_manager_calls']):
         return []
     from goodteam_os.dispatch_capacity import available_dispatch_slots
-    if available_dispatch_slots(root) < 1:
-        return []
     occupied = {i for b in pending_batches(session, value, tasks) for i in b.get('task_ids', [])}
+    remaining = set(value['task_ids']) - occupied
+    candidates = [task['task_id'] for task in rank_project_backlog(list(tasks.values()), project_key, limit=None)['candidates']
+                  if task['eligible_to_plan'] and task['task_id'] in remaining]
+    if not candidates or available_dispatch_slots(root) < 1:
+        return []
     ready = []
-    for task in rank_project_backlog(list(tasks.values()), project_key, limit=None)['candidates']:
-        identifier = task['task_id']
-        if not task['eligible_to_plan'] or identifier not in value['task_ids'] or identifier in occupied:
-            continue
+    for identifier in candidates:
         try:
             _require_execution_slot(workspace, project_key, 'next-unclaimed-batch', task_ids=[identifier])
         except ValueError:

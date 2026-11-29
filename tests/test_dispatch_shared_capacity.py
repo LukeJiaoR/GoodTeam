@@ -87,8 +87,25 @@ def test_owner_crash_keeps_unknown_slot_until_original_terminal_evidence(tmp_pat
     assert available_dispatch_slots(tmp_path) == 10
 
 
-def test_existing_dispatch_process_is_counted_without_new_resource_record(tmp_path):
+def test_existing_dispatch_process_is_counted_without_new_resource_record(tmp_path, monkeypatch):
     value = job(tmp_path, 'legacy')
+    jobs = tmp_path / '.goodteam/workers/jobs'
+    final = jobs / value['id']
+    preparing = jobs / ('.skill-prepare-' + 'a' * 32)
+    final.rename(preparing)
+    from goodteam_os.workers import WorkerJobStore
+    assert WorkerJobStore(tmp_path).list_jobs() == []
+    enumerate_paths = Path.iterdir
+
+    def publish_after_scan(directory):
+        paths = list(enumerate_paths(directory))
+        if directory == jobs and preparing in paths:
+            preparing.rename(final)
+        return iter(paths)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'iterdir', publish_after_scan)
+        assert available_dispatch_slots(tmp_path) == 10
     save(tmp_path, value, 'running')
     assert available_dispatch_slots(tmp_path) == 9
     save(tmp_path, value, 'completed')

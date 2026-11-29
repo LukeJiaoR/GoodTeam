@@ -13,12 +13,19 @@ import hashlib
 import os
 from pathlib import Path
 import threading
+from collections.abc import Iterator
 
 from .filesystem import directory, open_lock_file
 
 _GUARD = threading.Lock()
 _LOCKS: dict[str, threading.RLock] = {}
 _HELD = threading.local()
+SKILL_JOB_STAGING_PREFIX = ".skill-prepare-"
+
+
+def published_job_paths(jobs: Path) -> Iterator[Path]:
+    """The Skill publisher renames its staging directory before a job can start."""
+    return (path for path in jobs.iterdir() if not path.name.startswith(SKILL_JOB_STAGING_PREFIX))
 
 
 @contextmanager

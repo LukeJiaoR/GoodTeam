@@ -27,7 +27,7 @@ test_delivery_feedback_drain.py: 验证交付事件和批次状态一起保存�
 test_discovery_context_refresh.py: Real discovery/grant/ledger path; original Git verifier and Manager are fixtures.
 test_dispatch_capacity.py: Ten is a real direct-dispatch concurrency bound, not a planning limit.
 test_dispatch_isolation.py: 共享派工池通过 Git worktree 验证隔离、确认重放与失败证据。
-test_dispatch_shared_capacity.py: Actual shared locking/threads/process exit; Worker terminal bytes are fixtures.
+test_dispatch_shared_capacity.py: 验证共享容量、Worker 原子发布和进程退出后的执行槽保留。
 test_execution_authority.py: Semantic authority checks use isolated storage and no provider execution.
 test_execution_cli.py: 验证 execution cli 的行为。
 test_execution_idempotency.py: 验证 execution idempotency 的行为。

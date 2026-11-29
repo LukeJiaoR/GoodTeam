@@ -1,5 +1,5 @@
 """[INPUT]: 已注册任务锁、Worker 请求与 Skill 版本。
-[OUTPUT]: 不可变 Worker 快照、预检、运行入口与公开方法证据。
+[OUTPUT]: 原子发布的 Worker 快照、预检、运行入口与公开方法证据。
 [POS]: 普通 Role 方法和专用 Reviewer 分别进入各自的运行检查。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -24,6 +24,7 @@ from .pi_methods import METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, REA
 from .models import SkillConflict, SkillError, SkillScope, canonical_json, content_digest
 from .task_context import task_skill_context, validate_task_skill_context
 from .task_locks import MAX_REGISTRY_BYTES, MAX_RESOURCE_BYTES, REGISTRY_SCHEMA, SNAPSHOT_SCHEMA, TaskSkillIdentity, TaskSkillLockStore
+from .worker_creation_lock import SKILL_JOB_STAGING_PREFIX
 
 WORKER_REQUEST_SCHEMA = "worker_skill_request.v1"
 WORKER_METADATA_LOADER = "goodteam.worker-metadata.v1"
@@ -308,7 +309,7 @@ def _publish_job(root: Path, job_id: str, expected: dict[str, Any], snapshot: di
                 raise SkillError("worker_skill_input_missing", "A published Skill job has missing immutable inputs.") from None
             if published:
                 raise SkillError("worker_skill_input_missing", "A published Skill job was lost; history cannot be reset to a new job.")
-        temporary = ".skill-prepare-" + uuid4().hex
+        temporary = SKILL_JOB_STAGING_PREFIX + uuid4().hex
         os.mkdir(temporary, mode=0o700, dir_fd=jobs)
         written = []
         try:

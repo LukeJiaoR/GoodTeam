@@ -1,6 +1,6 @@
 """[INPUT]: 本地 Worker 作业、隔离工作区、运行配置和任务锁。
 [OUTPUT]: WorkerJobStore、CLI 与会话执行入口，校验 Git 或只读目录工作区。
-[POS]: 保存作业引用，调用原生运行器，结束心跳后记录终态。
+[POS]: 列出已发布作业，调用原生运行器，结束心跳后记录终态。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import fcntl
@@ -29,7 +29,7 @@ from goodteam_os.skills.pi_methods import (
 )
 from goodteam_os.web_search import search_policy
 from goodteam_os.database import provider_environment
-from goodteam_os.skills.worker_creation_lock import serialized_worker_creation
+from goodteam_os.skills.worker_creation_lock import published_job_paths, serialized_worker_creation
 from goodteam_os.memory import RoleMemoryStore, default_embedder, runtime_role_memory_store
 from goodteam_os.memory_handoff import MemoryHandoffStore, PreparedMemoryRecord, digest as memory_digest
 from goodteam_os.roles import role_definition, stable_role_prompt
@@ -1389,7 +1389,7 @@ class WorkerJobStore:
         if not self.root.is_dir():
             return []
         jobs = []
-        for path in sorted(self.root.iterdir(), key=lambda item: item.name):
+        for path in sorted(published_job_paths(self.root), key=lambda item: item.name):
             job_path = path / "job.json"
             if not job_path.is_file():
                 continue
