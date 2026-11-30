@@ -9,6 +9,9 @@ flowchart TB
     UI["Projects · Work · Team · Knowledge"] --> HTTP["Dashboard HTTP"]
     HTTP -.->|项目快照与 Goal 历史| SidePane["Work 的 Worker 状态与历史交付侧栏"]
     HTTP --> Setup["项目登记、就绪与团队配置"]
+    Setup -->|一组团队命令| Team["TeamControlPlaneStore"]
+    Team -->|同一 decision_id| Audit["团队变更事件"]
+    Team -.->|角色、成员及其后端可用性| UI
     HTTP --> Manager["Manager 对话与选题"]
     HTTP -->|按原问题记录答复| Feedback["续跑会话中的问题与答复"]
     Feedback -.->|运行时判断的上下文| Manager
@@ -24,6 +27,10 @@ flowchart TB
     CLI["本地 CLI"] -->|配置候选检查与评审| Delivery
     Delivery -->|已验证交付| Continuation
 ```
+
+项目创建和旧设置页共用角色配置写入逻辑。Manager 只有一个，可指定推理档位和附加提示词。普通 Worker 的实例数决定要建立多少个成员。Team 的一次读取对每种后端只探测一次，同一视图中的角色与成员共用该结果。再次读取时会重新探测。[项目配置](../src/goodteam_os/projects.py) · [Manager 创建与迁移用例](../tests/test_manager_runtime_config.py) · [角色可用性用例](../tests/test_role_runtime_source.py)
+
+禁用角色会把该角色下活跃的 Worker 转为停用。角色事件记录发起人，每个成员的停用事件记录 `actor=system`、`cause=cascade`，沿用原决策编号与来源。旧项目首次迁移时，初始化事件共享迁移时间，每条事件有自己的编号。[Team 命令与审计](../src/goodteam_os/team_control_plane.py)
 
 工作台从项目快照读取 Worker 状态，按需加载更早的 Goal 记录。侧栏标签切换只更新页面显示。[工作台侧栏](../frontend/src/features/runs/workspace/TeamWorkspace.jsx) · [项目快照与历史查询](../frontend/src/features/runs/runApi.js)
 
