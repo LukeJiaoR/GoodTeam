@@ -19,7 +19,7 @@ test_ci_change_classifier.py: One smoke check for focused CI classifier paths af
 test_cli_doctor.py: 验证 CLI 检查与 CodeBuddy ACP 模型目录。
 test_codex_app_server.py: Protocol subprocess evidence; these tests do not invoke a model provider.
 test_codex_local_engine.py: 验证 codex local engine 的行为。
-test_context_freshness.py: Project iterations must not reuse understanding of changed source files.
+test_context_freshness.py: 核对项目理解缓存的来源内容、完整清单、索引与既有记录兼容性。
 test_conversation_attachments.py: 验证 conversation attachments 的行为。
 test_database_subprocess.py: 验证数据库配置隔离与连接池退出清理。
 test_delivery_backlog_judgment.py: Real grant/ledger/question/answer/queue path; Manager and capability are fixtures.
