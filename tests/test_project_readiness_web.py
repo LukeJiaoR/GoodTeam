@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from goodteam_os import web
+from goodteam_os import project_import, web
 from goodteam_os.project_import import ProjectImportError, confirm_project_mode, import_project
 from goodteam_os.project_readiness import ProjectReadinessStore
 
@@ -36,6 +36,30 @@ def synchronous_ready_executor(monkeypatch: pytest.MonkeyPatch) -> None:
             "message": "ready",
         },
     )
+
+
+def test_import_publish_collision_reopens_the_existing_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "workspace"
+    root = tmp_path / "repo"
+    root.mkdir()
+    publish = project_import._publish_config_exclusively
+
+    def concurrent_registration(path, content, *, directory_fd):
+        publish(path, content, directory_fd=directory_fd).close()
+        raise FileExistsError(path)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(project_import, "_publish_config_exclusively", concurrent_registration)
+        collided = import_project(workspace, str(root), requested_key="DEMO")
+
+    config = workspace / "projects" / "demo.local.yaml"
+    assert collided["created"] is False
+    assert collided["project"]["config_path"] == str(config)
+    assert collided["readiness"]["project_key"] == "DEMO"
+    assert import_project(workspace, str(root), requested_key="OTHER") == collided
+    assert list(config.parent.glob("*.local.yaml")) == [config]
 
 
 def test_existing_readiness_api_confirms_commands_and_constraints(

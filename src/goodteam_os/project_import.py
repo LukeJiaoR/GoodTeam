@@ -1,5 +1,5 @@
 """[INPUT]: 项目根目录、项目配置和准备状态。
-[OUTPUT]: 导入结果、工作台地址和项目模式确认。
+[OUTPUT]: 导入结果、工作台地址和项目模式确认；重复导入和配置冲突共用回读流程。
 [POS]: 注册项目并绑定准备状态，配置与就绪文件共用目录描述符校验。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -261,22 +261,27 @@ def _import_project_locked(
     projects_dir = workspace / "projects"
     projects_fd = open_directory_at(workspace_fd, "projects", create=False)
     try:
-        registered = _load_registered_projects(
-            list(existing_configs or []),
-            workspace_projects_dir=projects_dir,
-            projects_fd=projects_fd,
-        )
-        readiness_store = ProjectReadinessStore(workspace, workspace_fd=workspace_fd)
-        existing = _find_root_match(registered, root)
-        if existing is not None:
-            _validate_project_state_destination(workspace, root, str(existing["key"]))
-            return _verified_existing_result(
-                readiness_store,
-                existing,
-                root,
-                workspace_fd=workspace_fd,
+        def load_registered() -> list[dict[str, object]]:
+            return _load_registered_projects(
+                list(existing_configs or []),
+                workspace_projects_dir=projects_dir,
                 projects_fd=projects_fd,
             )
+
+        def reopen_existing(registered: list[dict[str, object]]) -> dict[str, object] | None:
+            existing = next((project for project in registered if project["root"] == root), None)
+            if existing is None:
+                return None
+            _validate_project_state_destination(workspace, root, str(existing["key"]))
+            return _verified_existing_result(
+                readiness_store, existing, root, workspace_fd=workspace_fd, projects_fd=projects_fd,
+            )
+
+        registered = load_registered()
+        readiness_store = ProjectReadinessStore(workspace, workspace_fd=workspace_fd)
+        result = reopen_existing(registered)
+        if result is not None:
+            return result
 
         name = display_name.strip() or root.name
         base_key = normalize_project_key(requested_key or name)
@@ -307,25 +312,10 @@ def _import_project_locked(
                     directory_fd=projects_fd,
                 )
             except FileExistsError:
-                registered = _load_registered_projects(
-                    list(existing_configs or []),
-                    workspace_projects_dir=projects_dir,
-                    projects_fd=projects_fd,
-                )
-                existing = _find_root_match(registered, root)
-                if existing is not None:
-                    _validate_project_state_destination(
-                        workspace,
-                        root,
-                        str(existing["key"]),
-                    )
-                    return _verified_existing_result(
-                        readiness_store,
-                        existing,
-                        root,
-                        workspace_fd=workspace_fd,
-                        projects_fd=projects_fd,
-                    )
+                registered = load_registered()
+                result = reopen_existing(registered)
+                if result is not None:
+                    return result
                 occupied_keys.update(project["key"] for project in registered)
                 suffix += 1
                 continue
@@ -675,13 +665,6 @@ def _registered_project(
         "name": str(target.get("name", config_path.stem)),
         "root": _configured_root(config_path, target),
     }
-
-
-def _find_root_match(
-    registered: list[dict[str, object]],
-    root: Path,
-) -> dict[str, object] | None:
-    return next((project for project in registered if project["root"] == root), None)
 
 
 def _existing_result(
