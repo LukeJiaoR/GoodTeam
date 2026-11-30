@@ -168,8 +168,6 @@
 .work-workspace-shell[data-workspace] .team-pane--execution > :is(details, section) { flex: 0 0 auto; }
 .work-workspace-shell[data-workspace] .team-outcomes-scroll > .work-context-disclosure { margin: .75rem; }
 .work-workspace-shell[data-workspace] .team-pane--outcomes .work-context-drawer { flex-direction: column; }
-.work-workspace-shell[data-workspace] .team-pane--outcomes .work-run-context { display: flex; flex-direction: column; align-items: stretch; }
-.work-workspace-shell[data-workspace] .team-pane--outcomes .work-run-context__facts { display: flex; flex-wrap: wrap; }
 .work-workspace-shell[data-workspace] .team-pane--outcomes :is(.work-run-selector, .work-run-selector select) { width: 100%; min-width: 0; }
 .work-workspace-shell[data-workspace] .team-outcomes-scroll > .goal-continuation { margin: .75rem; padding: .75rem; }
 .work-workspace-shell[data-workspace] .project-task-navigation { border-bottom: 1px solid var(--work-border); }
