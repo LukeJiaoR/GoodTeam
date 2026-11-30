@@ -120,37 +120,6 @@ class ProjectMemoryStore:
     def memory_path(self, project_key: str = "") -> Path:
         return self.project_root / ".goodteam" / "memory" / "project-memory.md"
 
-    def ensure_project_memory(self, project_key: str, project_name: str = "") -> Path:
-        path = self.memory_path(project_key)
-        if path.is_file():
-            return path
-        name = project_name.strip() or project_key
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            f"""# Project Memory: {name}
-
-## Long-Term Memory
-
-- Stable product, architecture, ownership, deployment, and workflow facts live here.
-
-## Mid-Term Memory
-
-- Active initiatives, decisions in progress, unresolved risks, and current team conventions live here.
-
-## Near-Term Memory
-
-- Current run goals, recent handoffs, next actions, and reviewer feedback live here.
-
-## Update Rules
-
-- Keep secrets out of memory.
-- Prefer durable facts with source references.
-- Move repeated near-term facts into mid-term or long-term sections when they stabilize.
-""",
-            encoding="utf-8",
-        )
-        return path
-
     def read_project_memory(self, project_key: str) -> dict[str, str]:
         path = self.memory_path(project_key)
         if not path.is_file():
@@ -215,20 +184,6 @@ class RoleMemoryStore:
                 ).encode("utf-8"),
             )
         return paths
-
-    def ensure_all_role_memories(
-        self,
-        roles: list[dict[str, str]],
-        project_name: str = "",
-    ) -> dict[str, dict[str, Path]]:
-        return {
-            str(role["key"]): self.ensure_role_memory(
-                role_key=str(role["key"]),
-                role_name=str(role.get("name", role["key"])),
-                project_name=project_name,
-            )
-            for role in roles
-        }
 
     def _empty_role_memory(self, role_key: str) -> dict[str, object]:
         return {

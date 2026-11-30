@@ -19,12 +19,15 @@ flowchart TB
     Continuation["Goal 与项目续跑服务"] -->|已授权的任务| Queue
     Setup -.->|项目根目录、角色与运行配置| Queue
     Queue --> Pool["共享隔离 Worker 池"]
+    Pool -->|按原作业编号保存| MemoryReceipts["普通 Worker 的记忆收据"]
     Pool -->|作业结果与候选| Delivery["候选质量、评审与 Git 交付"]
     CLI["本地 CLI"] -->|配置候选检查与评审| Delivery
     Delivery -->|已验证交付| Continuation
 ```
 
 工作台从项目快照读取 Worker 状态，按需加载更早的 Goal 记录。侧栏标签切换只更新页面显示。[工作台侧栏](../frontend/src/features/runs/workspace/TeamWorkspace.jsx) · [项目快照与历史查询](../frontend/src/features/runs/runApi.js)
+
+普通 Worker 在准备提示词、调用模型和写回记忆时，按原作业记录摘要与引用。Work 展示该作业的状态和所属批次的结果。历史失败模式可通过本地命令 `goodteam failure-patterns` 读取。[Worker 收据](../src/goodteam_os/memory_handoff.py) · [作业状态](../src/goodteam_os/team_workspace.py) · [历史失败报告](../src/goodteam_os/failure_patterns.py)
 
 用户在 Work 问题板回答后，答复回执保存在提出问题的续跑会话里。问题板显示当前与历史问题，Manager 在批次运行期间就能读取本轮已核对的答复，后续工作仍使用原授权和预算。[问题与答复](../src/goodteam_os/project_human_feedback.py) · [运行时观察](../src/goodteam_os/project_running_observation.py)
 
