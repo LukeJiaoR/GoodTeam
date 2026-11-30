@@ -4,7 +4,7 @@
 Manager 与 Goal 共用任务队列和隔离 Worker 池。
 
 AGENTS.md: 本目录的成员与职责边界。
-execution/: 执行身份、PR 绑定、审批与 Reviewer 服务。证据清单和记忆归档共用回放规则，GitHub 状态共用 PR 编号校验，历史 SDK 终态与 GitHub 观察共用账本事件编号。
+execution/: 执行身份、PR 绑定、审批与 Reviewer 服务。证据清单和记忆归档共用回放规则，GitHub 状态共用 PR 编号校验，历史 SDK、GitHub 和评审共用加锁的账本事件编号。Review Workbench 校对已发布补丁的摘要。
 memory_core/: 角色记忆的纯投影与上下文规则。
 skills/: Skill 包、绑定和快照。QA 默认方法先运行 Ego Skill 引导并附截图。Codex 读取固定文件，Pi 使用读取代理。 包索引、快照、作业和评审状态在锚定目录内原子发布。阻塞式文件锁共用锚定文件层，Pi 非阻塞执行锁保留独立即时拒绝。
 __init__.py: GoodTeam Python 包入口。
@@ -59,7 +59,7 @@ memory_embeddings.py: Opt-in embeddings and a rebuildable PG projection of eligi
 memory_handoff.py: Internal ordinary-worker memory handoff observations, never dispatch authority.
 memory_storage.py: Bounded POSIX file-store primitives; no memory/retrieval policy lives here.
 memory_writeback.py: Private observations of the legacy Worker memory write-back boundary.
-model_discovery.py: Process-local bounded discovery, without caching authentication or failures.
+model_discovery.py: 按后端注册表解析模型目录别名。进程内缓存有上限，仅缓存成功的探测结果。
 models.py: 读取项目配置的映射与标量列表，解析模型档位与角色覆盖。
 native_picker.py: 本机可执行文件与运行路径选择。
 native_worker_events.py: Live observations and owned-process cancellation for native Codex Workers.

@@ -31,8 +31,8 @@ from goodteam_os.execution.memory_provenance import (
     PROVENANCE_TRANSITION,
     memory_source,
 )
-from goodteam_os.execution.models import LedgerEvent
-from goodteam_os.execution.provenance_closure import ledger_event, memory_text
+from goodteam_os.execution.models import ExecutionActor, LedgerEvent, LedgerEventType
+from goodteam_os.execution.provenance_closure import closure_payload, memory_text
 from goodteam_os.memory import RoleMemoryStore
 
 
@@ -128,17 +128,11 @@ class ExecutionEvidenceService:
         return event, True
 
     def _write_ledger_closure(self, evidence: dict[str, Any], memory_event_id: str) -> LedgerEvent:
-        existing = self._closure_event(str(evidence["execution_id"]))
-        if existing is not None:
-            return existing
-
-        event = ledger_event(
-            self.ledger,
-            evidence=evidence,
-            memory_event_id=memory_event_id,
-            created_at=self._clock(),
+        event, _ = self.ledger.record_event(
+            str(evidence["execution_id"]), str(evidence["task_id"]),
+            event_type=LedgerEventType.STATUS_CHANGED, actor=ExecutionActor.ORCHESTRATOR,
+            payload=closure_payload(evidence, memory_event_id), created_at=self._clock(), match_fields=("transition",),
         )
-        self.ledger.append_event(event)
         return event
 
     def _memory_event_for_source(self, source: str) -> dict[str, Any] | None:

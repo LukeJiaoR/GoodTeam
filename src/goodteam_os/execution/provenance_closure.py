@@ -4,14 +4,12 @@ import hashlib
 import json
 from typing import Any
 
-from goodteam_os.execution.ledger import ExecutionLedger
 from goodteam_os.execution.memory_provenance import (
     PROVENANCE_HORIZON,
     PROVENANCE_ROLE,
     PROVENANCE_TRANSITION,
     memory_source,
 )
-from goodteam_os.execution.models import ExecutionActor, LedgerEvent, LedgerEventType
 
 
 def memory_text(evidence: dict[str, Any]) -> str:
@@ -30,17 +28,10 @@ def memory_text(evidence: dict[str, Any]) -> str:
     )
 
 
-def ledger_event(
-    ledger: ExecutionLedger,
-    *,
-    evidence: dict[str, Any],
-    memory_event_id: str,
-    created_at: str,
-) -> LedgerEvent:
+def closure_payload(evidence: dict[str, Any], memory_event_id: str) -> dict[str, Any]:
     execution_id = str(evidence["execution_id"])
-    event_number = len(ledger.read_events(execution_id)) + 1
     merge_summary = dict(evidence["merge_summary"])
-    payload = {
+    return {
         "transition": PROVENANCE_TRANSITION,
         "execution_id": execution_id,
         "memory_event_id": memory_event_id,
@@ -52,15 +43,6 @@ def ledger_event(
         "merge_commit_sha": str(merge_summary.get("merge_commit_sha", "")),
         "evidence_hash": _evidence_hash(evidence),
     }
-    return LedgerEvent(
-        event_id=f"{execution_id}:{event_number:04d}:status_changed:{PROVENANCE_TRANSITION}",
-        execution_id=execution_id,
-        task_id=str(evidence["task_id"]),
-        event_type=LedgerEventType.STATUS_CHANGED,
-        actor=ExecutionActor.ORCHESTRATOR,
-        payload=payload,
-        created_at=created_at,
-    )
 
 
 def _pr_number_from_ref(pr_ref: str) -> int | None:
