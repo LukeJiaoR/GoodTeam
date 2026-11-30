@@ -40,8 +40,6 @@
 .work-workspace-shell .project-queued-task { padding: 0.6rem 0; border-top: 1px solid var(--work-border, #d7e1ef); }
 .work-workspace-shell .project-queued-task textarea { width: 100%; min-height: 5rem; color: inherit; background: transparent; }
 
-.work-workspace-shell .project-task-identity { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding: 0 1rem; margin: 1rem 0; font-size: 0.8rem; overflow-wrap: anywhere; }
-.work-workspace-shell .project-task-identity small { opacity: 0.7; }
 
 /* Keep project scope and entry modes visible without consuming the conversation. */
 .work-workspace-shell .project-conversation-scope { padding-block: .3rem; flex-shrink: 0; }

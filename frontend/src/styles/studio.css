@@ -267,7 +267,6 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; min-width: 0; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row [data-send-icon="true"] { width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row .project-composer-modes { flex-wrap: wrap; gap: 0; }
-.product-shell--studio .work-workspace-shell[data-workspace] :is(.conversation-message-details, .team-change-context-help) > summary:focus-visible { outline: 2px solid var(--work-focus); outline-offset: 2px; }
 @media (max-width: 767px) {
   .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row { flex-wrap: wrap; }
   .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row .product-button { margin-inline-start: auto; }
