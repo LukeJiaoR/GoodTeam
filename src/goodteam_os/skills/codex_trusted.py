@@ -16,6 +16,7 @@ import re
 import stat
 import time
 
+from goodteam_os.codex_permissions import read_only_args
 from .codex_local import (EXEC_OPTIONS, MAX_INPUT, LocalCodexReviewRuntime, LocalLease,
                           _binary_digest, _binary_stamp, _private_file)
 from .codex_runtime import CodexReviewAdmission
@@ -108,7 +109,8 @@ class TrustedCodexReviewAdmission(CodexReviewAdmission):
     def command(self):
         # Do not override model_provider/definitions or ignore user/managed
         # config/rules. No feature list is claimed as tool-absence proof.
-        return (str(self.codex), *EXEC_OPTIONS, "--sandbox", "read-only", "--model", self.policy["model"], "-")
+        policy_id = content_digest(self.policy_bytes).removeprefix("sha256:")
+        return (str(self.codex), *EXEC_OPTIONS, *read_only_args(policy_id), "--model", self.policy["model"], "-")
 
     def _check_login_root(self):
         with directory(self.home) as fd:

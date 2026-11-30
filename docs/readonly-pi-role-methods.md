@@ -11,8 +11,8 @@ work still goes through the existing queue/dispatcher, not a new Role runner.
 This connects the earlier pi-read-only preparation using the now-established
 Manager Runtime startup/restore witness mechanism. It does not copy Manager's
 coordination-only role to Workers. Manager's manager_tools flag and policy remain
-separate; Researcher/Planner can use read, grep, find, ls and bound Skill resource
-reads to perform their bounded professional task.
+separate. The Researcher and Planner can inspect files, read bound Skill
+resources, and fetch HTTP and HTTPS references through `goodteam_read_url`.
 
 The production CLI disables automatic extensions, MCP, discovered Skills, prompt
 and context files, and fixes the tool registry. A trusted extension refuses tool
@@ -28,8 +28,8 @@ prior route/refusal. No permission or billing allowance is created by a Skill.
 ## Exact guarantee
 This is **tool-level read-only, not an OS filesystem sandbox**. read/find/grep/ls
 are not a confidential-path or project-directory confinement boundary. Pi's own
-session storage remains Runtime I/O. --offline does not establish network
-isolation. The nonce is startup correlation, not attestation against a malicious
+session storage remains Runtime I/O. New sessions can read HTTP and HTTPS URLs.
+The nonce is startup correlation, not attestation against a malicious
 local process. Project workspace preparation and original task authorization
 checks remain; no actual Git trust rejection was bypassed. Do not claim stricter
 protection or a successful installed Pi run from the deterministic tests.

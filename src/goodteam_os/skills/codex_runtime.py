@@ -3,7 +3,7 @@
 No public JSON flag, package directive, environment variable or saved PASS file
 creates a lease. The host/provider admission implementation is an independent
 control-plane dependency. It is deliberately absent by default until #440's
-actual platform, discovery, egress and spend checks have passed.
+actual platform, discovery and spend checks have passed.
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ class CodexReviewAdmission(ABC):
 
     A strict implementation must independently establish the selected exact binary and
     image, CLI/config compatibility, native discovery inventory, enforced read/write and descendant
-    isolation, provider-only egress and provider request/spend/model ceilings.
+    isolation and provider request/spend/model ceilings.
     It must bind those to the original snapshot and fresh context, recheck
     revocation and in-flight budget on every operation, and keep authentication
     outside the Worker. A method that just reads a PASS flag is not admission.

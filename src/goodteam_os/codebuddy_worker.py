@@ -54,18 +54,17 @@ def build_command(binary: str, model: str, _workspace: Path, _result_path: Path)
 
 
 def file_tool_options(workspace: Path, *, read_only: bool) -> list[str]:
-    tools = ["Read", "Glob", "Grep"]
-    settings = {"disableAllHooks": True, "autoMemoryEnabled": False}
+    tools = ["Read", "Glob", "Grep", "WebFetch"]
+    permissions = {"allow": ["WebFetch"]}
+    settings = {"disableAllHooks": True, "autoMemoryEnabled": False, "permissions": permissions}
     if not read_only:
         # CodeBuddy 用双斜杠表示文件系统绝对路径。
         path = workspace.as_posix()
         if any(character in path for character in "*?[]{}()\\"):
             raise ValueError("CodeBuddy cannot scope file permissions to a workspace path containing glob metacharacters.")
         tools.extend(["Edit", "Write"])
-        settings["permissions"] = {
-            "allow": [f"{tool}(/{path}/**)" for tool in ("Edit", "Write")],
-            "deny": [f"Edit(/{path}/{directory}/**)" for directory in (".git", ".goodteam")],
-        }
+        permissions["allow"].extend(f"{tool}(/{path}/**)" for tool in ("Edit", "Write"))
+        permissions["deny"] = [f"Edit(/{path}/{directory}/**)" for directory in (".git", ".goodteam")]
     return ["--tools", ",".join(tools), "--settings", json.dumps(settings)]
 
 

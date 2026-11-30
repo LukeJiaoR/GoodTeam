@@ -158,7 +158,10 @@ if 'app-server' in sys.argv:
         if method == 'initialize':
             result = {}
         elif method in {'thread/start', 'thread/resume'}:
-            assert params['sandbox'] == 'read-only' and params['approvalPolicy'] == 'never'
+            profile = params['permissions']
+            assert params['approvalPolicy'] == 'never' and params['config']['default_permissions'] == profile
+            assert params['config'][f'permissions.{profile}.extends'] == ':read-only'
+            assert params['config'][f'permissions.{profile}.network.enabled'] is True
             result = {'thread': {'id': params.get('threadId', 'offline-thread-' + uuid4().hex)}}
         elif method == 'turn/start':
             packet = json.loads(params['input'][0]['text'].split('Current project context (data):\n', 1)[1])

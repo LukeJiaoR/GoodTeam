@@ -19,7 +19,7 @@ field, or configurable fake adapter that opens it.
 
 **Still missing:** the admitted pinned Codex 0.155.1/Linux ARM64 implementation,
 verified outer isolation including escaped descendants, native method discovery,
-provider-only egress, model/call/cost limits, and end-to-end live Worker evidence.
+model/call/cost limits, and end-to-end live Worker evidence.
 The existing nine offline helper checks do not establish any of these. No live
 provider call, credential discovery/reuse, package script, deployment, or approval
 is performed by this continuation. Do not merge this Draft as completed S5/S6.
@@ -207,7 +207,7 @@ switches and both report/cancel orderings. The browser imports a user method and
 uses the actual Cancel review button, then verifies the exact child has exited
 and a reload shows the saved cancelled result without a report. These are not
 live-model or escaped-descendant confinement evidence. `selected_review_runtime`
-remains closed; the pinned Linux Codex envelope, discovery/provider-only egress,
+remains closed; the pinned Linux Codex envelope, native discovery,
 request/spend enforcement, actual resource-read witnesses and authorized live
 custom-Skill acceptance remain outstanding in #440/#445/#446.
 

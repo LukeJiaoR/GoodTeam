@@ -11,6 +11,7 @@ import ipaddress
 import re
 from urllib.parse import urlsplit
 
+from goodteam_os.codex_permissions import read_only_config
 from .codex_version import valid_codex_version
 from .models import SkillError, canonical_json, content_digest
 
@@ -24,8 +25,7 @@ WORKDIR = "/review"
 # Empty, isolated native roots and a runtime inventory proof are still required.
 OPTIONS = {
     "approval_policy": "never",
-    "sandbox_mode": "read-only",
-    "web_search": "disabled",
+    **read_only_config("review"),
     "project_doc_max_bytes": 0,
     "allow_login_shell": False,
     "skills.bundled.enabled": False,
@@ -58,7 +58,6 @@ OPTIONS = {
     "features.responses_websockets_v2": False,
     "features.skill_mcp_dependency_install": False,
     "features.skill_env_var_dependency_prompt": False,
-    "features.respect_system_proxy": False,
     "features.enable_request_compression": False,
     "shell_environment_policy.inherit": "none",
     "shell_environment_policy.set": {"PATH": "/usr/bin:/bin", "HOME": "/home/worker", "LANG": "C.UTF-8"},
@@ -76,8 +75,8 @@ def _toml(value):
 class CodexContract:
     """No credentials, arbitrary CLI options, provider headers or host paths.
 
-    The provider must be an *existing*, independently admitted route on a Docker
-    internal network. Its external authority must enforce model/request/spend
+    The provider must be an existing, independently admitted route on a Docker
+    bridge. Its external authority must enforce model/request/spend
     limits before forwarding. A route name/digest does not prove those limits.
     The adapter never creates a proxy, network, provider account or credential.
     """
@@ -100,7 +99,7 @@ class CodexContract:
             if not isinstance(value, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", value) is None:
                 raise SkillError("codex_contract_invalid", "Runtime images and policies must be content-addressed.")
         if not isinstance(self.network_id, str) or re.fullmatch(r"[0-9a-f]{64}", self.network_id) is None:
-            raise SkillError("codex_contract_invalid", "An admitted internal provider network ID is required.")
+            raise SkillError("codex_contract_invalid", "An admitted provider bridge ID is required.")
         if not isinstance(self.provider_container_id, str) or re.fullmatch(r"[0-9a-f]{64}", self.provider_container_id) is None:
             raise SkillError("codex_contract_invalid", "The admitted route must have an exact provider-container identity.")
         try:
@@ -153,4 +152,4 @@ class CodexContract:
             "image": self.image_id, "binary": self.binary_digest, "seccomp": self.seccomp_digest,
             "guard_digest": content_digest(source_bytes()), "command": self.execution_command(), "network": self.network_id, "route": self.provider_route_ref,
             "provider_container": self.provider_container_id, "provider_ipv4": self.provider_ipv4,
-            "provider_policy": self.provider_policy_digest, "container_policy": "goodteam.codex-container.v1"}).encode())
+            "provider_policy": self.provider_policy_digest, "container_policy": "goodteam.codex-container.v2"}).encode())

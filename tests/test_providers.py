@@ -285,7 +285,7 @@ from pathlib import Path
 if '--version' in sys.argv:
     print('codex 0.171.0')
     raise SystemExit(0)
-assert sys.argv[sys.argv.index('--sandbox') + 1] == 'read-only'
+assert 'sandbox_mode="read-only"' in sys.argv
 assert '--ignore-user-config' in sys.argv and '--ignore-rules' in sys.argv
 assert 'wire_api = "responses"' in ' '.join(sys.argv)
 assert os.environ['GOODTEAM_CODEX_PROVIDER_API_KEY'] == 'updated-qa-key'
