@@ -1,6 +1,6 @@
 """[INPUT]: 项目角色配置、团队命令与状态存储。
 [OUTPUT]: 团队状态、能力视图和变更审计。
-[POS]: 保存项目运行配置，分别验证 Manager 和 Worker 的档位。
+[POS]: 保存项目运行配置，将同次团队决策产生的状态变更与审计事件关联。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 Team Control Plane: Role capabilities vs Worker instances with an audit ledger.
@@ -38,6 +38,7 @@ import os
 from copy import deepcopy
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
@@ -609,22 +610,15 @@ class TeamControlPlaneStore:
             before_runtimes = {str(w["id"]): dict(w["runtime"]) for w in _workers(state)}
             before_manager = dict(dict(state["manager"]).get("runtime", {}) or {})
             decision = decision_id or _new_id("dec")
+            make_event = partial(
+                _event, project_key=str(state["project_key"]), decision_id=decision,
+                actor=actor, surface=surface, source_ref=source_ref,
+            )
             events: list[dict[str, object]] = []
             for raw_command in commands:
                 if not str(raw_command.get("kind", "")).strip():
                     raise TeamControlPlaneError("Each team command requires a kind")
-                events.extend(
-                    _apply_command(
-                        state,
-                        raw_command,
-                        actor=actor,
-                        surface=surface,
-                        decision_id=decision,
-                        source_ref=source_ref,
-                        reason=reason,
-                        binding_resolver=binding_resolver,
-                    )
-                )
+                events.extend(_apply_command(state, raw_command, make_event, reason, binding_resolver=binding_resolver))
             from goodteam_os.model_discovery import validate_runtime_choice
 
             catalogs = {}
@@ -828,68 +822,32 @@ def migration_events(
     state: dict[str, object],
     legacy_target: dict[str, object],
 ) -> list[dict[str, object]]:
-    decision_id = _new_id("dec")
-    timestamp = _now()
-    events: list[dict[str, object]] = []
+    make_event = partial(
+        _event, project_key=project_key, decision_id=_new_id("dec"), timestamp=_now(),
+        actor="migration", surface="migration", cause="migration_init",
+        source_ref={"legacy_digest": dict(state["migrated"]).get("legacy_digest", "")},
+    )
+    events = []
     for role, role_state in dict(state["roles"]).items():
         enabled = str(role_state.get("state", "enabled")) == "enabled"
-        events.append(
-            {
-                "id": _new_id("evt"),
-                "decision_id": decision_id,
-                "project_key": project_key,
-                "timestamp": timestamp,
-                "actor": "migration",
-                "surface": "migration",
-                "source_ref": {"legacy_digest": dict(state["migrated"]).get("legacy_digest", "")},
-                "event": f"{TEAM_ROLE_EVENT_PREFIX}.{'enabled' if enabled else 'disabled'}",
-                "target": {"kind": "team_role", "id": role},
-                "reason": (
-                    "Migrated from legacy worker-role config: role was dispatchable."
-                    if enabled
-                    else "Role added to the catalog after this project's migration baseline; not enabled by migration."
-                ),
-                "before": {"state": "absent"},
-                "after": {"state": role_state["state"]},
-                "cause": "migration_init",
-            }
-        )
-    for worker in list(state["workers"]):
-        events.append(
-            {
-                "id": _new_id("evt"),
-                "decision_id": decision_id,
-                "project_key": project_key,
-                "timestamp": timestamp,
-                "actor": "migration",
-                "surface": "migration",
-                "source_ref": {"legacy_digest": dict(state["migrated"]).get("legacy_digest", "")},
-                "event": f"{WORKER_EVENT_PREFIX}.initialized",
-                "target": {"kind": "worker", "id": worker["id"]},
-                "reason": "Materialized worker from legacy desired_instances config.",
-                "before": None,
-                "after": _worker_payload(worker),
-                "cause": "migration_init",
-            }
-        )
-    manager = dict(state["manager"])
-    events.append(
-        {
-            "id": _new_id("evt"),
-            "decision_id": decision_id,
-            "project_key": project_key,
-            "timestamp": timestamp,
-            "actor": "migration",
-            "surface": "migration",
-            "source_ref": {"legacy_digest": dict(state["migrated"]).get("legacy_digest", "")},
-            "event": f"{MANAGER_EVENT_PREFIX}.initialized",
-            "target": {"kind": "manager", "id": MANAGER_ROLE},
-            "reason": "Task Assistant remains the single logical primary owner.",
-            "before": None,
-            "after": {"runtime": dict(manager["runtime"])},
-            "cause": "migration_init",
-        }
-    )
+        events.append(make_event(
+            event=f"{TEAM_ROLE_EVENT_PREFIX}.{'enabled' if enabled else 'disabled'}",
+            target={"kind": "team_role", "id": role},
+            reason=("Migrated from legacy worker-role config: role was dispatchable." if enabled else
+                    "Role added to the catalog after this project's migration baseline; not enabled by migration."),
+            before={"state": "absent"}, after={"state": role_state["state"]},
+        ))
+    for worker in state["workers"]:
+        events.append(make_event(
+            event=f"{WORKER_EVENT_PREFIX}.initialized", target={"kind": "worker", "id": worker["id"]},
+            reason="Materialized worker from legacy desired_instances config.",
+            before=None, after=_worker_payload(worker),
+        ))
+    events.append(make_event(
+        event=f"{MANAGER_EVENT_PREFIX}.initialized", target={"kind": "manager", "id": MANAGER_ROLE},
+        reason="Task Assistant remains the single logical primary owner.",
+        before=None, after={"runtime": dict(state["manager"]["runtime"])},
+    ))
     return events
 
 
@@ -909,13 +867,14 @@ def _worker_payload(worker: dict[str, object]) -> dict[str, object]:
 def preview_team_commands(state: dict[str, object], commands: list[dict[str, object]]) -> dict[str, object]:
     """Project the real command effects on a copy; never write state or audit events."""
     simulated = deepcopy(state)
+    make_event = partial(
+        _event, project_key=str(state["project_key"]), decision_id="preview",
+        actor="manager", surface="manager_conversation", source_ref=None,
+    )
     changes = []
     for index, command in enumerate(commands):
         before_workers = {worker["id"]: dict(worker) for worker in _workers(simulated)}
-        events = _apply_command(
-            simulated, command, actor="manager", surface="manager_conversation",
-            decision_id="preview", source_ref=None, reason="",
-        )
+        events = _apply_command(simulated, command, make_event, reason="")
         for event in events:
             target = dict(event["target"])
             if target["kind"] == "worker":
@@ -942,29 +901,25 @@ def preview_team_commands(state: dict[str, object], commands: list[dict[str, obj
 def _apply_command(
     state: dict[str, object],
     command: dict[str, object],
-    *,
-    actor: str,
-    surface: str,
-    decision_id: str,
-    source_ref: dict[str, object] | None,
+    make_event,
     reason: str,
+    *,
     binding_resolver=None,
 ) -> list[dict[str, object]]:
     kind = str(command.get("kind", "")).strip()
-    context = dict(actor=actor, surface=surface, decision_id=decision_id, source_ref=source_ref, reason=reason)
     if kind == "set_role_skills":
-        return _cmd_set_role_skills(state, command, **context, binding_resolver=binding_resolver)
+        return _cmd_set_role_skills(state, command, make_event, reason, binding_resolver=binding_resolver)
+    if kind in {"enable_role", "disable_role"}:
+        return _set_role_enabled(state, _command_role(command), make_event, reason, enabled=kind == "enable_role")
     transition = _WORKER_LIFECYCLE_COMMANDS.get(kind)
     if transition is not None:
         allowed_from, to_lifecycle, suffix, timestamp_field = transition
         return _lifecycle_transition(
-            state, command, **context, allowed_from=allowed_from, to_lifecycle=to_lifecycle,
+            state, command, make_event, reason, allowed_from=allowed_from, to_lifecycle=to_lifecycle,
             event_name=f"{WORKER_EVENT_PREFIX}.{suffix}", timestamp_field=timestamp_field,
         )
     handlers = {
-        "enable_role": _cmd_enable_role,
         "set_role_runtime_source": _cmd_set_role_runtime_source,
-        "disable_role": _cmd_disable_role,
         "initialize_worker": _cmd_initialize_worker,
         "change_worker_runtime": _cmd_change_worker_runtime,
         "change_worker_role": _cmd_change_worker_role,
@@ -974,7 +929,7 @@ def _apply_command(
     handler = handlers.get(kind)
     if handler is None:
         raise TeamControlPlaneError(f"Unknown team command: {kind}")
-    return handler(state, command, **context)
+    return handler(state, command, make_event, reason)
 
 
 def _event(
@@ -989,13 +944,14 @@ def _event(
     reason: str,
     before: object,
     after: object,
-    cause: str,
+    cause: str = "user_command",
+    timestamp: str | None = None,
 ) -> dict[str, object]:
     return {
         "id": _new_id("evt"),
         "decision_id": decision_id,
         "project_key": project_key,
-        "timestamp": _now(),
+        "timestamp": _now() if timestamp is None else timestamp,
         "actor": actor,
         "surface": surface,
         "source_ref": dict(source_ref or {}),
@@ -1036,12 +992,9 @@ def _binding_subject(command: dict[str, object]) -> str:
 def _cmd_set_role_skills(
     state,
     command,
-    *,
-    actor,
-    surface,
-    decision_id,
-    source_ref,
+    make_event,
     reason,
+    *,
     binding_resolver,
 ):
     subject = _binding_subject(command)
@@ -1085,18 +1038,12 @@ def _cmd_set_role_skills(
     state["skill_bindings"] = bindings
     after = project_binding(candidate)
     return [
-        _event(
-            project_key=str(state["project_key"]),
-            decision_id=decision_id,
-            actor=actor,
-            surface=surface,
-            source_ref=source_ref,
+        make_event(
             event="role_skills.changed",
             target={"kind": "role_skill_binding", "id": subject},
             reason=reason or f"Update methods for {subject}.",
             before=before,
             after=after,
-            cause="user_command",
         )
     ]
 
@@ -1109,7 +1056,7 @@ def _find_worker(state: dict[str, object], worker_id: object) -> dict[str, objec
     raise TeamControlPlaneError(f"Unknown worker: {identifier or '(blank)'}")
 
 
-def _cmd_set_role_runtime_source(state, command, *, actor, surface, decision_id, source_ref, reason):
+def _cmd_set_role_runtime_source(state, command, make_event, reason):
     """Explicit configuration reuse, not reassignment of a persistent member."""
     role = _command_role(command)
     if "worker_id" not in command:
@@ -1131,67 +1078,30 @@ def _cmd_set_role_runtime_source(state, command, *, actor, surface, decision_id,
     current["updated_at"] = _now()
     roles[role] = current
     state["roles"] = roles
-    return [_event(project_key=str(state["project_key"]), decision_id=decision_id,
-        actor=actor, surface=surface, source_ref=source_ref,
+    return [make_event(
         event=f"{TEAM_ROLE_EVENT_PREFIX}.runtime_source_changed", target={"kind": "team_role", "id": role},
         reason=reason or "Select the explicit Runtime configuration source; preserve task Role and methods.",
-        before={"runtime_source_worker_id": before}, after={"runtime_source_worker_id": source}, cause="user_command")]
+        before={"runtime_source_worker_id": before}, after={"runtime_source_worker_id": source})]
 
 
-def _cmd_enable_role(state, command, *, actor, surface, decision_id, source_ref, reason):
-    role = _command_role(command)
+def _set_role_enabled(state, role, make_event, reason, *, enabled):
     roles = _roles(state)
     role_state = dict(roles.get(role) or {"state": "enabled", "updated_at": ""})
     before = {"state": role_state.get("state", "enabled")}
-    if before["state"] == "enabled":
-        return []
-    role_state["state"] = "enabled"
-    role_state["updated_at"] = _now()
-    roles[role] = role_state
-    state["roles"] = roles
-    return [
-        _event(
-            project_key=str(state["project_key"]),
-            decision_id=decision_id,
-            actor=actor,
-            surface=surface,
-            source_ref=source_ref,
-            event=f"{TEAM_ROLE_EVENT_PREFIX}.enabled",
-            target={"kind": "team_role", "id": role},
-            reason=reason or f"Enable {role_label(role)} capability.",
-            before=before,
-            after={"state": "enabled"},
-            cause="user_command",
-        )
-    ]
-
-
-def _cmd_disable_role(state, command, *, actor, surface, decision_id, source_ref, reason):
-    role = _command_role(command)
-    roles = _roles(state)
-    role_state = dict(roles.get(role) or {"state": "enabled", "updated_at": ""})
-    before = {"state": role_state.get("state", "enabled")}
-    events: list[dict[str, object]] = []
-    if before["state"] != "disabled":
-        role_state["state"] = "disabled"
-        role_state["updated_at"] = _now()
+    target_state = "enabled" if enabled else "disabled"
+    events = []
+    if before["state"] != target_state:
+        role_state.update(state=target_state, updated_at=_now())
         roles[role] = role_state
         state["roles"] = roles
-        events.append(
-            _event(
-                project_key=str(state["project_key"]),
-                decision_id=decision_id,
-                actor=actor,
-                surface=surface,
-                source_ref=source_ref,
-                event=f"{TEAM_ROLE_EVENT_PREFIX}.disabled",
-                target={"kind": "team_role", "id": role},
-                reason=reason or f"Disable {role_label(role)} capability.",
-                before=before,
-                after={"state": "disabled"},
-                cause="user_command",
-            )
-        )
+        action = "Enable" if enabled else "Disable"
+        events.append(make_event(
+            event=f"{TEAM_ROLE_EVENT_PREFIX}.{target_state}", target={"kind": "team_role", "id": role},
+            reason=reason or f"{action} {role_label(role)} capability.",
+            before=before, after={"state": target_state},
+        ))
+    if enabled:
+        return events
     # Cascade: active workers of the role become inactive. They are never
     # released or deleted by a role disable.
     for worker in _workers(state):
@@ -1200,12 +1110,8 @@ def _cmd_disable_role(state, command, *, actor, surface, decision_id, source_ref
         worker["lifecycle"] = "inactive"
         worker["updated_at"] = _now()
         events.append(
-            _event(
-                project_key=str(state["project_key"]),
-                decision_id=decision_id,
+            make_event(
                 actor="system",
-                surface=surface,
-                source_ref=source_ref,
                 event=f"{WORKER_EVENT_PREFIX}.inactivated",
                 target={"kind": "worker", "id": worker["id"]},
                 reason=f"{role_label(role)} capability was disabled by this decision.",
@@ -1228,7 +1134,7 @@ def _next_worker_identity(state: dict[str, object], role: str) -> tuple[str, str
         index += 1
 
 
-def _cmd_initialize_worker(state, command, *, actor, surface, decision_id, source_ref, reason):
+def _cmd_initialize_worker(state, command, make_event, reason):
     role = _command_role(command)
     if role not in ROLE_KEYS:
         raise TeamControlPlaneError(f"Unknown role: {role}")
@@ -1240,17 +1146,7 @@ def _cmd_initialize_worker(state, command, *, actor, surface, decision_id, sourc
             raise TeamControlPlaneError(
                 f"{role_label(role)} is disabled for this team. Enable the capability before initializing a Worker."
             )
-        events.extend(
-            _cmd_enable_role(
-                state,
-                {"kind": "enable_role", "role": role},
-                actor=actor,
-                surface=surface,
-                decision_id=decision_id,
-                source_ref=source_ref,
-                reason=reason,
-            )
-        )
+        events.extend(_set_role_enabled(state, role, make_event, reason, enabled=True))
     runtime = _sanitize_worker_runtime(command.get("runtime", {}))
     # Workers own their runtime; a new Worker without an explicit provider uses
     # the product default backend convention.
@@ -1282,18 +1178,12 @@ def _cmd_initialize_worker(state, command, *, actor, surface, decision_id, sourc
     workers.append(worker)
     state["workers"] = workers
     events.append(
-        _event(
-            project_key=str(state["project_key"]),
-            decision_id=decision_id,
-            actor=actor,
-            surface=surface,
-            source_ref=source_ref,
+        make_event(
             event=f"{WORKER_EVENT_PREFIX}.initialized",
             target={"kind": "worker", "id": worker_id},
             reason=reason or f"Initialize {name} for {role_label(role)}.",
             before=None,
             after=_worker_payload(worker),
-            cause="user_command",
         )
     )
     return events
@@ -1302,12 +1192,9 @@ def _cmd_initialize_worker(state, command, *, actor, surface, decision_id, sourc
 def _lifecycle_transition(
     state,
     command,
-    *,
-    actor,
-    surface,
-    decision_id,
-    source_ref,
+    make_event,
     reason,
+    *,
     allowed_from: tuple[str, ...],
     to_lifecycle: str,
     event_name: str,
@@ -1326,23 +1213,17 @@ def _lifecycle_transition(
     if timestamp_field:
         worker[timestamp_field] = _now()
     return [
-        _event(
-            project_key=str(state["project_key"]),
-            decision_id=decision_id,
-            actor=actor,
-            surface=surface,
-            source_ref=source_ref,
+        make_event(
             event=event_name,
             target={"kind": "worker", "id": worker["id"]},
             reason=reason or f"{event_name} {worker['name']}.",
             before=before,
             after={"lifecycle": to_lifecycle},
-            cause="user_command",
         )
     ]
 
 
-def _cmd_change_worker_runtime(state, command, *, actor, surface, decision_id, source_ref, reason):
+def _cmd_change_worker_runtime(state, command, make_event, reason):
     worker = _find_worker(state, command.get("worker_id"))
     runtime = dict(worker["runtime"])
     before = dict(runtime)
@@ -1360,24 +1241,18 @@ def _cmd_change_worker_runtime(state, command, *, actor, surface, decision_id, s
     worker["updated_at"] = _now()
     changed = {key: {"before": before.get(key, ""), "after": runtime[key]} for key in runtime if runtime[key] != before.get(key)}
     return [
-        _event(
-            project_key=str(state["project_key"]),
-            decision_id=decision_id,
-            actor=actor,
-            surface=surface,
-            source_ref=source_ref,
+        make_event(
             event=f"{WORKER_EVENT_PREFIX}.runtime_changed",
             target={"kind": "worker", "id": worker["id"]},
             reason=reason or f"Change runtime for {worker['name']}.",
             before=before,
             after=dict(runtime),
-            cause="user_command",
         )
         | {"changed_fields": changed}
     ]
 
 
-def _cmd_change_worker_role(state, command, *, actor, surface, decision_id, source_ref, reason):
+def _cmd_change_worker_role(state, command, make_event, reason):
     worker = _find_worker(state, command.get("worker_id"))
     target_role = _command_role(command)
     if target_role not in ROLE_KEYS:
@@ -1394,23 +1269,17 @@ def _cmd_change_worker_role(state, command, *, actor, surface, decision_id, sour
     worker["role"] = target_role
     worker["updated_at"] = _now()
     return [
-        _event(
-            project_key=str(state["project_key"]),
-            decision_id=decision_id,
-            actor=actor,
-            surface=surface,
-            source_ref=source_ref,
+        make_event(
             event=f"{WORKER_EVENT_PREFIX}.role_changed",
             target={"kind": "worker", "id": worker["id"]},
             reason=reason or f"Move {worker['name']} to {role_label(target_role)}.",
             before=before,
             after={"role": target_role},
-            cause="user_command",
         )
     ]
 
 
-def _cmd_rename_worker(state, command, *, actor, surface, decision_id, source_ref, reason):
+def _cmd_rename_worker(state, command, make_event, reason):
     worker = _find_worker(state, command.get("worker_id"))
     name = validate_worker_name(command.get("name"))
     if name == worker["name"]:
@@ -1419,23 +1288,17 @@ def _cmd_rename_worker(state, command, *, actor, surface, decision_id, source_re
     worker["name"] = name
     worker["updated_at"] = _now()
     return [
-        _event(
-            project_key=str(state["project_key"]),
-            decision_id=decision_id,
-            actor=actor,
-            surface=surface,
-            source_ref=source_ref,
+        make_event(
             event=f"{WORKER_EVENT_PREFIX}.renamed",
             target={"kind": "worker", "id": worker["id"]},
             reason=reason or f"Rename worker to {name}.",
             before=before,
             after={"name": name},
-            cause="user_command",
         )
     ]
 
 
-def _cmd_change_manager_runtime(state, command, *, actor, surface, decision_id, source_ref, reason):
+def _cmd_change_manager_runtime(state, command, make_event, reason):
     manager = dict(state["manager"])  # type: ignore[arg-type]
     runtime = manager_runtime(manager.get("runtime", {}))
     before = dict(runtime)
@@ -1458,18 +1321,12 @@ def _cmd_change_manager_runtime(state, command, *, actor, surface, decision_id, 
     manager["updated_at"] = _now()
     state["manager"] = manager
     return [
-        _event(
-            project_key=str(state["project_key"]),
-            decision_id=decision_id,
-            actor=actor,
-            surface=surface,
-            source_ref=source_ref,
+        make_event(
             event=f"{MANAGER_EVENT_PREFIX}.runtime_changed",
             target={"kind": "manager", "id": MANAGER_ROLE},
             reason=reason or "Change Task Assistant runtime.",
             before=before,
             after=dict(runtime),
-            cause="user_command",
         )
     ]
 
