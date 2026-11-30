@@ -110,14 +110,14 @@ repository_inventory.py: 仓库清单及其内容摘要。
 repository_snapshot.py: 仓库快照采集、身份绑定与校验。
 role_prompts.json: 内置角色提示词。
 roles.py: 读取 Worker 角色提示词与项目上下文来源。
-service.py: 解析服务与受保护任务输入的存储目录，查询、启动和停止 Supervisor。
+service.py: 解析服务与受保护任务输入的存储目录，管理 Supervisor 生命周期，共用启动状态和 JSON 写入。
 service_timeouts.py: Nested shutdown deadlines: outer supervisors must outlive the web drain.
 session_runtimes.py: Pi RPC 会话在作业内生成原生 Provider 配置。
 smoke.py: 报告实际执行阶段和产物。
 source_preview.py: 从已核验的 Git 捕获生成来源摘要。
 staging.py: 从已加载的项目配置读取部署诊断，统一解析列表和键值形式的验收约定。
 state_documents.py: PG JSONB storage behind the existing state schemas and service contracts.
-supervisor.py: 监督已配置的子进程及其心跳。
+supervisor.py: 监督已配置的子进程及其心跳，更新共享服务状态。
 task_assistant.py: 项目助手会话、团队操作与执行上下文。
 task_assistant_session.py: 持久化消息、草稿和任务确认。
 task_delegation.py: One task input contract shared by role dispatch entry points.
@@ -130,6 +130,6 @@ worker_capabilities.py: 定义 Manager 请求档位、持久化档位与 Worker 
 worker_output_context.py: Bounded, invocation-bound Worker output. Never a control/reply join.
 worker_setup.py: Read optional project setup context for ordinary Planner/Worker tasks.
 worker_routing.py: 绑定已选 Worker 的执行器、模型与作业输入。
-workers.py: Worker 作业、运行时与结果持久化。
+workers.py: Worker 作业、运行时、结果持久化与各后端的本地就绪报告。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

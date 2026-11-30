@@ -1,5 +1,5 @@
 """[INPUT]: 本地服务与任务输入目录、进程身份和服务端口。
-[OUTPUT]: 查询、启动和停止 Supervisor。
+[OUTPUT]: 查询、启动和停止 Supervisor；构造启动状态并原子写入服务 JSON。
 [POS]: 后台服务生命周期入口。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -128,20 +128,7 @@ def _restart_service_unlocked(workspace: Path, *, host: str, port: int, frontend
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-    boot_state = {
-        "schema_version": 2,
-        "pid": process.pid,
-        "identity": identity,
-        "host": host,
-        "port": port,
-        "workspace": str(workspace),
-        "frontend_dist": str(frontend_dist),
-        "log": str(log_path),
-        "started_at": time.time(),
-        "desired_state": "running",
-        "supervisor": {"status": "starting", "ready": False},
-        "components": {},
-    }
+    boot_state = starting_supervisor_state(process.pid, identity, host, port, workspace, frontend_dist, log_path)
     try:
         _write_state(boot_state)
         if not _wait_until_ready(process, ready_path, ready_token):
@@ -333,9 +320,32 @@ def _read_state() -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def starting_supervisor_state(
+    pid: int, identity: str, host: str, port: int, workspace: Path, frontend_dist: Path, log_path: Path,
+) -> dict[str, Any]:
+    return {
+        "schema_version": 2,
+        "pid": pid,
+        "identity": identity,
+        "host": host,
+        "port": port,
+        "workspace": str(workspace),
+        "frontend_dist": str(frontend_dist),
+        "log": str(log_path),
+        "started_at": time.time(),
+        "desired_state": "running",
+        "supervisor": {"status": "starting", "ready": False},
+        "components": {},
+    }
+
+
+def write_service_json(path: Path, payload: dict[str, Any], *, indent: int | None = 2) -> None:
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(payload, indent=indent, sort_keys=True), encoding="utf-8")
+    temporary.replace(path)
+
+
 def _write_state(state: dict[str, Any]) -> None:
     path = _state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
-    temporary.replace(path)
+    write_service_json(path, state)

@@ -1,6 +1,6 @@
 /*
  * [INPUT]: 使用 studio.css 的工作台样式和产品颜色变量。
- * [OUTPUT]: 定义桌面侧栏、移动导航、会话列与执行和交付栏的排版。
+ * [OUTPUT]: 定义现行桌面侧栏、移动导航、会话列与执行和交付栏的排版。
  * [POS]: 在产品外壳内为工作台保持共享的布局与视觉样式。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -121,8 +121,6 @@
 .studio-sidebar .project-task-navigation button[aria-current="page"] { color: var(--product-text); background: var(--product-surface-muted); }
 .studio-sidebar .project-task-navigation small { flex-shrink: 0; font-size: 12px; font-weight: 400; color: var(--product-text-muted); }
 .studio-sidebar .project-task-navigation li[data-state="active"] small { color: var(--product-accent); }
-.studio-sidebar .project-task-navigation .project-history-more { font-size: 12px; }
-.studio-sidebar .project-task-navigation .project-conversation-link { padding-left: 32px; }
 .studio-sidebar .project-navigation-empty { margin: 8px 10px 8px 32px; font-size: 12px; color: var(--product-text-muted); }
 .studio-sidebar .project-navigation-queued > p { margin: 6px 10px; font-size: 12px; color: var(--product-text-muted); }
 .studio-sidebar .project-task-navigation .project-queued-task { padding: 8px 10px; border-top: 1px solid var(--product-border); }
@@ -313,9 +311,6 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event__meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 11px; color: var(--product-text-muted); }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event[data-actor="user"] .team-manager-event__meta { justify-content: flex-end; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-time { font-size: var(--chat-meta); color: var(--product-text-muted); white-space: nowrap; }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details > summary { height: 24px; width: 28px; opacity: .45; }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details > summary:is(:hover, :focus-visible) { opacity: 1; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event__meta > .conversation-message-details { position: relative; inset-inline-end: auto; bottom: auto; }
 .product-shell--studio .work-workspace-shell[data-workspace] :is(.project-conversation-planning, .project-conversation-attention) { font-size: var(--chat-control); }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-conversation-follow { position: sticky; top: 0; z-index: 20; font-size: var(--chat-control); background: var(--product-surface); border: 1px solid var(--product-border); border-radius: 8px; box-shadow: 0 4px 16px #0000000d; padding: 6px 12px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .assistant-pending-reply__status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--product-text-muted); }

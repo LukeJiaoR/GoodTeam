@@ -1,6 +1,6 @@
 /*
  * [INPUT]: 使用产品基础样式与根节点的深色外观状态。
- * [OUTPUT]: 定义主题变量、共享页面样式与项目目录的响应式布局。
+ * [OUTPUT]: 定义主题变量、现行共享页面和项目目录的响应式布局。
  * [POS]: 为功能页面与 workbench.css 提供统一的视觉样式。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -60,14 +60,7 @@
 .studio-navigation { display: grid; gap: 5px; }
 .studio-navigation__link { display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-height: 44px; color: var(--product-text-muted); font-size: var(--studio-text-control); font-weight: 500; border-radius: 10px; text-decoration: none; transition: background-color 140ms ease, color 140ms ease; }
 .studio-navigation__link:hover { color: var(--product-text); background: var(--product-bg); }
-.studio-project-context { display: flex; align-items: center; gap: 9px; margin: 22px 7px 10px; min-width: 0; }
-.studio-project-context__avatar { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; border: 1px solid var(--product-border); border-radius: 8px; font-size: var(--studio-text-control); background: var(--product-bg); }
-.studio-project-context > span:last-child { min-width: 0; }
-.studio-project-context small { display: block; color: var(--product-text-muted); font-size: var(--studio-text-small); }
-.studio-project-context strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--studio-text-small); font-weight: 550; max-width: 135px; }
 .studio-sidebar__footer { margin-top: auto; padding-top: 24px; }
-.studio-sidebar__hint { color: var(--product-text-muted); font-size: var(--studio-text-control); padding: 26px 12px; line-height: 1.7; }
-.studio-sidebar__hint svg { opacity: .6; }
 .studio-preferences { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--product-border); }
 .studio-preferences label { flex: 1; min-width: 0; }
 .studio-preferences select { width: 100%; min-width: 0; color: var(--product-text-muted); border: 0; background: var(--product-surface); font-size: var(--studio-text-small); padding: 7px 4px; }
@@ -274,11 +267,6 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; min-width: 0; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row [data-send-icon="true"] { width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row .project-composer-modes { flex-wrap: wrap; gap: 0; }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details { position: relative; margin-inline-start: auto; color: var(--work-text-muted); font-size: var(--chat-meta); }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details > summary { display: flex; align-items: center; justify-content: center; width: 32px; height: 28px; border-radius: 6px; list-style: none; cursor: pointer; }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details > summary::-webkit-details-marker { display: none; }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details > div { position: absolute; z-index: 5; inset-inline-end: 0; bottom: 100%; display: grid; gap: .25rem; width: max-content; max-width: 65vw; padding: .5rem .75rem; background: var(--work-surface); border: 1px solid var(--work-border); border-radius: 8px; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event__meta > .conversation-message-details { position: absolute; inset-inline-end: 0; bottom: -28px; }
 .product-shell--studio .work-workspace-shell[data-workspace] :is(.conversation-message-details, .team-change-context-help) > summary:focus-visible { outline: 2px solid var(--work-focus); outline-offset: 2px; }
 @media (max-width: 767px) {
   .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row { flex-wrap: wrap; }
@@ -293,16 +281,6 @@
 .studio-settings-section p { margin: 5px 0 0; color: var(--product-text-muted); font-size: var(--studio-text-control); }
 .studio-settings-section--row { display: flex; align-items: center; justify-content: space-between; gap: 25px; }
 .studio-settings-section select { max-width: 100%; padding: 9px 12px; border: 1px solid var(--product-border); border-radius: 9px; background: var(--product-bg); color: var(--product-text); font-size: var(--studio-text-control); }
-.studio-theme-options { display: flex; gap: 16px; margin: 22px 0 0 32px; }
-.studio-theme-option { width: 190px; padding: 8px; border: 1px solid var(--product-border); border-radius: 14px; cursor: pointer; background: var(--product-surface); color: var(--product-text); }
-.studio-theme-option[aria-pressed=true] { border-color: var(--product-accent); outline: 2px solid var(--product-accent-soft); }
-.studio-theme-option > span:last-child { display: flex; gap: 7px; align-items: center; padding: 10px 5px 3px; font-size: var(--studio-text-control); }
-.studio-theme-preview { display: flex; gap: 10px; border-radius: 8px; padding: 10px; height: 85px; background: #f2f2f4; border: 1px solid #e5e5e8; }
-.studio-theme-preview > i { width: 26%; background: #fff; border-radius: 4px; }
-.studio-theme-preview > span { flex: 1; display: grid; gap: 7px; padding-top: 7px; }
-.studio-theme-preview b { display: block; height: 10px; border-radius: 4px; background: #fff; }
-.studio-theme-option--dark .studio-theme-preview { background: #18181b; border-color: #333337; }
-.studio-theme-option--dark .studio-theme-preview :is(i,b) { background: #333337; }
 @media (max-width: 1250px) and (min-width: 768px) {
   .product-shell.product-shell--studio { grid-template-columns: 174px minmax(0,1fr); }
   .product-shell--studio .studio-sidebar { padding-inline: 10px; }
@@ -327,8 +305,6 @@
   .studio-work-toolbar { display: none; }
   .studio-settings-section { padding: 20px; }
   .studio-settings-section--row { flex-wrap: wrap; gap: 16px; }
-  .studio-theme-options { margin-left: 0; gap: 10px; }
-  .studio-theme-option { min-width: 0; width: 50%; }
 }
 
 /* Keep editable text legible on touch devices. Only single-line fields get
