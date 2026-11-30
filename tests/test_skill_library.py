@@ -1,7 +1,9 @@
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -165,3 +167,25 @@ def test_unconfirmed_preview_expires_without_installing_stale_bytes(tmp_path, mo
     with pytest.raises(SkillConflict) as exc:
         service.preview_local(str(source), command_key="expiring")
     assert exc.value.code == "proposal_expired"
+
+
+def test_skill_registry_keeps_unowned_staging_file_on_collision(tmp_path, monkeypatch):
+    from goodteam_os.skills import filesystem
+    from goodteam_os.skills.task_locks import TaskSkillLockStore
+
+    uid = UUID(int=1)
+    monkeypatch.setattr(filesystem, "uuid4", lambda: uid)
+    index = tmp_path / "index.json"
+    index.write_bytes(b"previous")
+    occupied = tmp_path / (".replace-" + uid.hex)
+    occupied.write_bytes(b"other operation")
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(FileExistsError):
+            TaskSkillLockStore._write_registry(fd, {"revision": 2})
+        assert (index.read_bytes(), occupied.read_bytes()) == (b"previous", b"other operation")
+        occupied.unlink()
+        TaskSkillLockStore._write_registry(fd, {"revision": 2})
+        assert index.read_bytes() == b'{"revision":2}\n'
+    finally:
+        os.close(fd)

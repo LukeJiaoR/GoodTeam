@@ -23,6 +23,7 @@ from goodteam_os.project_iteration import normalize_write_domains
 from goodteam_os.skills.models import SkillError
 from goodteam_os.skills.review_sources import review_evidence_paths
 from goodteam_os.skills.task_start import registered_project_scope
+from goodteam_os.project_iteration_recovery import read_confirmed_project_batch
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.tasks import LocalTaskStore
 
@@ -42,11 +43,8 @@ def _criteria(batch):
 
 
 def _batch(workspace, project_key, root, run_id):
-    if not isinstance(run_id, str) or not re.fullmatch(r"task-batch-[a-f0-9]{64}", run_id):
-        raise TaskInputError("batch_quality_identity_invalid")
-    batch = TaskAssistantSessionStore(workspace, project_key).read().get("project_task_batches", {}).get(run_id)
-    if not batch or not batch.get("confirmed") or batch.get("project_root") != str(Path(root).resolve()):
-        raise TaskInputError("batch_quality_identity_invalid")
+    _, batch = read_confirmed_project_batch(workspace, project_key, root, run_id,
+                                            identity_error=lambda _: TaskInputError("batch_quality_identity_invalid"))
     return batch
 
 

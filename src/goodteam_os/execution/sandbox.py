@@ -9,11 +9,11 @@ from typing import Any
 from goodteam_os.execution.models import (
     ExecutionActor,
     LedgerEventType,
-    LedgerEvent,
 )
 from goodteam_os.execution.ledger import ExecutionLedger
 from goodteam_os.execution.path_claims import path_claims_to_dicts
 from goodteam_os.execution.review_workbench_contract import json_ready, utc_now
+from goodteam_os._local_json import read_json_object
 from goodteam_os.execution.sandbox_policy import (
     ALLOWED_COMMANDS,
     COMMAND_TIMEOUT_SECONDS,
@@ -32,7 +32,6 @@ from goodteam_os.execution.sandbox_policy import (
 )
 from goodteam_os.execution.sandbox_surface import (
     SANDBOX_SCHEMA_VERSION,
-    read_json,
     sandbox_surface,
 )
 
@@ -338,7 +337,7 @@ class SandboxService:
         return [
             payload
             for path in sorted(root.glob("*/sandbox.json"))
-            if (payload := read_json(path)) is not None and payload.get("status") == "active"
+            if (payload := read_json_object(path)) is not None and payload.get("status") == "active"
         ]
 
     def _rejection(self, metadata: dict[str, Any], argv: Sequence[str] | str, cwd: Any) -> str | None:
@@ -404,13 +403,8 @@ class SandboxService:
 
     def _append_event(self, execution_id: str, transition: str, payload: dict[str, Any]) -> None:
         run = self._require_run(execution_id)
-        event_number = len(self.ledger.read_events(execution_id)) + 1
-        event = LedgerEvent(
-            event_id=f"{execution_id}:{event_number:04d}:status_changed:{transition}",
-            execution_id=execution_id,
-            task_id=run.task_id,
-            event_type=LedgerEventType.STATUS_CHANGED,
-            actor=ExecutionActor.SYSTEM,
+        self.ledger.record_event(
+            execution_id, run.task_id, event_type=LedgerEventType.STATUS_CHANGED, actor=ExecutionActor.SYSTEM,
             payload={
                 "transition": transition,
                 "source": "sandbox",
@@ -420,7 +414,6 @@ class SandboxService:
             },
             created_at=self._clock(),
         )
-        self.ledger.append_event(event)
 
     def _require_run(self, execution_id: str) -> Any:
         run = self.ledger.read_run(execution_id)
@@ -435,7 +428,7 @@ class SandboxService:
         return metadata
 
     def _read_metadata(self, execution_id: str) -> dict[str, Any] | None:
-        return read_json(self._metadata_path(execution_id))
+        return read_json_object(self._metadata_path(execution_id))
 
     def _write_metadata(self, execution_id: str, metadata: dict[str, Any]) -> None:
         path = self._metadata_path(execution_id)

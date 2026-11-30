@@ -1,6 +1,6 @@
 """[INPUT]: 本地 Worker 作业、隔离工作区、运行配置和任务锁。
-[OUTPUT]: WorkerJobStore、CLI 与会话执行入口，校验 Git 或只读目录工作区。
-[POS]: 保存作业引用，调用原生运行器并记录结果。
+[OUTPUT]: WorkerJobStore、CLI 与会话执行入口，以及已注册后端的模型目录。
+[POS]: 列出已发布作业，调用原生运行器，结束心跳后记录终态。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import fcntl
@@ -15,22 +15,24 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from shutil import copy2, which
 from typing import Any, TYPE_CHECKING
 from uuid import uuid4
 
 from goodteam_os import codebuddy_worker
+from goodteam_os._local_json import replace_json
 from goodteam_os.codex_permissions import WORKSPACE_WRITE_ARGS, read_only_args
 from goodteam_os.skills.pi_methods import (
     METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, READONLY_CODEX_METHODS, RoleMethodInput,
 )
 from goodteam_os.web_search import search_policy
 from goodteam_os.database import provider_environment
-from goodteam_os.skills.worker_creation_lock import serialized_worker_creation
+from goodteam_os.skills.worker_creation_lock import published_job_paths, serialized_worker_creation
 from goodteam_os.memory import RoleMemoryStore, default_embedder, runtime_role_memory_store
 from goodteam_os.memory_handoff import MemoryHandoffStore, PreparedMemoryRecord, digest as memory_digest
 from goodteam_os.roles import role_definition, stable_role_prompt
@@ -396,10 +398,10 @@ def _codex_build_command(binary: str, model: str, project_root: Path, result_pat
     ]
 
 
-def _query_codex_models(command_path: str) -> dict[str, dict[str, Any]] | None:
+def _model_catalog_output(command: list[str]) -> str | None:
     try:
         completed = subprocess.run(
-            [command_path, "debug", "models"],
+            command,
             env=provider_environment(),
             check=False,
             capture_output=True,
@@ -408,10 +410,15 @@ def _query_codex_models(command_path: str) -> dict[str, dict[str, Any]] | None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if completed.returncode != 0:
+    return completed.stdout if completed.returncode == 0 else None
+
+
+def _query_codex_models(command_path: str) -> dict[str, dict[str, Any]] | None:
+    output = _model_catalog_output([command_path, "debug", "models"])
+    if output is None:
         return None
     try:
-        payload = json.loads(completed.stdout)
+        payload = json.loads(output)
     except json.JSONDecodeError:
         return None
 
@@ -442,23 +449,11 @@ def _query_codex_models(command_path: str) -> dict[str, dict[str, Any]] | None:
 
 
 def _query_agy_models(command_path: str) -> tuple[str, ...] | None:
-    try:
-        completed = subprocess.run(
-            [command_path, "models"],
-            env=provider_environment(),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if completed.returncode != 0:
+    output = _model_catalog_output([command_path, "models"])
+    if output is None:
         return None
 
-    output = completed.stdout.strip()
-    if not output:
-        return None
+    output = output.strip()
 
     try:
         payload = json.loads(output)
@@ -486,21 +481,11 @@ def _query_agy_models(command_path: str) -> tuple[str, ...] | None:
 
 
 def _query_opencode_models(command_path: str) -> tuple[str, ...] | None:
-    try:
-        completed = subprocess.run(
-            [command_path, "models", "--refresh"],
-            env=provider_environment(),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if completed.returncode != 0:
+    output = _model_catalog_output([command_path, "models", "--refresh"])
+    if output is None:
         return None
 
-    models = [line.strip() for line in completed.stdout.splitlines() if "/" in line and line.strip()]
+    models = [line.strip() for line in output.splitlines() if "/" in line and line.strip()]
     return tuple(dict.fromkeys(models)) or None
 
 
@@ -731,30 +716,22 @@ def _codex_summary(exit_code: int, stderr: str) -> str:
     return f"Codex CLI exited with code {exit_code}."
 
 
-def _claude_summary(exit_code: int, stderr: str) -> str:
-    if exit_code == 0:
-        return "Claude Code CLI exited with code 0."
-    normalized = stderr.lower()
-    if "invalid_api_key" in normalized or "invalid api key" in normalized or "authentication" in normalized:
-        return f"Claude Code CLI exited with code {exit_code}: authentication failed (check ANTHROPIC_API_KEY)."
-    if "401 unauthorized" in normalized:
-        return f"Claude Code CLI exited with code {exit_code}: 401 Unauthorized."
-    if "rate limit" in normalized or " 429 " in f" {normalized} ":
-        return f"Claude Code CLI exited with code {exit_code}: rate limited."
-    return f"Claude Code CLI exited with code {exit_code}."
+def _provider_cli_summary(exit_code: int, stderr: str, *, name: str, authentication: str) -> str:
+    prefix = f"{name} CLI exited with code {exit_code}"
+    if exit_code != 0:
+        normalized = stderr.lower()
+        if any(message in normalized for message in ("invalid_api_key", "invalid api key", "authentication")):
+            return f"{prefix}: {authentication}."
+        if "401 unauthorized" in normalized:
+            return f"{prefix}: 401 Unauthorized."
+        if "rate limit" in normalized or " 429 " in f" {normalized} ":
+            return f"{prefix}: rate limited."
+    return f"{prefix}."
 
 
-def _gemini_summary(exit_code: int, stderr: str) -> str:
-    if exit_code == 0:
-        return "Gemini CLI exited with code 0."
-    normalized = stderr.lower()
-    if "invalid_api_key" in normalized or "invalid api key" in normalized or "authentication" in normalized:
-        return f"Gemini CLI exited with code {exit_code}: authentication failed."
-    if "401 unauthorized" in normalized:
-        return f"Gemini CLI exited with code {exit_code}: 401 Unauthorized."
-    if "rate limit" in normalized or " 429 " in f" {normalized} ":
-        return f"Gemini CLI exited with code {exit_code}: rate limited."
-    return f"Gemini CLI exited with code {exit_code}."
+_claude_summary = partial(_provider_cli_summary, name="Claude Code",
+                          authentication="authentication failed (check ANTHROPIC_API_KEY)")
+_gemini_summary = partial(_provider_cli_summary, name="Gemini", authentication="authentication failed")
 
 
 def _cli_preflight(spec: CliBackendSpec, binary: str, model: str) -> dict[str, Any]:
@@ -883,6 +860,11 @@ CLI_BACKENDS: dict[str, CliBackendSpec] = {
     "agy": AGY_BACKEND,
     "antigravity": AGY_BACKEND,
     "opencode": OPENCODE_BACKEND,
+}
+
+AGENT_CATALOG_ALIASES = {
+    **{alias: spec.which_name for alias, spec in CLI_BACKENDS.items()},
+    **{alias: spec.name for alias, spec in SESSION_BACKENDS.items()},
 }
 
 PROVIDER_BY_ADAPTER = {
@@ -1409,7 +1391,7 @@ class WorkerJobStore:
         if not self.root.is_dir():
             return []
         jobs = []
-        for path in sorted(self.root.iterdir(), key=lambda item: item.name):
+        for path in sorted(published_job_paths(self.root), key=lambda item: item.name):
             job_path = path / "job.json"
             if not job_path.is_file():
                 continue
@@ -1730,8 +1712,7 @@ class WorkerJobStore:
         retained = Path(tempfile.mkdtemp(prefix="attempt-", dir=job_root))
         retained_status = {**status, "disposition": disposition}
         copied_paths = {}
-        for name in ("stdout", "stderr", "result"):
-            source = job_root / (f"{name}.md" if name == "result" else f"{name}.txt")
+        for name, source in zip(("stdout", "stderr", "result"), _worker_output_files(job_root), strict=True):
             if source.is_file():
                 target = retained / source.name
                 copy2(source, target)
@@ -1802,9 +1783,7 @@ class WorkerJobStore:
             # Execute the binary the existing doctor checked, not a namesake
             # supplied by the project's dependency PATH at process launch.
             config = replace(config, binary=str(preflight["command_path"]))
-        result_path = job_root / "result.md"
-        stdout_path = job_root / "stdout.txt"
-        stderr_path = job_root / "stderr.txt"
+        stdout_path, stderr_path, result_path = _worker_output_files(job_root)
         protocol_path = job_root / "pi_protocol.jsonl"
         events_path = job_root / "pi_events.jsonl"
         metadata_path = job_root / "pi_session.json"
@@ -1838,9 +1817,7 @@ class WorkerJobStore:
             "runtime_transcript_path": str(protocol_path),
             "runtime_events_path": str(events_path),
             "runtime_session_metadata_path": str(metadata_path),
-            "stdout_path": str(stdout_path),
-            "stderr_path": str(stderr_path),
-            "result_path": str(result_path),
+            **_runtime_artifact_paths(stdout_path, stderr_path, result_path),
         }
         base_extra = {
             **({"method_items": method_input.provider.describe(method_input.ref)["items"],
@@ -1885,7 +1862,6 @@ class WorkerJobStore:
                if job.get("phase") == "project_running_observation" else {}),
         )
         stop_heartbeat = threading.Event()
-        heartbeat_thread: threading.Thread | None = None
         running_summary = "Pi RPC session is running."
         started_at = self._now()
         prompt = None
@@ -1916,36 +1892,27 @@ class WorkerJobStore:
             if method_input is not None:
                 base_extra["method_packages_status"] = "broker_available"
                 session_extra.update(method_packages_status="broker_available")
-            self._write_status(job_root, job, "running", running_summary, extra=session_extra)
-            heartbeat_thread = threading.Thread(
-                target=self._heartbeat_until_stopped,
-                args=(job_root, job, stop_heartbeat),
-                kwargs={"summary": running_summary, "extra": session_extra},
-                daemon=True,
-            )
-            heartbeat_thread.start()
-            if not runtime.already_settled:
-                if method_input is None:
-                    prompt = self._worker_prompt(job_root, job, model=config.model or "auto")
-                    self._input_receipt(job_root, job, prompt, stage="transport_attempt")
-                    transport_ref = self._memory_transport(job_root, job, prompt)
-                else:
-                    prompt = method_input.prompt()
-                if str(job.get("worker_session_ref") or "").strip():
-                    runtime.send_resume_prompt(prompt)
-                else:
-                    runtime.send_prompt(prompt)
-                if method_input is not None:
-                    base_extra["method_input_status"] = "prompt_acknowledged"
-                    session_extra["method_input_status"] = "prompt_acknowledged"
+            with self._running_heartbeat(job_root, job, running_summary, session_extra, stop_heartbeat):
+                if not runtime.already_settled:
+                    if method_input is None:
+                        prompt = self._worker_prompt(job_root, job, model=config.model or "auto")
+                        self._input_receipt(job_root, job, prompt, stage="transport_attempt")
+                        transport_ref = self._memory_transport(job_root, job, prompt)
+                    else:
+                        prompt = method_input.prompt()
+                    if str(job.get("worker_session_ref") or "").strip():
+                        runtime.send_resume_prompt(prompt)
+                    else:
+                        runtime.send_prompt(prompt)
+                    if method_input is not None:
+                        base_extra["method_input_status"] = "prompt_acknowledged"
+                        session_extra["method_input_status"] = "prompt_acknowledged"
 
-            def tick() -> None:
-                self._process_pi_controls(job_root, job, runtime)
+                def tick() -> None:
+                    self._process_pi_controls(job_root, job, runtime)
 
-            runtime.wait_until_settled(PI_OVERALL_TIMEOUT_SECONDS, tick=tick)
-            self._fail_pending_pi_controls(job_root, job, "Pi session settled before RPC acknowledgement")
-            stop_heartbeat.set()
-            heartbeat_thread.join(timeout=1)
+                runtime.wait_until_settled(PI_OVERALL_TIMEOUT_SECONDS, tick=tick)
+                self._fail_pending_pi_controls(job_root, job, "Pi session settled before RPC acknowledgement")
             if runtime.aborted:
                 aborted = PiRpcError("Pi session was aborted (local or Runtime cancellation)")
                 aborted.failure_class = "pi_aborted"
@@ -1985,9 +1952,6 @@ class WorkerJobStore:
             ), prompt, transport_ref)
         except (PiRpcError, TimeoutError, ValueError, FileNotFoundError) as exc:
             self._fail_pending_pi_controls(job_root, job, f"Pi session stopped before RPC acknowledgement: {exc}")
-            stop_heartbeat.set()
-            if heartbeat_thread is not None:
-                heartbeat_thread.join(timeout=1)
             failure_class = getattr(exc, "failure_class", "pi_overall_timeout" if isinstance(exc, TimeoutError) else "pi_session_mismatch")
             summary = f"Pi session failed [{failure_class}]: {exc}"
             result_path.write_text(f"# Worker Result\n\nStatus: failed\n\n{summary}\n", encoding="utf-8")
@@ -2011,9 +1975,6 @@ class WorkerJobStore:
                 },
             ), prompt, transport_ref)
         finally:
-            stop_heartbeat.set()
-            if heartbeat_thread is not None and heartbeat_thread is not threading.current_thread():
-                heartbeat_thread.join(timeout=1)
             runtime.close()
 
     def _process_pi_controls(
@@ -2543,9 +2504,6 @@ class WorkerJobStore:
             raise ValueError(f"Worker job {job_id} is not a persistent-session backend")
         return job_root, job
 
-    def _memory_citations_from_pickup_packet(self, job_root: Path) -> list[str]:
-        return list(self._validated_worker_memory(job_root).citations)
-
     def _attach_sandbox_context(
         self,
         job_root: Path,
@@ -2934,9 +2892,7 @@ class WorkerJobStore:
                         or model != self._codex_correction_admission.policy["model"]
                         or prompt_via != "stdin" or capture != "stdout"):
                     raise ValueError("correction_native_command_mismatch")
-        result_path = job_root / "result.md"
-        stdout_path = job_root / "stdout.txt"
-        stderr_path = job_root / "stderr.txt"
+        stdout_path, stderr_path, result_path = _worker_output_files(job_root)
         runtime_context = runtime_context or self._worker_runtime_cwd(job)
         if correction and runtime_context.runtime_cwd != authority.check_runtime_context(task_input, job):
             raise ValueError("correction_workspace_mismatch")
@@ -2954,7 +2910,7 @@ class WorkerJobStore:
         )
         runtime_evidence = {
             **runtime_evidence,
-            **_runtime_artifact_paths(stdout_path=stdout_path, stderr_path=stderr_path, result_path=result_path),
+            **_runtime_artifact_paths(stdout_path, stderr_path, result_path),
         }
         prompt = (method_input.prompt(package_root=package_root) if method_input is not None
                   else self._worker_prompt(job_root, job, model=model))
@@ -2987,9 +2943,7 @@ class WorkerJobStore:
             "command": process_command,
             "model": model,
             "started_at": started_at,
-            "stdout_path": str(stdout_path),
-            "stderr_path": str(stderr_path),
-            "result_path": str(result_path),
+            **_runtime_artifact_paths(stdout_path, stderr_path, result_path),
             "preflight": preflight,
             **runtime_evidence,
             "invocation_evidence": runtime_evidence,
@@ -3008,135 +2962,111 @@ class WorkerJobStore:
         stop_heartbeat = threading.Event()
         returncode = 1
         transport_ref = None
-        try:
-            if correction:
-                timeout_seconds = min(timeout_seconds, int(authority.assert_dispatchable(task_input)))
-                if timeout_seconds < 1:
-                    raise ValueError("correction_time_budget_exhausted")
-            base_extra["timeout_seconds"] = timeout_seconds
-            self._input_receipt(job_root, job, prompt, stage="transport_attempt")
-            if use_pty and self._launch_authorizer is not None:
-                raise ValueError("Guarded Manager launch requires the pipe transport.")
-            if use_pty:
-                # The PTY path manages its own child process internally; we don't
-                # hold a Popen here. Status starts running before the (blocking) run.
-                running_extra = {**base_extra, "exit_code": None, "timeout_seconds": timeout_seconds, "pid": None}
-                self._write_status(
-                    job_root,
-                    job,
-                    "running",
-                    running_summary,
-                    extra={**running_extra, "heartbeat_at": self._now()},
-                )
-                heartbeat_thread = threading.Thread(
-                    target=self._heartbeat_until_stopped,
-                    args=(job_root, job, stop_heartbeat),
-                    kwargs={"summary": running_summary, "extra": running_extra},
-                    daemon=True,
-                )
-                heartbeat_thread.start()
-                transport_ref = self._memory_transport(job_root, job, prompt)
-                returncode, stdout, stderr = _run_command_in_pty(
-                    process_command,
-                    cwd=runtime_context.runtime_cwd,
-                    env=worker_env,
-                    process_input=process_input,
-                    timeout_seconds=timeout_seconds,
-                )
-            else:
-                transport_ref = self._memory_transport(job_root, job, prompt)
-                if correction:
-                    authority.check_native_current(task_input)
-                def launch():
-                    if method_input is not None:
-                        method_input.provider.private_input(method_input.ref)
-                    return subprocess.Popen(
-                        process_command, cwd=runtime_context.runtime_cwd, env=worker_env,
-                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                        text=True, start_new_session=True)
-                process = self._launch_authorizer(job, launch) if self._launch_authorizer is not None else launch()
-                if method_input is not None:
-                    base_extra["method_input_status"] = "transport_attempted"
-                running_extra = {**base_extra, "exit_code": None, "timeout_seconds": timeout_seconds, "pid": process.pid}
-                self._write_status(
-                    job_root,
-                    job,
-                    "running",
-                    running_summary,
-                    extra={**running_extra, "heartbeat_at": self._now()},
-                )
-                heartbeat_thread = threading.Thread(
-                    target=self._heartbeat_until_stopped,
-                    args=(job_root, job, stop_heartbeat),
-                    kwargs={"summary": running_summary, "extra": running_extra},
-                    daemon=True,
-                )
-                heartbeat_thread.start()
-                if correction:
-                    from goodteam_os.execution.correction_loop import CorrectionLoopService
-                    from goodteam_os.execution.correction_process import communicate_correction
-                    loop = CorrectionLoopService(self.project_root)
-                    def check_current():
-                        loop.admit_worker_dispatch(task_input)
-                        authority.check_native_current(task_input)
-                    stdout, stderr = communicate_correction(process, process_input, seconds=timeout_seconds,
-                        check_current=check_current)
-                elif native_events:
-                    from goodteam_os.native_worker_events import communicate_native_worker
+        terminal_error = None
+        with ExitStack() as heartbeats:
+            def start_heartbeat(pid):
+                running_extra = {**base_extra, "exit_code": None, "pid": pid}
+                heartbeats.enter_context(self._running_heartbeat(
+                    job_root, job, running_summary, running_extra, stop_heartbeat))
 
-                    stdout, stderr = communicate_native_worker(process, process_input, timeout=timeout_seconds,
-                        job_root=job_root, job=job, redact=safe_output)
+            try:
+                if correction:
+                    timeout_seconds = min(timeout_seconds, int(authority.assert_dispatchable(task_input)))
+                    if timeout_seconds < 1:
+                        raise ValueError("correction_time_budget_exhausted")
+                base_extra["timeout_seconds"] = timeout_seconds
+                self._input_receipt(job_root, job, prompt, stage="transport_attempt")
+                if use_pty and self._launch_authorizer is not None:
+                    raise ValueError("Guarded Manager launch requires the pipe transport.")
+                if use_pty:
+                    # The PTY path manages its own child process internally; we don't
+                    # hold a Popen here. Status starts running before the (blocking) run.
+                    start_heartbeat(None)
+                    transport_ref = self._memory_transport(job_root, job, prompt)
+                    returncode, stdout, stderr = _run_command_in_pty(
+                        process_command,
+                        cwd=runtime_context.runtime_cwd,
+                        env=worker_env,
+                        process_input=process_input,
+                        timeout_seconds=timeout_seconds,
+                    )
                 else:
-                    stdout, stderr = process.communicate(input=process_input, timeout=timeout_seconds)
-                returncode = int(process.returncode if process.returncode is not None else 1)
-        except NativeWorkerAborted as exc:
-            stop_heartbeat.set()
-            stdout_path.write_text(safe_output(exc.stdout), encoding="utf-8")
-            stderr_path.write_text(safe_output(exc.stderr), encoding="utf-8")
-            result_path.write_text("Worker stopped by its owner. Result acceptance remains pending.\n", encoding="utf-8")
-            return _WorkerOutcome(self._write_status(job_root, job, "aborted", "Native Worker stopped.",
-                extra={**base_extra, "exit_code": process.returncode, "termination_confirmed": True}), prompt, transport_ref)
-        except subprocess.TimeoutExpired as exc:
-            stop_heartbeat.set()
-            partial_stdout = safe_output(_timeout_text(exc.output))
-            stdout_path.write_text(partial_stdout, encoding="utf-8")
-            stderr_path.write_text(safe_output(_timeout_text(exc.stderr)), encoding="utf-8")
-            if process is not None and not correction:
-                from goodteam_os.skills.review_process import _terminate
+                    transport_ref = self._memory_transport(job_root, job, prompt)
+                    if correction:
+                        authority.check_native_current(task_input)
+                    def launch():
+                        if method_input is not None:
+                            method_input.provider.private_input(method_input.ref)
+                        return subprocess.Popen(
+                            process_command, cwd=runtime_context.runtime_cwd, env=worker_env,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, start_new_session=True)
+                    process = self._launch_authorizer(job, launch) if self._launch_authorizer is not None else launch()
+                    if method_input is not None:
+                        base_extra["method_input_status"] = "transport_attempted"
+                    start_heartbeat(process.pid)
+                    if correction:
+                        from goodteam_os.execution.correction_loop import CorrectionLoopService
+                        from goodteam_os.execution.correction_process import communicate_correction
+                        loop = CorrectionLoopService(self.project_root)
+                        def check_current():
+                            loop.admit_worker_dispatch(task_input)
+                            authority.check_native_current(task_input)
+                        stdout, stderr = communicate_correction(process, process_input, seconds=timeout_seconds,
+                            check_current=check_current)
+                    elif native_events:
+                        from goodteam_os.native_worker_events import communicate_native_worker
 
-                # Do not publish a terminal result or permit retry until the
-                # tools launched by this ordinary Worker have also stopped.
-                try:
-                    _terminate(process)
-                finally:
-                    for stream in (process.stdin, process.stdout, process.stderr):
-                        if stream is not None:
-                            stream.close()
-            summary = f"{label} timed out after {timeout_seconds} seconds."
-            result_path.write_text(
-                f"# Worker Result\n\nStatus: failed\n\n{summary}\n",
-                encoding="utf-8",
-            )
-            return _WorkerOutcome(self._write_status(
-                job_root,
-                job,
-                "failed",
-                summary,
-                extra={**base_extra, "exit_code": None, "timeout_seconds": timeout_seconds,
-                       **observed_usage(partial_stdout, "failed")},
-            ), prompt, transport_ref)
-        finally:
-            stop_heartbeat.set()
-            if correction and process is not None:
-                # A parent's successful exit does not prove descendants stopped.
-                # Failure to confirm cleanup leaves the durable attempt unknown.
-                from goodteam_os.execution.candidate_process import _terminate
-                try:
-                    _terminate(process)
-                finally:
-                    for stream in (process.stdin, process.stdout, process.stderr):
-                        if stream is not None:
-                            stream.close()
+                        stdout, stderr = communicate_native_worker(process, process_input, timeout=timeout_seconds,
+                            job_root=job_root, job=job, redact=safe_output)
+                    else:
+                        stdout, stderr = process.communicate(input=process_input, timeout=timeout_seconds)
+                    returncode = int(process.returncode if process.returncode is not None else 1)
+            except NativeWorkerAborted as exc:
+                stop_heartbeat.set()
+                stdout_path.write_text(safe_output(exc.stdout), encoding="utf-8")
+                stderr_path.write_text(safe_output(exc.stderr), encoding="utf-8")
+                result_path.write_text("Worker stopped by its owner. Result acceptance remains pending.\n", encoding="utf-8")
+                terminal_error = ("aborted", "Native Worker stopped.",
+                                  {**base_extra, "exit_code": process.returncode, "termination_confirmed": True})
+            except subprocess.TimeoutExpired as exc:
+                stop_heartbeat.set()
+                partial_stdout = safe_output(_timeout_text(exc.output))
+                stdout_path.write_text(partial_stdout, encoding="utf-8")
+                stderr_path.write_text(safe_output(_timeout_text(exc.stderr)), encoding="utf-8")
+                if process is not None and not correction:
+                    from goodteam_os.skills.review_process import _terminate
+
+                    # Do not publish a terminal result or permit retry until the
+                    # tools launched by this ordinary Worker have also stopped.
+                    try:
+                        _terminate(process)
+                    finally:
+                        for stream in (process.stdin, process.stdout, process.stderr):
+                            if stream is not None:
+                                stream.close()
+                summary = f"{label} timed out after {timeout_seconds} seconds."
+                result_path.write_text(
+                    f"# Worker Result\n\nStatus: failed\n\n{summary}\n",
+                    encoding="utf-8",
+                )
+                terminal_error = ("failed", summary, {**base_extra, "exit_code": None, "timeout_seconds": timeout_seconds,
+                                                     **observed_usage(partial_stdout, "failed")})
+            finally:
+                stop_heartbeat.set()
+                if correction and process is not None:
+                    # A parent's successful exit does not prove descendants stopped.
+                    # Failure to confirm cleanup leaves the durable attempt unknown.
+                    from goodteam_os.execution.candidate_process import _terminate
+                    try:
+                        _terminate(process)
+                    finally:
+                        for stream in (process.stdin, process.stdout, process.stderr):
+                            if stream is not None:
+                                stream.close()
+        if terminal_error is not None:
+            status, summary, extra = terminal_error
+            return _WorkerOutcome(self._write_status(job_root, job, status, summary, extra=extra), prompt, transport_ref)
         stdout, stderr = safe_output(stdout), safe_output(stderr)
         if (job_root / "setup-result.json").is_file():
             base_extra["worker_setup"] = json.loads((job_root / "setup-result.json").read_text(encoding="utf-8"))
@@ -3169,23 +3099,23 @@ class WorkerJobStore:
             extra={**base_extra, "exit_code": returncode, **observed_usage(stdout, status)},
         ), prompt, transport_ref)
 
-    def _heartbeat_until_stopped(
-        self,
-        job_root: Path,
-        job: dict[str, Any],
-        stop_event: threading.Event,
-        *,
-        summary: str,
-        extra: dict[str, Any],
-    ) -> None:
-        while not stop_event.wait(WORKER_HEARTBEAT_INTERVAL_SECONDS):
-            self._write_status(
-                job_root,
-                job,
-                "running",
-                summary,
-                extra={**extra, "heartbeat_at": self._now()},
-            )
+    @contextmanager
+    def _running_heartbeat(self, job_root: Path, job: dict[str, Any], summary: str,
+                           extra: dict[str, Any], stop: threading.Event):
+        self._write_status(job_root, job, "running", summary, extra=extra)
+
+        def heartbeat():
+            while not stop.wait(WORKER_HEARTBEAT_INTERVAL_SECONDS):
+                self._write_status(job_root, job, "running", summary, extra={**extra, "heartbeat_at": self._now()})
+
+        thread = threading.Thread(target=heartbeat, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            # Finish any in-flight status write before publishing a terminal result.
+            stop.set()
+            thread.join()
 
     def _worker_prompt(self, job_root: Path, job: dict[str, Any], *, model: str | None = None) -> str:
         from goodteam_os.skills.worker_requests import reject_unverified_runtime_entry
@@ -3470,17 +3400,7 @@ class WorkerJobStore:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def _write_json(self, path: Path, payload: dict[str, Any]) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, indent=2)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        replace_json(path, payload, suffix=".tmp")
 
     def _now(self) -> str:
         return datetime.now(UTC).isoformat()
@@ -3726,7 +3646,11 @@ def _has_flag_value(values: list[str], flag: str, expected: str) -> bool:
         return False
 
 
-def _runtime_artifact_paths(*, stdout_path: Path, stderr_path: Path, result_path: Path) -> dict[str, str]:
+def _worker_output_files(job_root: Path) -> tuple[Path, Path, Path]:
+    return job_root / "stdout.txt", job_root / "stderr.txt", job_root / "result.md"
+
+
+def _runtime_artifact_paths(stdout_path: Path, stderr_path: Path, result_path: Path) -> dict[str, str]:
     return {
         "stdout_path": str(stdout_path),
         "stderr_path": str(stderr_path),
@@ -3811,32 +3735,16 @@ def worker_backend_doctor(mode: str) -> dict[str, Any]:
                 "hint": _codex_auth_hint(available, auth_env, auth_file_present),
             }
         )
-    elif spec.which_name == "claude":
-        auth_present = any(auth_env.values())
-        # The claude CLI can also run from a `claude login` session we can't
-        # detect here, so the binary being present is the hard requirement.
-        report.update(
-            {
-                "auth_present": auth_present,
-                "ready": available,
-                "hint": _claude_auth_hint(available, auth_present),
-            }
-        )
-    elif spec.which_name == "codebuddy":
-        auth_present = any(auth_env.values())
-        hint = _generic_cli_hint(spec, available, auth_present)
-        if available and not auth_present:
-            hint = "Uses the CodeBuddy CLI login. Run codebuddy as the GoodTeam service user to sign in."
-        report.update(auth_present=auth_present, ready=available, hint=hint)
+        return report
+    auth_present = any(auth_env.values())
+    if spec.which_name == "claude":
+        # Claude can also use a CLI login session we cannot detect here.
+        hint = _claude_auth_hint(available, auth_present)
+    elif spec.which_name == "codebuddy" and available and not auth_present:
+        hint = "Uses the CodeBuddy CLI login. Run codebuddy as the GoodTeam service user to sign in."
     else:
-        auth_present = any(auth_env.values())
-        report.update(
-            {
-                "auth_present": auth_present,
-                "ready": available,
-                "hint": _generic_cli_hint(spec, available, auth_present),
-            }
-        )
+        hint = _generic_cli_hint(spec, available, auth_present)
+    report.update(auth_present=auth_present, ready=available, hint=hint)
     return report
 
 
@@ -4024,109 +3932,19 @@ def _redacted_command_shape(spec: CliBackendSpec) -> list[str]:
     return shapes.get(spec.which_name, [spec.which_name, "<redacted-arguments>"])
 
 
-def _discover_installed_agents(provider: str = "") -> list[dict[str, Any]]:
-    """Discover distinct CLI backends registered in CLI_BACKENDS.
-
-    Alias keys are collapsed into one canonical backend entry and reported with
-    their alias list.
-    """
-    aliases_by_spec: dict[int, list[str]] = {}
-    spec_by_id: dict[int, CliBackendSpec] = {}
-    for backend_key, spec in CLI_BACKENDS.items():
-        spec_id = id(spec)
-        spec_by_id.setdefault(spec_id, spec)
-        aliases_by_spec.setdefault(spec_id, []).append(backend_key)
-
-    discovered: list[dict[str, Any]] = []
-    canonical_by_spec: dict[int, str] = {}
-    for spec_id, keys in aliases_by_spec.items():
-        spec = spec_by_id[spec_id]
-        canonical_by_spec[spec_id] = spec.which_name if spec.which_name in keys else spec.name
-
-    for spec_id in sorted(aliases_by_spec, key=lambda value: canonical_by_spec[value]):
-        spec = spec_by_id[spec_id]
-        aliases = sorted(aliases_by_spec[spec_id])
-        canonical = canonical_by_spec[spec_id]
-        if provider and provider not in aliases:
-            continue
-        report = worker_backend_doctor(canonical)
-        # Always query the installed agent. A failed probe must not masquerade
-        # as a successful catalog using bundled or previously returned names.
-        models: tuple[str, ...] = ()
-        models_source = "unavailable" if spec.which_name in {"codex", "codebuddy", "agy", "opencode"} else "unsupported"
-        model_capabilities: dict[str, dict[str, Any]] = {}
-        connection = ProviderStore().active() if canonical == "codex" else None
-        model_default = (connection or {}).get("model") or spec.model_default
-        if spec.which_name == "claude" and report.get("available"):
-            # Claude Code does not expose a stable non-interactive model-list
-            # command. Its documented aliases and current full model names are
-            # safe to offer once the CLI itself is present; dispatch still lets
-            # Claude validate the selected model at runtime.
-            models = spec.models
-            models_source = "static"
-        elif spec.which_name == "codex" and report.get("available"):
-            if connection:
-                from goodteam_os.providers import fetch_models
-                try:
-                    live_models = {name: {} for name in fetch_models(connection)["models"]}
-                except ProviderError as exc:
-                    live_models = None
-                    report["hint"] = str(exc)
-            else:
-                live_models = _query_codex_models(str(report.get("command_path", "")))
-            if live_models:
-                models = tuple(live_models)
-                model_capabilities = live_models
-                models_source = "live"
-        elif spec.which_name == "codebuddy" and report.get("available"):
-            from goodteam_os.codebuddy_manager import query_codebuddy_models
-
-            catalog = query_codebuddy_models(str(report["command_path"]))
-            if catalog:
-                model_capabilities, model_default = catalog
-                models = tuple(model_capabilities)
-                models_source = "live"
-                report["hint"] = "CodeBuddy CLI returned its model list."
-            else:
-                report["hint"] = "CodeBuddy CLI did not return a model list. Check the CLI login and try again."
-        elif spec.which_name == "agy" and report.get("available"):
-            live_models = _query_agy_models(str(report.get("command_path", "")))
-            if live_models:
-                models = live_models
-                models_source = "live"
-        elif spec.which_name == "opencode" and report.get("available"):
-            live_models = _query_opencode_models(str(report.get("command_path", "")))
-            if live_models:
-                models = live_models
-                models_source = "live"
-        discovered.append(
-            {
-                "backend": canonical,
-                "aliases": aliases,
-                "available": bool(report.get("available", False)),
-                "ready": bool(report.get("ready", False)),
-                "command": str(report.get("command", "")),
-                "command_path": str(report.get("command_path", "")),
-                "hint": str(report.get("hint", "")),
-                "models": list(dict.fromkeys(models)),
-                "models_source": models_source,
-                "model_default": model_default,
-                "model_capabilities": model_capabilities,
-                "reasoning_depths": [] if connection else list(BACKEND_REASONING_DEPTHS.get(canonical, ())),
-            }
-        )
-    if provider and provider not in {"pi", "pi-rpc"}:
-        return discovered
-    pi_report = worker_backend_doctor("pi")
-    discovered.append(
-        {
-            "backend": "pi",
-            "aliases": ["pi", "pi-rpc"],
-            "available": bool(pi_report.get("available")),
-            "ready": bool(pi_report.get("ready")),
+def _discover_agent(canonical: str) -> dict[str, Any]:
+    """Observe one canonical agent; the discovery scheduler owns fan-out."""
+    report = worker_backend_doctor(canonical)
+    aliases = sorted(alias for alias, name in AGENT_CATALOG_ALIASES.items() if name == canonical)
+    if canonical == "pi":
+        return {
+            "backend": canonical,
+            "aliases": aliases,
+            "available": bool(report.get("available")),
+            "ready": bool(report.get("ready")),
             "command": "pi",
-            "command_path": str(pi_report.get("command_path") or ""),
-            "hint": str(pi_report.get("hint") or ""),
+            "command_path": str(report.get("command_path") or ""),
+            "hint": str(report.get("hint") or ""),
             "models": [],
             "models_source": "unsupported",
             "model_default": "auto",
@@ -4134,8 +3952,58 @@ def _discover_installed_agents(provider: str = "") -> list[dict[str, Any]]:
             "runtime_kind": "persistent_session",
             "capabilities": list(capabilities_dict()),
         }
-    )
-    return sorted(discovered, key=lambda item: str(item["backend"]))
+    spec = CLI_BACKENDS[canonical]
+    models: tuple[str, ...] = ()
+    models_source = "unavailable" if canonical in {"codex", "codebuddy", "agy", "opencode"} else "unsupported"
+    model_capabilities: dict[str, dict[str, Any]] = {}
+    connection = ProviderStore().active() if canonical == "codex" else None
+    model_default = (connection or {}).get("model") or spec.model_default
+    if report.get("available"):
+        command_path = str(report.get("command_path", ""))
+        if canonical == "claude":
+            # Claude has no stable non-interactive model-list command.
+            models, models_source = spec.models, "static"
+        elif canonical == "codex":
+            if connection:
+                from goodteam_os.providers import fetch_models
+
+                try:
+                    live_models = {name: {} for name in fetch_models(connection)["models"]}
+                except ProviderError as exc:
+                    live_models = None
+                    report["hint"] = str(exc)
+            else:
+                live_models = _query_codex_models(command_path)
+            if live_models:
+                models, models_source, model_capabilities = tuple(live_models), "live", live_models
+        elif canonical == "codebuddy":
+            from goodteam_os.codebuddy_manager import query_codebuddy_models
+
+            catalog = query_codebuddy_models(str(report["command_path"]))
+            if catalog:
+                model_capabilities, model_default = catalog
+                models, models_source = tuple(model_capabilities), "live"
+                report["hint"] = "CodeBuddy CLI returned its model list."
+            else:
+                report["hint"] = "CodeBuddy CLI did not return a model list. Check the CLI login and try again."
+        elif canonical in {"agy", "opencode"}:
+            query_models = _query_agy_models if canonical == "agy" else _query_opencode_models
+            if names := query_models(command_path):
+                models, models_source = names, "live"
+    return {
+        "backend": canonical,
+        "aliases": aliases,
+        "available": bool(report.get("available", False)),
+        "ready": bool(report.get("ready", False)),
+        "command": str(report.get("command", "")),
+        "command_path": str(report.get("command_path", "")),
+        "hint": str(report.get("hint", "")),
+        "models": list(dict.fromkeys(models)),
+        "models_source": models_source,
+        "model_default": model_default,
+        "model_capabilities": model_capabilities,
+        "reasoning_depths": [] if connection else list(BACKEND_REASONING_DEPTHS.get(canonical, ())),
+    }
 
 
 def discover_installed_agents(provider: str = "") -> list[dict[str, Any]]:

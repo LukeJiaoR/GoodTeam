@@ -1,11 +1,12 @@
 """Anchored POSIX filesystem primitives for explicit package/store roots."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import os
 from pathlib import Path
 import stat
 from typing import Iterator
+from uuid import uuid4
 
 from .models import SkillError, resource_path
 
@@ -98,10 +99,24 @@ def open_lock_file(fd: int, name: str, *, create: bool = True) -> int:
         raise
 
 
+@contextmanager
+def exclusive_file_lock(fd: int, name: str, *, create: bool = True) -> Iterator[None]:
+    """Hold a blocking exclusive lock on the anchored file for the caller's operation."""
+    import fcntl
+
+    lock = open_lock_file(fd, name, create=create)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    finally:
+        os.close(lock)
+
+
 def regular_file(fd: int, name: str, *, maximum: int) -> tuple[bytes, os.stat_result]:
-    if "/" in resource_path(name):
-        raise SkillError("unsafe_path", "Expected one file path component.")
-    file_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    file_fd = os.open(_file_name(name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     with os.fdopen(file_fd, "rb") as stream:
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
@@ -119,12 +134,40 @@ def regular_file(fd: int, name: str, *, maximum: int) -> tuple[bytes, os.stat_re
         return data, before
 
 
-def write_new(fd: int, name: str, data: bytes, *, mode: int = 0o600) -> None:
+def _file_name(name: str) -> str:
     if "/" in resource_path(name):
         raise SkillError("unsafe_path", "Expected one file path component.")
-    target = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=fd)
+    return name
+
+
+def _create_file(fd: int, name: str, mode: int) -> int:
+    return os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=fd)
+
+
+def _write_and_sync(target: int, data: bytes, mode: int) -> None:
     with os.fdopen(target, "wb") as stream:
         stream.write(data)
         stream.flush()
         os.fchmod(stream.fileno(), mode)
         os.fsync(stream.fileno())
+
+
+def write_new(fd: int, name: str, data: bytes, *, mode: int = 0o600) -> None:
+    target = _create_file(fd, _file_name(name), mode)
+    _write_and_sync(target, data, mode)
+
+
+def replace_file(fd: int, name: str, data: bytes, *, mode: int = 0o600) -> None:
+    """Publish complete bytes inside the locked directory and sync the new entry."""
+    _file_name(name)
+    temporary = ".replace-" + uuid4().hex
+    target = _create_file(fd, temporary, mode)
+    try:
+        _write_and_sync(target, data, mode)
+        os.replace(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
+    except BaseException:
+        # Only a successful exclusive create gives this call a file to remove.
+        with suppress(FileNotFoundError):
+            os.unlink(temporary, dir_fd=fd)
+        raise
+    os.fsync(fd)

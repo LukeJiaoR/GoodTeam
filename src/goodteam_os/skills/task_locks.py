@@ -12,16 +12,13 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
-import fcntl
-import json
 import os
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from .bindings import normalize_binding, normalize_items
-from .filesystem import directory, open_lock_file, regular_file, subdirectory, write_new
-from .models import SkillConflict, SkillError, SkillScope, bounded_text, canonical_json, content_digest, identifier
+from .filesystem import directory, exclusive_file_lock, regular_file, replace_file, subdirectory
+from .models import SkillConflict, SkillError, SkillScope, bounded_text, canonical_json, content_digest, decode_stored_object, identifier
 from .store import SkillStore
 
 LOCK_SCHEMA = "task_skill_lock.v1"
@@ -41,22 +38,8 @@ def _digest(value: Any) -> str:
 
 
 def _decode(data: bytes) -> dict[str, Any]:
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError("Duplicate key")
-            result[key] = value
-        return result
-
-    try:
-        value = json.loads(data, object_pairs_hook=pairs)
-        if not isinstance(value, dict):
-            raise ValueError("Expected object")
-        _digest(value)
-        return value
-    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
-        raise SkillError("snapshot_corrupt", "Stored Skill snapshot metadata is invalid.") from exc
+    return decode_stored_object(data, _digest, code="snapshot_corrupt",
+                                message="Stored Skill snapshot metadata is invalid.")
 
 
 @dataclass(frozen=True)
@@ -119,13 +102,8 @@ class TaskSkillLockStore:
     def _locked(self):
         with directory(self.root) as root_fd:
             with subdirectory(root_fd, self.scope.namespace) as fd:
-                lock = open_lock_file(fd, ".lock", create=self._create_on_open)
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
+                with exclusive_file_lock(fd, ".lock", create=self._create_on_open):
                     yield fd
-                finally:
-                    fcntl.flock(lock, fcntl.LOCK_UN)
-                    os.close(lock)
 
     def _registry(self, fd: int) -> dict[str, Any]:
         try:
@@ -177,16 +155,7 @@ class TaskSkillLockStore:
         data = (canonical_json(payload) + "\n").encode("utf-8")
         if len(data) > MAX_REGISTRY_BYTES:
             raise SkillError("snapshot_limit", "Task Skill registry size limit reached.")
-        temporary = ".index-" + uuid4().hex
-        try:
-            write_new(fd, temporary, data)
-            os.replace(temporary, "index.json", src_dir_fd=fd, dst_dir_fd=fd)
-            os.fsync(fd)
-        finally:
-            try:
-                os.unlink(temporary, dir_fd=fd)
-            except FileNotFoundError:
-                pass
+        replace_file(fd, "index.json", data)
 
     def _validate_ref(self, ref: object, schema: str) -> dict[str, Any]:
         if (not isinstance(ref, dict) or set(ref) != {"schema_version", "resource_schema", "scope", "id", "digest"}
@@ -207,16 +176,7 @@ class TaskSkillLockStore:
             try:
                 existing, _ = regular_file(objects, name, maximum=MAX_RESOURCE_BYTES)
             except FileNotFoundError:
-                temporary = ".object-" + uuid4().hex
-                try:
-                    write_new(objects, temporary, data, mode=0o400)
-                    os.replace(temporary, name, src_dir_fd=objects, dst_dir_fd=objects)
-                    os.fsync(objects)
-                finally:
-                    try:
-                        os.unlink(temporary, dir_fd=objects)
-                    except FileNotFoundError:
-                        pass
+                replace_file(objects, name, data, mode=0o400)
             else:
                 if existing != data:
                     raise SkillError("snapshot_corrupt", "Existing immutable snapshot bytes do not match.")

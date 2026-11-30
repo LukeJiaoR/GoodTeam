@@ -74,9 +74,10 @@ delivery_contract:
 > see `docs/team-control-plane.md`. Hand-editing the worker blocks has no
 > effect after the project's team state has been created.
 
-The parser currently supports a small indentation-based YAML subset: each
-non-comment line is either `key: value` or a `key:` that opens a nested block. Do
-not assume full YAML list syntax is available unless parser support is extended.
+Project configuration supports indented mappings, lists of scalar values and
+flat bracketed lists. Quoting an item keeps a comma inside its value. Plain
+scalars retain their spelling, including `false`, leading zeroes and `#`.
+Put comments on their own lines.
 
 ## Identity Fields
 

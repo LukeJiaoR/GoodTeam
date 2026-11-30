@@ -8,14 +8,11 @@ from __future__ import annotations
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass
-import fcntl
-import json
 import os
 from typing import Any, Protocol
-from uuid import uuid4
 
-from .filesystem import directory, open_lock_file, regular_file, write_new
-from .models import SkillConflict, SkillError, bounded_text, canonical_json, content_digest, identifier, resource_path
+from .filesystem import directory, exclusive_file_lock, regular_file, replace_file
+from .models import SkillConflict, SkillError, bounded_text, canonical_json, content_digest, decode_stored_object, identifier, resource_path
 from .task_locks import TaskSkillIdentity
 from . import worker_requests as requests
 
@@ -86,39 +83,18 @@ def _bytes(value):
 
 
 def _decode(data):
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError("Duplicate key")
-            result[key] = value
-        return result
-    try:
-        value = json.loads(data, object_pairs_hook=pairs)
-        if not isinstance(value, dict):
-            raise ValueError("Expected object")
-        _bytes(value)
-        return value
-    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
-        raise SkillError("content_context_corrupt", "Stored content context is invalid.") from exc
+    return decode_stored_object(data, _bytes, code="content_context_corrupt",
+                                message="Stored content context is invalid.")
 
 
 def _publish_immutable(fd, name, data, *, code):
     try:
         previous = regular_file(fd, name, maximum=MAX_CONTEXT_BYTES)[0]
     except FileNotFoundError:
-        temporary = ".stage-content-" + uuid4().hex
-        try:
-            write_new(fd, temporary, data)
-            os.rename(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
-        finally:
-            try:
-                os.unlink(temporary, dir_fd=fd)
-            except FileNotFoundError:
-                pass
-    else:
-        if previous != data:
-            raise SkillConflict(code, "This content operation already has different immutable inputs.")
+        replace_file(fd, name, data)
+        return
+    if previous != data:
+        raise SkillConflict(code, "This content operation already has different immutable inputs.")
     os.fsync(fd)
 
 
@@ -178,13 +154,8 @@ class SkillContextProvider:
         name = content_digest(_bytes([self.job_id, context_id]))[7:]
         # The Operator root was checked against the actual Worker root by _services.
         with directory(operator / "skills" / "content-contexts" / self.job_id, create=create) as fd:
-            lock = open_lock_file(fd, name + ".lock", create=create)
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with exclusive_file_lock(fd, name + ".lock", create=create):
                 yield fd, name + ".json"
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-                os.close(lock)
 
     def _reference(self, record):
         return {"schema_version": CONTENT_REF_SCHEMA, "job_id": self.job_id,

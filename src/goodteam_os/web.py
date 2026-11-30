@@ -1,6 +1,6 @@
 """[INPUT]: GoodTeam 请求、工作区与项目服务。
-[OUTPUT]: Web 服务、项目登记与任务交付 API、历史执行和操作记录查询。
-[POS]: 校验 HTTP 请求并路由至工作区和项目服务。
+[OUTPUT]: Dashboard HTTP 响应、项目查询及任务执行入口。
+[POS]: 校验 HTTP 请求，向项目服务提交团队配置，按原批次读取派工报告。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import ipaddress
@@ -38,21 +38,25 @@ from goodteam_os.task_assistant import TaskAssistantService
 from goodteam_os.assistant_drafts import handle_draft_action
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.team_control_plane import (
+    MANAGER_ROLE,
+    ROLE_KEYS,
     TeamControlPlaneError,
     TeamControlPlaneStore,
     execute_team_commands,
 )
-from goodteam_os.models import list_model_profiles
+from goodteam_os.models import _parse_simple_yaml, list_model_profiles
 from goodteam_os.native_picker import choose_native_path
-from goodteam_os.projects import DELIVERY_MODES, check_project_target, load_project_target, update_worker_backend_config
-from goodteam_os.project_runtime import resolve_project_runtime_root
+from goodteam_os.projects import (
+    DELIVERY_MODES, check_project_target, load_project_target, update_worker_backend_config, worker_type_settings_lines,
+)
+from goodteam_os.project_runtime import distinct_project_directories, resolve_project_runtime_root
 from goodteam_os.project_import import (
     ProjectImportError,
     confirm_project_mode,
     import_project,
     read_bound_project_readiness,
 )
-from goodteam_os.project_registry import ProjectRegistry
+from goodteam_os.project_registry import ProjectRegistry, ProjectRegistryReadError
 from goodteam_os.project_readiness import IGNORED_NAMES, ProjectReadinessStore, build_capabilities  # noqa: F401
 from goodteam_os.project_readiness_executor import (
     ProjectReadinessExecutor,
@@ -70,7 +74,7 @@ from goodteam_os.skills.library import SkillLibraryService
 from goodteam_os.skills.models import SkillConflict, SkillError
 from goodteam_os.memory import RoleMemoryStore
 from goodteam_os.staging import (
-    deployment_backend_config,
+    deployment_backend_from_target,
     delivery_contract_report,
 )
 from goodteam_os.project_runtime import normalize_project_key
@@ -100,22 +104,7 @@ WORKER_BACKEND_OPTIONS = [
     if mode in {*BUILTIN_WORKER_MODES, *CLI_BACKENDS, *SESSION_BACKENDS}
 ]
 WORKER_BACKEND_ACCEPTED_OPTIONS = sorted({*WORKER_BACKEND_OPTIONS, *CLI_BACKENDS, *SESSION_BACKENDS, "manual"})
-WORKER_ROLES = [
-    "orchestrator",
-    "research",
-    "product_requirement",
-    "architect",
-    "review",
-    "planner",
-    "ui",
-    "implementation",
-    "frontend",
-    "backend",
-    "qa",
-    "code_review",
-    "release",
-    "retro_memory",
-]
+WORKER_ROLES = [MANAGER_ROLE, *ROLE_KEYS]
 WORKER_REASONING_DEPTHS = REASONING_DEPTHS
 WORKER_ADDITIONAL_PROMPT_MAX_CHARS = 4000
 WORKER_DESIRED_INSTANCES_MAX = 8
@@ -1329,14 +1318,7 @@ def create_local_project_config(
             f"  {role}: {_config_scalar('Worker backend', backend)}"
             for role, backend in _ordered_worker_overrides(worker_overrides).items()
         )
-    if normalized_type_settings:
-        lines.append("worker_type_settings:")
-        for role, settings in _ordered_worker_type_settings(normalized_type_settings).items():
-            lines.append(f"  {role}:")
-            lines.append(f"    reasoning_depth: {_config_scalar('Worker reasoning depth', str(settings['reasoning_depth']))}")
-            if settings["additional_prompt"]:
-                lines.append(f"    additional_prompt: {json.dumps(str(settings['additional_prompt']), ensure_ascii=False)}")
-            lines.append(f"    desired_instances: {int(settings['desired_instances'])}")
+    lines.extend(worker_type_settings_lines(_ordered_worker_type_settings(normalized_type_settings)))
     deployment_backend = {
         "mode": _single_line_config_value("Deployment backend mode", deployment_backend_mode),
         "staging_ssh_target": _single_line_config_value("Staging SSH target", staging_ssh_target),
@@ -1351,17 +1333,8 @@ def create_local_project_config(
     }
     if deployment_backend["mode"]:
         lines.extend(["deployment_backend:", f"  mode: {_config_scalar('Deployment backend mode', deployment_backend['mode'])}"])
-        for config_key in [
-            "staging_ssh_target",
-            "staging_remote_dir",
-            "staging_git_ref",
-            "staging_public_url",
-            "staging_deploy_command",
-            "staging_healthcheck_command",
-            "staging_smoke_command",
-        ]:
-            value = deployment_backend[config_key]
-            if value:
+        for config_key, value in deployment_backend.items():
+            if config_key != "mode" and value:
                 lines.append(f"  {config_key}: {_config_scalar(config_key, value)}")
     delivery_contract_lines = _delivery_contract_lines(
         required=delivery_contract_required,
@@ -1392,6 +1365,27 @@ def create_local_project_config(
         "worker_type_settings": normalized_type_settings,
         "git": git_result,
     }
+
+
+def _create_project_config_from_request(workspace: Path, request: dict[str, object]) -> dict[str, object]:
+    text_fields = (
+        "project_root", "docs_path", "backend_path", "frontend_path", "worker_backend_mode",
+        "plane_api_host_url", "plane_workspace_slug", "plane_project_id", "plane_api_key_env", "plane_mcp_server",
+        "deployment_backend_mode", "staging_ssh_target", "staging_remote_dir", "staging_git_ref",
+        "staging_public_url", "staging_deploy_command", "staging_healthcheck_command", "staging_smoke_command",
+        "delivery_contract_minimum_evidence", "delivery_contract_fatal_patterns", "delivery_contract_acceptance",
+        "model_profile", "delivery_mode", "delivery_standards",
+    )
+    return create_local_project_config(
+        workspace=workspace, project_name=str(request.get("project_name", "")), project_key=str(request.get("project_key", "")),
+        **{field: str(request[field]) for field in text_fields if field in request},
+        task_sync=[str(value) for value in request.get("task_sync", [])],
+        workers=dict(request.get("workers", {})), role_model_overrides=dict(request.get("role_model_overrides", {})),
+        worker_type_settings=dict(request.get("worker_type_settings", {})),
+        delivery_contract_required=_request_bool(request.get("delivery_contract_required")),
+        init_git=_request_bool(request.get("init_git"), True), initial_files=request.get("initial_files"),
+        create_remote=_request_bool(request.get("create_remote")), remote_private=_request_bool(request.get("remote_private"), True),
+    )
 
 
 def _delivery_contract_lines(
@@ -1581,9 +1575,8 @@ def remove_project(workspace: Path, key: str, root: object) -> dict[str, object]
         raise ProjectApiError("invalid_request", "The displayed project root is required.", 400)
     matches = []
     active_configs, removed_configs = _partition_project_configs(workspace)
-    for config in active_configs + removed_configs:
-        target = load_project_target(config)
-        if normalize_project_key(str(target.get("key", config.stem))) != key:
+    for config, configured_key, target in _project_config_entries(active_configs + removed_configs):
+        if configured_key != key:
             continue
         current_root = resolve_project_runtime_root(dict(target.get("repos", {})))
         if str(current_root or "") == root:
@@ -1631,13 +1624,12 @@ def build_start_console_context(
     project_base = Path.home() if project_base is None else project_base
     resolved_model_config = resolve_runtime_model_config(model_config)
     profiles = list_model_profiles(resolved_model_config) if resolved_model_config.is_file() else ["balanced"]
-    project_report: dict[str, object] = {}
-    if project_config is not None and project_config.is_file():
-        project_report = check_project_target(load_project_target(project_config))
+    has_config = project_config is not None and project_config.is_file()
+    target = load_project_target(project_config) if has_config else {}
+    project_report = check_project_target(target) if has_config else {}
     project = dict(project_report.get("project", {}))
-    target = load_project_target(project_config) if project_config is not None and project_config.is_file() else {}
-    deployment_backend = deployment_backend_config(project_config) if project_config is not None and project_config.is_file() else {"mode": ""}
-    delivery_contract = delivery_contract_report(target) if target else delivery_contract_report({})
+    deployment_backend = deployment_backend_from_target(target) if has_config else {"mode": ""}
+    delivery_contract = project_report["delivery_contract"] if has_config else delivery_contract_report({})
     directory_base = _project_directory_base(dict(target.get("repos", {})), project_base)
     return {
         "workspace": str(workspace),
@@ -1706,7 +1698,6 @@ def read_workspace_product_settings(workspace: Path) -> dict[str, str]:
 
 def build_workspace_product_settings(workspace: Path) -> dict[str, object]:
     defaults = read_workspace_product_settings(workspace)
-    overview = build_project_overview_items(workspace)
     return {
         "defaults": defaults,
         "options": {
@@ -1716,7 +1707,7 @@ def build_workspace_product_settings(workspace: Path) -> dict[str, object]:
         "diagnostics": {
             "workspace": str(workspace.expanduser().resolve()),
             "settings_path": str(_workspace_product_settings_path(workspace)),
-            "project_count": len(overview),
+            "project_count": len(discover_project_configs(workspace)),
         },
     }
 
@@ -1767,15 +1758,12 @@ def save_workspace_product_settings(
 
 
 def _partition_project_configs(workspace: Path) -> tuple[list[Path], list[Path]]:
-    local_configs: list[Path] = []
-    for project_dir in _project_config_dirs(workspace):
-        if project_dir.is_dir():
-            local_configs.extend(project_dir.glob("*.local.yaml"))
+    configs = (path for directory in _project_config_dirs(workspace) for path in directory.glob("*.local.yaml"))
     try:
-        active, removed = ProjectRegistry().partition_configs(local_configs)
-    except Exception:
-        active = list(dict.fromkeys(path.resolve() for path in local_configs if path.is_file()))
-        removed = []
+        active, removed = ProjectRegistry().partition_configs(configs)
+    except ProjectRegistryReadError as exc:
+        raise ProjectApiError("project_registry_unavailable", "The project registry could not be read.", 503,
+                              recovery=["retry_request"]) from exc
     return sorted(active, key=lambda path: path.name.lower()), sorted(removed, key=lambda path: path.name.lower())
 
 
@@ -1794,27 +1782,13 @@ def _project_config_dirs(workspace: Path) -> list[Path]:
         candidates.append(Path(goodteam_home).expanduser() / "projects")
     else:
         candidates.append(Path.home() / ".goodteam" / "projects")
-    unique: list[Path] = []
-    seen: set[Path] = set()
-    for candidate in candidates:
-        try:
-            resolved = candidate.resolve()
-        except OSError:
-            continue
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        unique.append(candidate)
-    return unique
+    return distinct_project_directories(candidates)
 
 
-def build_project_overview_items(workspace: Path) -> list[dict[str, str]]:
-    items = []
-    for config_path in discover_project_configs(workspace):
-        target = load_project_target(config_path)
-        project_key = normalize_project_key(str(target.get("key", config_path.stem)))
-        items.append({"project_key": project_key, "project_config": str(config_path)})
-    return items
+def _project_config_entries(paths):
+    for path in paths:
+        config = _parse_simple_yaml(path)
+        yield path, normalize_project_key(str(config.get("key", path.stem))), config
 
 
 def _project_config_for_key(workspace: Path, project_key: str) -> Path:
@@ -1824,18 +1798,17 @@ def _project_config_for_key(workspace: Path, project_key: str) -> Path:
     if paths is not None and cache_key in paths:
         return paths[cache_key]
     configs = discover_project_configs(workspace)
-    for config_path in configs:
-        target = load_project_target(config_path)
-        if normalize_project_key(str(target.get("key", config_path.stem))) == key:
-            if paths is not None:
-                paths[cache_key] = config_path
-            return config_path
-    fallback = workspace / "projects" / f"{key.lower()}.local.yaml"
-    if fallback.resolve() in configs:
-        if paths is not None:
-            paths[cache_key] = fallback
-        return fallback
-    raise ProjectConfigNotFoundError(f"No local project config found for project: {key}")
+    for path, configured_key, _config in _project_config_entries(configs):
+        if configured_key == key:
+            break
+    else:
+        path = workspace / "projects" / f"{key.lower()}.local.yaml"
+        if path.resolve() not in configs:
+            raise ProjectConfigNotFoundError(f"No local project config found for project: {key}")
+    if paths is not None:
+        paths[cache_key] = path
+    return path
+
 
 
 def _project_target_and_root(
@@ -1995,20 +1968,8 @@ def _project_attention_snapshot(workspace, key, readiness):
 
 
 def build_project_list(workspace: Path) -> dict[str, object]:
-    # Reuse project binding lookups across the overview's approval projections.
-    # Only paths are cached, and only for this read, including its error paths.
-    token = _project_config_paths_in_work_state.set({})
-    try:
-        return _build_project_list(workspace)
-    finally:
-        _project_config_paths_in_work_state.reset(token)
-
-
-def _build_project_list(workspace: Path) -> dict[str, object]:
     projects: list[dict[str, object]] = []
-    for config_path in discover_project_configs(workspace):
-        target = load_project_target(config_path)
-        key = normalize_project_key(str(target.get("key", config_path.stem)))
+    for _config_path, key, target in _project_config_entries(discover_project_configs(workspace)):
         root = resolve_project_runtime_root(dict(target.get("repos", {})))
         readiness = None
         if root is not None:
@@ -2086,19 +2047,21 @@ def handle_project_api_get(
     if batch_match:
         from goodteam_os.project_iteration_execution import iteration_batch_report
         from goodteam_os.project_iteration_quality import project_batch_quality_evidence
-        from goodteam_os.project_iteration_recovery import _batch, effective_dispatch_id, project_batch_recovery_evidence
+        from goodteam_os.project_iteration_recovery import effective_dispatch_id, project_batch_recovery_evidence, read_confirmed_project_batch
         from goodteam_os.dispatch_workspace import dispatch_artifact_root
 
         key, _target, root = _project_target_and_root(workspace, _decode_project_api_key(batch_match.group(1)))
         try:
             run_id = batch_match.group(2)
-            _store, batch = _batch(workspace, key, root, run_id)
-            recovery = project_batch_recovery_evidence(workspace=workspace, project_key=key, root=root, run_id=run_id)
-            report = {"run_id": effective_dispatch_id(batch), "batch_run_id": run_id,
+            scope = {"workspace": workspace, "project_key": key, "root": root, "run_id": run_id}
+            _, batch = read_confirmed_project_batch(**scope)
+            dispatch_id = effective_dispatch_id(batch)
+            recovery = project_batch_recovery_evidence(**scope)
+            report = {"run_id": dispatch_id, "batch_run_id": run_id,
                       "project_root": str(Path(root).resolve()), "status": batch["status"]}
-            if (dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json").exists():
-                report = iteration_batch_report(workspace=workspace, project_key=key, root=root, run_id=run_id)
-            quality = project_batch_quality_evidence(workspace=workspace, project_key=key, root=root, run_id=run_id)
+            if (dispatch_artifact_root(root, dispatch_id) / "report.json").exists():
+                report = iteration_batch_report(**scope)
+            quality = project_batch_quality_evidence(**scope)
             return 200, {**report, "recovery": recovery,
                          **({"quality": quality} if quality["required"] or batch.get("manager_acceptance") else {})}
         except (OSError, ValueError) as exc:
@@ -2106,12 +2069,10 @@ def handle_project_api_get(
     team_events_match = re.fullmatch(r"/api/projects/([^/]+)/team/events", path)
     if team_events_match:
         key = _decode_project_api_key(team_events_match.group(1))
-        _project_config_for_key(workspace, key)
         return 200, build_team_events_payload(workspace, key)
     team_match = re.fullmatch(r"/api/projects/([^/]+)/team", path)
     if team_match:
         key = _decode_project_api_key(team_match.group(1))
-        _project_config_for_key(workspace, key)
         return 200, build_team_view_payload(workspace, key)
     if path.startswith("/api/projects/") and path.endswith("/home"):
         encoded_key = path.removeprefix("/api/projects/").removesuffix("/home")
@@ -2124,31 +2085,7 @@ def handle_project_api_get(
         key = _decode_project_api_key(artifact_match.group(1))
         step_id = _decode_readiness_step_id(artifact_match.group(2))
         key, _target, root = _project_target_and_root(workspace, key)
-        readiness = ProjectReadinessExecutor(workspace).status(key, root)
-        step = next(
-            (
-                value
-                for value in readiness.get("steps", [])
-                if isinstance(value, dict) and value.get("id") == step_id
-            ),
-            None,
-        )
-        if step is None:
-            raise ReadinessExecutionError(
-                "readiness_step_not_found",
-                f"Unknown readiness step: {step_id}",
-                details={"step_id": step_id},
-                recovery=["reload_project"],
-            )
-        refs = list(step.get("artifact_refs", []) or [])
-        if not refs:
-            raise ReadinessExecutionError(
-                "readiness_artifact_not_found",
-                "This readiness step has no artifact.",
-                details={"step_id": step_id},
-                recovery=["reload_project", "retry_readiness"],
-            )
-        return 200, ProjectReadinessExecutor(workspace).artifact(key, root, str(refs[-1]))
+        return 200, ProjectReadinessExecutor(workspace).step_artifact(key, root, step_id)
     return None
 
 
@@ -2833,33 +2770,15 @@ CONTEXT_URL_TIMEOUT_SECONDS = 5
 
 
 def context_estimate_for_request(workspace: Path, request: dict[str, object]) -> dict[str, object]:
-    project_key = str(request.get("project", "") or request.get("project_key", "")).strip()
-    if not project_key:
-        raise ValueError("project_key is required")
-    project_config, project_root = _context_project_paths(workspace, project_key)
-    declared_sources = _normalize_context_sources(request.get("sources", []))
-    if declared_sources:
-        _persist_context_sources(project_config, declared_sources)
-        sources = _context_source_packets(project_root, declared_sources)
-        estimate = project_context.estimate_context_tokens(sources)
-        needs_generation = project_context.read_context_entry(project_root) is None
-    else:
-        result = project_context.load_or_generate_context(
-            project_config=project_config,
-            root=project_root,
-            generate=False,
-        )
-        estimate = result.get("estimate") or {"bytes": 0, "est_tokens": 0, "source_count": 0}
-        needs_generation = bool(result.get("needs_generation", result.get("entry") is None))
-    return {
-        "estimate": estimate,
-        "needs_generation": needs_generation,
-        "recommended_model": os.getenv("GOODTEAM_CONTEXT_MODEL", "gpt-5.4-mini"),
-    }
+    return _context_for_request(workspace, request, generate=False)
 
 
 def context_generate_for_request(workspace: Path, request: dict[str, object]) -> dict[str, object]:
-    if request.get("confirm") is not True:
+    return _context_for_request(workspace, request, generate=True)
+
+
+def _context_for_request(workspace: Path, request: dict[str, object], *, generate: bool) -> dict[str, object]:
+    if generate and request.get("confirm") is not True:
         raise ValueError("confirmation required")
     project_key = str(request.get("project", "") or request.get("project_key", "")).strip()
     if not project_key:
@@ -2870,28 +2789,34 @@ def context_generate_for_request(workspace: Path, request: dict[str, object]) ->
         _persist_context_sources(project_config, declared_sources)
         sources = _context_source_packets(project_root, declared_sources)
         estimate = project_context.estimate_context_tokens(sources)
-        generated = project_context.generate_context_entry(
-            sources=sources,
-            root=project_root,
+        if generate:
+            generated = project_context.generate_context_entry(sources=sources, root=project_root)
+            return {
+                "generated": True,
+                "understanding_path": generated["understanding_path"],
+                "index_path": generated["index_path"],
+                "estimate": estimate,
+            }
+        needs_generation = project_context.read_context_entry(project_root) is None
+    else:
+        result = project_context.load_or_generate_context(
+            project_config=project_config, root=project_root, generate=generate,
         )
-        return {
-            "generated": True,
-            "understanding_path": generated["understanding_path"],
-            "index_path": generated["index_path"],
-            "estimate": estimate,
-        }
-    result = project_context.load_or_generate_context(
-        project_config=project_config,
-        root=project_root,
-        generate=True,
-    )
-    entry = result.get("entry") or {}
+        estimate = result.get("estimate") or {"bytes": 0, "est_tokens": 0, "source_count": 0}
+        if generate:
+            entry = result.get("entry") or {}
+            return {
+                "generated": True,
+                "understanding_path": str(project_root / project_context.CONTEXT_DIR_NAME / project_context.UNDERSTANDING_FILE),
+                "index_path": str(project_root / project_context.CONTEXT_DIR_NAME / project_context.INDEX_FILE),
+                "estimate": estimate,
+                "source": entry.get("source", "generated") if isinstance(entry, dict) else "generated",
+            }
+        needs_generation = bool(result.get("needs_generation", result.get("entry") is None))
     return {
-        "generated": True,
-        "understanding_path": str(project_root / project_context.CONTEXT_DIR_NAME / project_context.UNDERSTANDING_FILE),
-        "index_path": str(project_root / project_context.CONTEXT_DIR_NAME / project_context.INDEX_FILE),
-        "estimate": result.get("estimate") or {"bytes": 0, "est_tokens": 0, "source_count": 0},
-        "source": entry.get("source", "generated") if isinstance(entry, dict) else "generated",
+        "estimate": estimate,
+        "needs_generation": needs_generation,
+        "recommended_model": os.getenv("GOODTEAM_CONTEXT_MODEL", "gpt-5.4-mini"),
     }
 
 
@@ -3199,7 +3124,7 @@ def update_project_worker_backend_settings(workspace: Path, request: dict[str, o
     )
 
     config_path = _project_config_for_key(workspace, project_key)
-    from goodteam_os.team_control_plane import MANAGER_ROLE, attached_team_state, ensure_team_state
+    from goodteam_os.team_control_plane import attached_team_state, ensure_team_state
 
     # A settings write is a team touchpoint: migrate once before translating.
     ensure_team_state(workspace, normalize_project_key(project_key), config_path)
@@ -3208,35 +3133,26 @@ def update_project_worker_backend_settings(workspace: Path, request: dict[str, o
     if state is None:
         # Unmigrated/synthetic target: preserve the legacy direct write path.
         existing_role_models = target.get("role_model_overrides", {})
-        existing_worker_type_settings = normalize_worker_type_settings(target.get("worker_type_settings", {}), strict=False)
-        role_model_overrides = (
-            {str(role): str(model) for role, model in existing_role_models.items()}
-            if not role_models_present and isinstance(existing_role_models, dict)
-            else {}
+        models = role_models if role_models_present else existing_role_models
+        ordered_models = _ordered_role_model_overrides({
+            str(role): str(model) for role, model in models.items()
+            if not role_models_present or (model and model.lower() != "default")
+        }) if isinstance(models, dict) else {}
+        stored_settings = worker_type_settings if worker_type_settings_present else normalize_worker_type_settings(
+            target.get("worker_type_settings", {}), strict=False
         )
-        for role, model in role_models.items():
-            if not model or model.lower() == "default":
-                role_model_overrides.pop(role, None)
-            else:
-                role_model_overrides[role] = model
+        ordered_settings = _ordered_worker_type_settings(stored_settings)
         update_worker_backend_config(
-            config_path,
-            mode=mode,
-            workers=_ordered_worker_overrides(workers),
-            role_model_overrides=_ordered_role_model_overrides(role_model_overrides),
-            worker_type_settings=_ordered_worker_type_settings(
-                worker_type_settings if worker_type_settings_present else existing_worker_type_settings
-            ),
+            config_path, mode=mode, workers=_ordered_worker_overrides(workers),
+            role_model_overrides=ordered_models, worker_type_settings=ordered_settings,
         )
         report = check_project_target(load_project_target(config_path))
         return {
             "ok": True,
             "role_worker_backends": report["role_worker_backends"],
             "worker_backends_preflight": report["worker_backends_preflight"],
-            "role_model_overrides": _ordered_role_model_overrides(role_model_overrides),
-            "worker_type_settings": _ordered_worker_type_settings(
-                worker_type_settings if worker_type_settings_present else existing_worker_type_settings
-            ),
+            "role_model_overrides": ordered_models,
+            "worker_type_settings": ordered_settings,
         }
 
     # Migrated project: translate the role-keyed payload into control-plane
@@ -3247,68 +3163,42 @@ def update_project_worker_backend_settings(workspace: Path, request: dict[str, o
     view = build_team_capability_view(state)
     for entry in view["roles"]:
         role = str(entry["role"])
-        roster = [dict(worker) for worker in entry["workers"]]
+        roster = entry["workers"]
         active = [worker for worker in roster if worker["lifecycle"] == "active"]
-        target_provider = workers.get(role) or mode
-        target_model = ""
-        if role in role_models:
-            raw_model = role_models[role]
-            # The legacy contract treats "default" (and blank) as clearing the
-            # per-role model override.
-            if raw_model.strip() and raw_model.strip().lower() != "default":
-                target_model = raw_model.split(":", 1)[1].strip() if ":" in raw_model else raw_model.strip()
-        role_settings = dict(worker_type_settings.get(role, {}) or {})
-        for worker in active:
-            command: dict[str, object] = {
-                "kind": "change_worker_runtime",
-                "worker_id": worker["id"],
-                "provider": target_provider,
-            }
-            if role_models_present:
-                command["model"] = target_model
-            if worker_type_settings_present:
-                command["reasoning_depth"] = str(role_settings.get("reasoning_depth", "default") or "default")
-                command["additional_prompt"] = str(role_settings.get("additional_prompt", "") or "")
-            commands.append(command)
+        role_settings = worker_type_settings.get(role, {})
+        provider = workers.get(role) or mode
+        model = _legacy_model_name(role_models.get(role, ""))
+        runtime = {"provider": provider}
+        if role_models_present:
+            runtime["model"] = model
         if worker_type_settings_present:
-            desired = int(role_settings.get("desired_instances", 1) or 1)
-            inactive_pool = [worker for worker in roster if worker["lifecycle"] == "inactive"]
-            while len(active) < desired:
-                if inactive_pool:
-                    worker = inactive_pool.pop(0)
-                    commands.append({"kind": "activate_worker", "worker_id": worker["id"]})
-                    active.append(worker)
-                else:
-                    commands.append(
-                        {
-                            "kind": "initialize_worker",
-                            "role": role,
-                            "ensure_role_enabled": True,
-                            "runtime": {
-                                "provider": target_provider,
-                                "model": target_model,
-                                "reasoning_depth": str(role_settings.get("reasoning_depth", "default") or "default"),
-                                "additional_prompt": str(role_settings.get("additional_prompt", "") or ""),
-                            },
-                        }
-                    )
-                    active.append({"id": ""})
-            while len(active) > desired:
-                worker = active.pop()
-                if worker.get("id"):
-                    commands.append({"kind": "inactivate_worker", "worker_id": worker["id"]})
-    if MANAGER_ROLE in workers or MANAGER_ROLE in role_models or (worker_type_settings_present and MANAGER_ROLE in worker_type_settings):
+            runtime.update(_legacy_reasoning_settings(role_settings))
+        commands.extend(
+            {"kind": "change_worker_runtime", "worker_id": worker["id"], **runtime} for worker in active
+        )
+        if worker_type_settings_present:
+            desired = int(role_settings.get("desired_instances", 1))
+            needed = max(0, desired - len(active))
+            inactive = [worker for worker in roster if worker["lifecycle"] == "inactive"][:needed]
+            commands.extend({"kind": "activate_worker", "worker_id": worker["id"]} for worker in inactive)
+            commands.extend(
+                {"kind": "initialize_worker", "role": role, "ensure_role_enabled": True,
+                 "runtime": {**runtime, "model": model}}
+                for _ in range(needed - len(inactive))
+            )
+            commands.extend(
+                {"kind": "inactivate_worker", "worker_id": worker["id"]}
+                for worker in reversed(active[desired:]) if worker.get("id")
+            )
+    if MANAGER_ROLE in workers or MANAGER_ROLE in role_models or MANAGER_ROLE in worker_type_settings:
         manager_command: dict[str, object] = {"kind": "change_manager_runtime"}
         if MANAGER_ROLE in workers:
             manager_command["provider"] = workers[MANAGER_ROLE]
-        if role_models_present and MANAGER_ROLE in role_models:
-            raw_model = role_models[MANAGER_ROLE]
-            if raw_model.strip() and raw_model.strip().lower() != "default":
-                manager_command["model"] = raw_model.split(":", 1)[1].strip() if ":" in raw_model else raw_model.strip()
+        manager_model = role_models.get(MANAGER_ROLE, "")
+        if manager_model and manager_model.lower() != "default":
+            manager_command["model"] = _legacy_model_name(manager_model)
         if worker_type_settings_present:
-            manager_settings = dict(worker_type_settings.get(MANAGER_ROLE, {}) or {})
-            manager_command["reasoning_depth"] = str(manager_settings.get("reasoning_depth", "default") or "default")
-            manager_command["additional_prompt"] = str(manager_settings.get("additional_prompt", "") or "")
+            manager_command.update(_legacy_reasoning_settings(worker_type_settings.get(MANAGER_ROLE, {})))
         commands.append(manager_command)
     if commands:
         execute_team_commands(
@@ -3320,17 +3210,29 @@ def update_project_worker_backend_settings(workspace: Path, request: dict[str, o
             reason="Legacy role-keyed settings bridge.",
             config_path=config_path,
         )
-    report = check_project_target(load_project_target(config_path))
+    updated_target = load_project_target(config_path)
+    report = check_project_target(updated_target)
     return {
         "ok": True,
         "role_worker_backends": report["role_worker_backends"],
         "worker_backends_preflight": report["worker_backends_preflight"],
         "role_model_overrides": _ordered_role_model_overrides(
-            dict(load_project_target(config_path).get("role_model_overrides", {}) or {})
+            dict(updated_target.get("role_model_overrides", {}) or {})
         ),
         "worker_type_settings": normalize_worker_type_settings(
-            load_project_target(config_path).get("worker_type_settings", {}), strict=False
+            updated_target.get("worker_type_settings", {}), strict=False
         ),
+    }
+
+
+def _legacy_model_name(model: str) -> str:
+    return "" if model.lower() == "default" else model.split(":", 1)[-1].strip()
+
+
+def _legacy_reasoning_settings(settings: dict[str, object]) -> dict[str, str]:
+    return {
+        "reasoning_depth": str(settings.get("reasoning_depth", "default")),
+        "additional_prompt": str(settings.get("additional_prompt", "")),
     }
 
 
@@ -3413,27 +3315,12 @@ def normalize_worker_type_settings(value: object, *, strict: bool = True) -> dic
 
 
 def _ordered_worker_overrides(workers: dict[str, str]) -> dict[str, str]:
-    ordered: dict[str, str] = {}
-    for role in WORKER_ROLES:
-        if workers.get(role):
-            ordered[role] = workers[role]
-    for role in sorted(set(workers) - set(WORKER_ROLES)):
-        if workers.get(role):
-            ordered[role] = workers[role]
-    return ordered
+    roles = [*WORKER_ROLES, *sorted(workers.keys() - set(WORKER_ROLES))]
+    return {role: workers[role] for role in roles if workers.get(role)}
 
 
 def _ordered_role_model_overrides(role_models: dict[str, str]) -> dict[str, str]:
-    ordered: dict[str, str] = {}
-    for role in WORKER_ROLES:
-        model = role_models.get(role, "").strip()
-        if model:
-            ordered[role] = model
-    for role in sorted(set(role_models) - set(WORKER_ROLES)):
-        model = role_models.get(role, "").strip()
-        if model:
-            ordered[role] = model
-    return ordered
+    return _ordered_worker_overrides({role: model.strip() for role, model in role_models.items()})
 
 
 def _ordered_worker_type_settings(
@@ -3660,6 +3547,69 @@ def render_frontend_assets_diagnostic(workspace: Path, error: FrontendAssetsNotF
 </html>"""
 
 
+def _dashboard_query(workspace: Path, path: str, query: dict[str, list[str]]):
+    def param(name, default=""):
+        return query.get(name, [default])[0]
+
+    def integer(name, default):
+        try:
+            return int(param(name, default))
+        except ValueError:
+            return default
+
+    project_key = param("project")
+
+    def project_root():
+        config = _project_config_for_key(workspace, project_key)
+        return resolve_project_runtime_root(dict(load_project_target(config).get("repos", {})))
+
+    if path == "/api/goal-history":
+        return 200, build_goal_history(workspace, project_key, limit=_goal_page_limit(query, default=20),
+                                       before=param("before"))
+    if path == "/api/state":
+        options = {"goal_limit": _goal_page_limit(query)} if "goal_limit" in query else {}
+        return 200, build_project_work_state(workspace, project_key, **options)
+    if path in {"/api/devloop", "/api/server-actions/audit"}:
+        try:
+            root = project_root() if project_key else None
+        except Exception:
+            root = None
+        if path == "/api/devloop":
+            return 200, build_dev_loop(root)
+        return 200, build_server_action_audit_log(root, limit=_server_action_audit_limit(param("limit", "25")))
+    if path == "/api/fs/list":
+        return 200, list_directory_for_picker(param("path"))
+    if path == "/api/memory":
+        if not project_key:
+            return 200, {"project_key": "", "roles": []}
+        return 200, build_memory_overview(project_root(), project_key)
+    if path == "/api/memory/events":
+        role = param("role").strip()
+        if not project_key or not role:
+            raise ValueError("project and role are required.")
+        return 200, build_memory_events(project_root(), project_key, role, query=param("q").strip(),
+                                        limit=integer("limit", 50), include_execution=param("include_execution") == "true")
+    if path == "/api/memory/event":
+        event_id = param("id").strip()
+        if not project_key or not event_id:
+            raise ValueError("project and id are required.")
+        detail = build_memory_event_detail(project_root(), event_id)
+        if detail is None:
+            raise ProjectApiError("memory_event_not_found", f"Memory event not found: {event_id}", 404,
+                                  details={"event_id": event_id}, recovery=["return_to_project_knowledge"])
+        return 200, detail
+    if path == "/api/memory/cross":
+        role, text = param("role").strip(), param("q").strip()
+        scope = [key.strip() for key in param("scope").split(",") if key.strip()]
+        if not role or not text or not scope:
+            raise ValueError("role, q, and non-empty scope are required.")
+        return 200, retrieve_cross_project_memory(workspace, role, text, scope=scope, k=integer("k", 5))
+    if path == "/api/agents":
+        provider = param("provider").strip()
+        return 200, {"agents": discover_installed_agents(provider) if provider else discover_installed_agents()}
+    return None
+
+
 def serve(
     workspace: Path,
     host: str = "127.0.0.1",
@@ -3694,179 +3644,22 @@ def serve(
             if _send_chat_attachment(self, workspace, parsed.path):
                 return
             query = parse_qs(parsed.query)
-            project_key = query.get("project", [""])[0]
             if maybe_send_favicon_response(self, parsed.path):
                 return
             if parsed.path in {"/", "/index.html"} and frontend_error is not None:
                 self._send_html(503, render_frontend_assets_diagnostic(workspace, frontend_error))
                 return
-            execution_response = handle_execution_get(parsed.path, query)
-            if execution_response is not None:
-                status, payload = execution_response
-                self._send_json(status, payload)
-                return
-            try:
-                project_response = handle_project_api_get(workspace, parsed.path, **runtime_kwargs)
-            except Exception as exc:
-                self._send_api_error(exc)
-                return
-            if project_response is not None:
-                status, payload = project_response
-                self._send_json(status, payload)
-                return
-            if parsed.path == "/api/goal-history":
+            response = handle_execution_get(parsed.path, query)
+            if response is None:
                 try:
-                    self._send_json(200, build_goal_history(
-                        workspace, project_key, limit=_goal_page_limit(query, default=20),
-                        before=query.get("before", [""])[0],
-                    ))
+                    response = handle_project_api_get(workspace, parsed.path, **runtime_kwargs)
+                    if response is None:
+                        response = _dashboard_query(workspace, parsed.path, query)
                 except Exception as exc:
                     self._send_api_error(exc)
-                return
-            if parsed.path == "/api/state":
-                try:
-                    res_data = build_project_work_state(
-                        workspace, project_key,
-                        **({"goal_limit": _goal_page_limit(query)} if "goal_limit" in query else {}),
-                    )
-                    self._send_json(200, res_data)
-                except Exception as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/devloop":
-                project_root = None
-                if project_key:
-                    try:
-                        project_config = _project_config_for_key(workspace, project_key)
-                        project_root = resolve_project_runtime_root(
-                            dict(load_project_target(project_config).get("repos", {}))
-                        )
-                    except Exception:
-                        project_root = None
-                self._send_json(200, build_dev_loop(project_root))
-                return
-            if parsed.path == "/api/server-actions/audit":
-                project_root = None
-                if project_key:
-                    try:
-                        project_config = _project_config_for_key(workspace, project_key)
-                        project_root = resolve_project_runtime_root(
-                            dict(load_project_target(project_config).get("repos", {}))
-                        )
-                    except Exception:
-                        project_root = None
-                self._send_json(
-                    200,
-                    build_server_action_audit_log(
-                        project_root,
-                        limit=_server_action_audit_limit(query.get("limit", ["25"])[0]),
-                    ),
-                )
-                return
-            if parsed.path == "/api/fs/list":
-                try:
-                    self._send_json(200, list_directory_for_picker(query.get("path", [""])[0]))
-                except FsListBadRequestError as exc:
-                    self._send_api_error(exc)
-                except FsListNotFoundError as exc:
-                    self._send_api_error(exc)
-                except FsListPermissionError as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/memory":
-                try:
-                    if not project_key:
-                        self._send_json(200, {"project_key": "", "roles": []})
-                        return
-                    project_config = _project_config_for_key(workspace, project_key)
-                    repos = dict(load_project_target(project_config).get("repos", {}))
-                    project_root = resolve_project_runtime_root(repos)
-                    self._send_json(200, build_memory_overview(project_root, project_key))
-                except Exception as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/memory/events":
-                try:
-                    role = query.get("role", [""])[0].strip()
-                    memory_query = query.get("q", [""])[0].strip()
-                    if not project_key or not role:
-                        raise ValueError("project and role are required.")
-                    try:
-                        limit = int(query.get("limit", ["50"])[0])
-                    except ValueError:
-                        limit = 50
-                    project_config = _project_config_for_key(workspace, project_key)
-                    repos = dict(load_project_target(project_config).get("repos", {}))
-                    project_root = resolve_project_runtime_root(repos)
-                    self._send_json(
-                        200,
-                        build_memory_events(
-                            project_root,
-                            project_key,
-                            role,
-                            query=memory_query,
-                            limit=limit,
-                            include_execution=query.get("include_execution", ["false"])[0] == "true",
-                        ),
-                    )
-                except Exception as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/memory/event":
-                try:
-                    event_id = query.get("id", [""])[0].strip()
-                    if not project_key or not event_id:
-                        raise ValueError("project and id are required.")
-                    project_config = _project_config_for_key(workspace, project_key)
-                    repos = dict(load_project_target(project_config).get("repos", {}))
-                    project_root = resolve_project_runtime_root(repos)
-                    event_detail = build_memory_event_detail(project_root, event_id)
-                    if event_detail is None:
-                        raise ProjectApiError(
-                            "memory_event_not_found",
-                            f"Memory event not found: {event_id}",
-                            404,
-                            details={"event_id": event_id},
-                            recovery=["return_to_project_knowledge"],
-                        )
-                    else:
-                        self._send_json(200, event_detail)
-                except Exception as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/memory/cross":
-                try:
-                    role = query.get("role", [""])[0].strip()
-                    memory_query = query.get("q", [""])[0].strip()
-                    scope = [
-                        key.strip()
-                        for key in query.get("scope", [""])[0].split(",")
-                        if key.strip()
-                    ]
-                    if not role or not memory_query or not scope:
-                        raise ValueError("role, q, and non-empty scope are required.")
-                    try:
-                        limit = int(query.get("k", ["5"])[0])
-                    except ValueError:
-                        limit = 5
-                    report = retrieve_cross_project_memory(
-                        workspace,
-                        role,
-                        memory_query,
-                        scope=scope,
-                        k=limit,
-                    )
-                    self._send_json(200, report)
-                except Exception as exc:
-                    self._send_api_error(exc)
-                return
-            if parsed.path == "/api/agents":
-                try:
-                    provider = query.get("provider", [""])[0].strip()
-                    agents = discover_installed_agents(provider) if provider else discover_installed_agents()
-                    self._send_json(200, {"agents": agents})
-                except Exception as exc:
-                    self._send_api_error(exc)
+                    return
+            if response is not None:
+                self._send_json(*response)
                 return
             if not parsed.path.startswith("/api/") and dist_dir is not None:
                 rel_path = parsed.path.lstrip("/")
@@ -3899,12 +3692,6 @@ def serve(
                     except Exception:
                         pass
 
-            if parsed.path not in {"/", "/index.html"}:
-                self.send_error(404)
-                return
-            if frontend_error is not None:
-                self._send_html(503, render_frontend_assets_diagnostic(workspace, frontend_error))
-                return
             self.send_error(404)
 
         def do_POST(self) -> None:
@@ -4095,47 +3882,8 @@ def serve(
                         request=request,
                     )
                 elif normalized_path == "/project-config":
-                    result = create_local_project_config(
-                        workspace=workspace,
-                        project_name=str(request.get("project_name", "")),
-                        project_key=str(request.get("project_key", "")),
-                        project_root=str(request.get("project_root", "")),
-                        docs_path=str(request.get("docs_path", "")),
-                        backend_path=str(request.get("backend_path", "")),
-                        frontend_path=str(request.get("frontend_path", "")),
-                        task_sync=[str(value) for value in request.get("task_sync", [])],
-                        plane_api_host_url=str(request.get("plane_api_host_url", "")),
-                        plane_workspace_slug=str(request.get("plane_workspace_slug", "")),
-                        plane_project_id=str(request.get("plane_project_id", "")),
-                        plane_api_key_env=str(request.get("plane_api_key_env", "")),
-                        plane_mcp_server=str(request.get("plane_mcp_server", "")),
-                        worker_backend_mode=str(request.get("worker_backend_mode", "codex")),
-                        workers=dict(request.get("workers", {})),
-                        deployment_backend_mode=str(request.get("deployment_backend_mode", "")),
-                        staging_ssh_target=str(request.get("staging_ssh_target", "")),
-                        staging_remote_dir=str(request.get("staging_remote_dir", "")),
-                        staging_git_ref=str(request.get("staging_git_ref", "")),
-                        staging_public_url=str(request.get("staging_public_url", "")),
-                        staging_deploy_command=str(request.get("staging_deploy_command", "")),
-                        staging_healthcheck_command=str(request.get("staging_healthcheck_command", "")),
-                        staging_smoke_command=str(request.get("staging_smoke_command", "")),
-                        delivery_contract_required=bool(request.get("delivery_contract_required", False)),
-                        delivery_contract_minimum_evidence=str(request.get("delivery_contract_minimum_evidence", "infrastructure")),
-                        delivery_contract_fatal_patterns=str(request.get("delivery_contract_fatal_patterns", "")),
-                        delivery_contract_acceptance=str(request.get("delivery_contract_acceptance", "")),
-                        model_profile=str(request.get("model_profile", "balanced")),
-                        delivery_mode=str(request.get("delivery_mode", "init_project")),
-                        delivery_standards=str(request.get("delivery_standards", "")),
-                        role_model_overrides=dict(request.get("role_model_overrides", {})),
-                        worker_type_settings=dict(request.get("worker_type_settings", {})),
-                        init_git=_request_bool(request.get("init_git"), True),
-                        initial_files=_initial_git_files(request.get("initial_files")),
-                        create_remote=_request_bool(request.get("create_remote"), False),
-                        remote_private=_request_bool(request.get("remote_private"), True),
-                    )
+                    result = _create_project_config_from_request(workspace, request)
                 self._send_json(200, result)
-            except PermissionError as exc:
-                self._send_api_error(exc)
             except Exception as exc:
                 self._send_api_error(exc)
 
@@ -4172,20 +3920,6 @@ def serve(
             self.end_headers()
             self.wfile.write(body)
             self.wfile.flush()
-
-        def _send_text(self, payload: str) -> None:
-            body = payload.encode("utf-8")
-            try:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.end_headers()
-                self.wfile.write(body)
-                self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                self.close_connection = True
 
         def log_message(self, format: str, *args: object) -> None:
             return

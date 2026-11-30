@@ -6,9 +6,11 @@ import pytest
 from goodteam_os import web
 from goodteam_os.assistant_queue import queue_project_request
 from goodteam_os.manager_tools import ManagerTools
+from goodteam_os.memory_storage import MemoryStorageError
 from goodteam_os.project_import import import_project
 from goodteam_os.project_iteration_execution import run_queued_iteration_batch
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
+from goodteam_os.tasks import LocalTaskStore
 from goodteam_os.workers import WorkerJobStore
 
 
@@ -77,11 +79,26 @@ def test_empty_project_resumes_the_original_read_only_batch_without_git(tmp_path
     assert job["baseline_snapshot_id"] == job["result_snapshot_id"] and job["write_scope_verified"]
     assert not (root / ".git").exists() and len(WorkerJobStore(root).list_jobs()) == 1
 
+    ledger = LocalTaskStore(root, key)
+    reviewed_task = ledger.get_task(queued["project_task_id"])
+    reviewed_batch = store.read()["project_task_batches"][run_id]
+
+    def unavailable_timeline(*args, **kwargs):
+        raise OSError("timeline temporarily unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(TaskAssistantSessionStore, "append_event", unavailable_timeline)
+        with pytest.raises(MemoryStorageError, match="memory_storage_unavailable"):
+            run_queued_iteration_batch(**batch_inputs)
+    assert ledger.get_task(queued["project_task_id"]) == reviewed_task
+    assert store.read()["project_task_batches"][run_id] == reviewed_batch
+
     (root / ".DS_Store").write_bytes(b"ignored Finder metadata")
     recovered = web.initialize_project_git_for_request(workspace, {"project_key": key, "scaffold_new_project": True})
     assert recovered["state"] == "valid_head" and recovered["remote_created"] is False
     assert (root / "README.md").is_file() and (root / ".gitignore").is_file()
     assert run_queued_iteration_batch(**batch_inputs)["report"] == result["report"]
+    assert ledger.get_task(queued["project_task_id"]) == reviewed_task
     (root / "business.txt").write_text("Do not scaffold an existing project")
     with pytest.raises(ValueError, match="empty imported project"):
         web.initialize_project_git_for_request(workspace, {"project_key": key, "scaffold_new_project": True})

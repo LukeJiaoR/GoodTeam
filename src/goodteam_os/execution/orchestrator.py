@@ -1,3 +1,4 @@
+"""Issue SDK orchestration using the original execution ledger and sandbox lifecycle."""
 from __future__ import annotations
 
 import json
@@ -24,7 +25,6 @@ from goodteam_os.execution.models import (
     ExecutionRunStatus,
     ExecutionTask,
     GitHubBinding,
-    LedgerEvent,
     LedgerEventType,
 )
 from goodteam_os.execution.path_claims import PathClaimInference, infer_execution_path_claims
@@ -177,7 +177,7 @@ class ExecutionOrchestrator:
             # S5 remains closed; validate and record the blocked attempt before
             # creating a sandbox, probing a CLI, or touching a target checkout.
             result = self.worker_store.run_job(run.worker_job_id)
-            return self._record_worker_failure(run, result)
+            return self._record_worker_result(run, result, succeeded=False)
         started_at = self._clock()
         self._append_event(
             run,
@@ -202,19 +202,15 @@ class ExecutionOrchestrator:
                     run.worker_job_id,
                     sandbox_context=sandbox_context,
                 )
-            if worker_result.get("status") == "completed":
-                retain_sandbox = _should_retain_sandbox_for_pr(sandbox_context)
-                return self._record_worker_success(run, worker_result)
-            return self._record_worker_failure(run, worker_result)
+            succeeded = worker_result.get("status") == "completed"
+            retain_sandbox = succeeded and _should_retain_sandbox_for_pr(sandbox_context)
+            return self._record_worker_result(run, worker_result, succeeded=succeeded)
         except Exception as exc:
-            self._record_worker_exception(run, exc)
+            self._record_terminal_transition(run, failure_class=type(exc).__name__, error=str(exc))
             raise
         finally:
             if sandbox_context is not None:
-                if retain_sandbox:
-                    self._retain_sandbox(run.execution_id)
-                else:
-                    self._destroy_sandbox(run.execution_id)
+                self._finish_sandbox(run.execution_id, retain=retain_sandbox)
 
     def status(self, execution_id: str) -> dict[str, Any]:
         replay = self.ledger.replay(execution_id)
@@ -253,18 +249,10 @@ class ExecutionOrchestrator:
         payload: dict[str, Any],
         created_at: str,
     ) -> None:
-        event_number = len(self.ledger.read_events(run.execution_id)) + 1
-        transition = str(payload.get("transition", event_type.value))
-        event = LedgerEvent(
-            event_id=f"{run.execution_id}:{event_number:04d}:{event_type.value}:{transition}",
-            execution_id=run.execution_id,
-            task_id=run.task_id,
-            event_type=event_type,
-            actor=ExecutionActor.ORCHESTRATOR,
-            payload=payload,
-            created_at=created_at,
+        self.ledger.record_event(
+            run.execution_id, run.task_id, event_type=event_type,
+            actor=ExecutionActor.ORCHESTRATOR, payload=payload, created_at=created_at,
         )
-        self.ledger.append_event(event)
 
     def _create_queued_run(
         self,
@@ -391,83 +379,39 @@ class ExecutionOrchestrator:
             created_at=run.created_at,
         )
 
-    def _record_worker_exception(self, run: ExecutionRun, exc: Exception) -> ExecutionRun:
-        failed_run = replace(run, status=ExecutionRunStatus.FAILED, updated_at=self._clock())
-        self.ledger.create_run(failed_run)
+    def _record_terminal_transition(
+        self, run: ExecutionRun, *, succeeded: bool = False, **details: Any,
+    ) -> ExecutionRun:
+        status = ExecutionRunStatus.SUCCEEDED if succeeded else ExecutionRunStatus.FAILED
+        terminal = replace(run, status=status, updated_at=self._clock())
+        self.ledger.create_run(terminal)
         self._append_event(
-            failed_run,
-            event_type=LedgerEventType.FAILED,
+            terminal, event_type=LedgerEventType.COMPLETED if succeeded else LedgerEventType.FAILED,
             payload={
-                "transition": "execution_failed",
+                "transition": "execution_completed" if succeeded else "execution_failed",
                 "worker_job_id": run.worker_job_id,
                 "adapter": run.adapter,
-                "failure_class": exc.__class__.__name__,
-                "error": str(exc),
+                **details,
             },
-            created_at=failed_run.updated_at,
+            created_at=terminal.updated_at,
         )
-        return failed_run
+        return terminal
 
     def _record_sandbox_create_failure(self, run: ExecutionRun, sandbox_result: dict[str, Any]) -> ExecutionRun:
-        failed_run = replace(run, status=ExecutionRunStatus.FAILED, updated_at=self._clock())
-        self.ledger.create_run(failed_run)
         reason = str(sandbox_result.get("reason", "sandbox_create_failed"))
         error = str(sandbox_result.get("error", ""))
         summary = f"Sandbox creation failed: {reason}"
-        if error:
-            summary = f"{summary}: {error}"
-        self._append_event(
-            failed_run,
-            event_type=LedgerEventType.FAILED,
-            payload={
-                "transition": "execution_failed",
-                "worker_job_id": run.worker_job_id,
-                "adapter": run.adapter,
-                "worker_status": "not_started",
-                "summary": summary,
-                "failure_class": "sandbox_create_failed",
-                "sandbox_reason": reason,
-                "sandbox_error": error,
-            },
-            created_at=failed_run.updated_at,
+        return self._record_terminal_transition(
+            run, worker_status="not_started", summary=f"{summary}: {error}" if error else summary,
+            failure_class="sandbox_create_failed", sandbox_reason=reason, sandbox_error=error,
         )
-        return failed_run
 
-    def _record_worker_success(self, run: ExecutionRun, worker_result: dict[str, Any]) -> ExecutionRun:
-        completed_run = replace(run, status=ExecutionRunStatus.SUCCEEDED, updated_at=self._clock())
-        self.ledger.create_run(completed_run)
-        self._append_event(
-            completed_run,
-            event_type=LedgerEventType.COMPLETED,
-            payload={
-                "transition": "execution_completed",
-                "worker_job_id": run.worker_job_id,
-                "adapter": run.adapter,
-                "worker_status": worker_result.get("status"),
-                "summary": worker_result.get("summary", ""),
-                "result_path": worker_result.get("result_path", ""),
-            },
-            created_at=completed_run.updated_at,
+    def _record_worker_result(self, run: ExecutionRun, result: dict[str, Any], *, succeeded: bool) -> ExecutionRun:
+        details = ({"result_path": result.get("result_path", "")} if succeeded
+                   else {"failure_class": result.get("failure_class", "worker_failed")})
+        return self._record_terminal_transition(
+            run, succeeded=succeeded, worker_status=result.get("status"), summary=result.get("summary", ""), **details,
         )
-        return completed_run
-
-    def _record_worker_failure(self, run: ExecutionRun, worker_result: dict[str, Any]) -> ExecutionRun:
-        failed_run = replace(run, status=ExecutionRunStatus.FAILED, updated_at=self._clock())
-        self.ledger.create_run(failed_run)
-        self._append_event(
-            failed_run,
-            event_type=LedgerEventType.FAILED,
-            payload={
-                "transition": "execution_failed",
-                "worker_job_id": run.worker_job_id,
-                "adapter": run.adapter,
-                "worker_status": worker_result.get("status"),
-                "summary": worker_result.get("summary", ""),
-                "failure_class": worker_result.get("failure_class", "worker_failed"),
-            },
-            created_at=failed_run.updated_at,
-        )
-        return failed_run
 
     def _create_sandbox_context(self, run: ExecutionRun) -> dict[str, Any]:
         inference = _sandbox_claim_inference(run, self.project_root, self.worker_store)
@@ -479,45 +423,28 @@ class ExecutionOrchestrator:
             mode=self._sandbox_mode_for_execution(),
         )
 
-    def _destroy_sandbox(self, execution_id: str) -> None:
+    def _finish_sandbox(self, execution_id: str, *, retain: bool) -> None:
         try:
-            self._sandbox_service().destroy_sandbox(execution_id)
+            sandbox = self._sandbox_service()
+            if retain:
+                sandbox.retain_sandbox(execution_id, reason="pr_pending")
+            else:
+                sandbox.destroy_sandbox(execution_id)
         except Exception as exc:
             run = self.ledger.read_run(execution_id)
             if run is None:
                 return
+            reason = "sandbox_retain_failed" if retain else "sandbox_destroy_failed"
             self._append_event(
                 run,
                 event_type=LedgerEventType.STATUS_CHANGED,
                 payload={
-                    "transition": "sandbox_destroy_failed",
+                    "transition": reason,
                     "source": "sandbox",
                     "schema_version": SANDBOX_SCHEMA_VERSION,
                     "execution_id": execution_id,
                     "status": "failed",
-                    "reason": "sandbox_destroy_failed",
-                    "error": str(exc),
-                },
-                created_at=self._clock(),
-            )
-
-    def _retain_sandbox(self, execution_id: str) -> None:
-        try:
-            self._sandbox_service().retain_sandbox(execution_id, reason="pr_pending")
-        except Exception as exc:
-            run = self.ledger.read_run(execution_id)
-            if run is None:
-                return
-            self._append_event(
-                run,
-                event_type=LedgerEventType.STATUS_CHANGED,
-                payload={
-                    "transition": "sandbox_retain_failed",
-                    "source": "sandbox",
-                    "schema_version": SANDBOX_SCHEMA_VERSION,
-                    "execution_id": execution_id,
-                    "status": "failed",
-                    "reason": "sandbox_retain_failed",
+                    "reason": reason,
                     "error": str(exc),
                 },
                 created_at=self._clock(),

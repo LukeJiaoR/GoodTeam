@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import MutableMapping
 
+from goodteam_os.execution.sandbox_policy import within
 from goodteam_os.execution.models import RuntimePolicy
 from goodteam_os.execution.runtime_policy import classify_worker_backend
 from goodteam_os.smoke import build_smoke_project_registry, run_smoke_suite
@@ -222,7 +223,7 @@ def _configure_isolated_env(
         env["GOODTEAM_CONTENTOPS_ROOT"] = updates["GOODTEAM_CONTENTOPS_ROOT"]
     else:
         warnings.append("GOODTEAM_CONTENTOPS_ROOT was explicitly provided; contentops target may be outside output root.")
-    if "GOODTEAM_SELF_WORKTREE_ROOT" not in env and _is_inside(workspace, repo_root):
+    if "GOODTEAM_SELF_WORKTREE_ROOT" not in env and within(workspace, repo_root):
         external = Path(os.getenv("TMPDIR", "/tmp")) / "goodteam-full-smoke-worktrees" / output_root.name / "goodteam-self"
         updates["GOODTEAM_SELF_WORKTREE_ROOT"] = str(external)
         env["GOODTEAM_SELF_WORKTREE_ROOT"] = updates["GOODTEAM_SELF_WORKTREE_ROOT"]
@@ -391,7 +392,7 @@ def _write_coverage_matrix(path: Path, summary: dict[str, object]) -> None:
         target = str(summary.get("target_roots", {}).get(suite, ""))
         if not target:
             location = "NOT AVAILABLE"
-        elif _is_inside(Path(target), Path(str(summary["output_root"]))):
+        elif within(Path(target), Path(str(summary["output_root"]))):
             location = "WITHIN OUTPUT ROOT"
         else:
             location = "OUTSIDE OUTPUT ROOT"
@@ -472,14 +473,6 @@ def _write_markdown_report(path: Path, summary: dict[str, object]) -> None:
     else:
         lines.append("- None")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def _is_inside(path: Path, root: Path) -> bool:
-    try:
-        path.resolve().relative_to(root.resolve())
-        return True
-    except ValueError:
-        return False
 
 
 if __name__ == "__main__":

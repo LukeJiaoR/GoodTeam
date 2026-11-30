@@ -1,6 +1,6 @@
 """[INPUT]: 执行账本、Worker 结果、GitHub 客户端及 PR 绑定存储。
 [OUTPUT]: PullRequestBindingService 创建或复用 PR，并同步评审和合并事件。
-[POS]: 将已完成的执行记录绑定到 GitHub PR。
+[POS]: 将已完成的执行记录绑定到 GitHub PR，复用账本事件编号。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 
@@ -20,7 +20,6 @@ from goodteam_os.execution.models import (
     ExecutionRun,
     ExecutionRunStatus,
     GitHubBinding,
-    LedgerEvent,
     LedgerEventType,
 )
 from goodteam_os.workers import WorkerJobStore
@@ -115,9 +114,6 @@ class PullRequestBindingService:
             return {"merged": False, "recorded": False}
 
         merge_key = _merge_key(pr)
-        if self._has_event(run.execution_id, transition="merge_completed", key=merge_key):
-            return {"merged": True, "recorded": False}
-
         payload = {
             "transition": "merge_completed",
             "repo": binding.repo,
@@ -131,19 +127,20 @@ class PullRequestBindingService:
             "merged_by": _actor_login(pr.get("merged_by")),
             "github_id": merge_key,
         }
-        self.ledger.create_run(
-            replace(run, pr_number=binding.pr_number, branch_name=binding.branch_name)
-        )
-        self.ledger.append_event(
-            _ledger_event(
-                self.ledger,
-                run,
-                event_type=LedgerEventType.COMPLETED,
-                actor=ExecutionActor.GITHUB,
-                payload=payload,
-                created_at=self._clock(),
+        with self.ledger.event_lock(execution_id):
+            # Save the binding before publishing the merge observation. A retry
+            # after an interrupted write can still complete the event.
+            if any(event.payload.get("transition") == "merge_completed" and event.payload.get("github_id") == merge_key
+                   for event in self.ledger.read_events(execution_id)):
+                return {"merged": True, "recorded": False}
+            current = self.ledger.read_run(execution_id)
+            if current is None:
+                raise ValueError(f"Execution run not found: {execution_id}")
+            self.ledger.create_run(replace(current, pr_number=binding.pr_number, branch_name=binding.branch_name))
+            self.ledger.record_event(
+                execution_id, current.task_id, event_type=LedgerEventType.COMPLETED, actor=ExecutionActor.GITHUB,
+                payload=payload, created_at=self._clock(),
             )
-        )
         return {"merged": True, "recorded": True}
 
     def _completed_run(self, execution_id: str) -> ExecutionRun:
@@ -263,15 +260,9 @@ class PullRequestBindingService:
         if commit_sha:
             payload["commit_sha"] = commit_sha
 
-        self.ledger.append_event(
-            _ledger_event(
-                self.ledger,
-                run,
-                event_type=LedgerEventType.PR_OPENED,
-                actor=ExecutionActor.GITHUB,
-                payload=payload,
-                created_at=self._clock(),
-            )
+        self.ledger.record_event(
+            run.execution_id, run.task_id, event_type=LedgerEventType.PR_OPENED, actor=ExecutionActor.GITHUB,
+            payload=payload, created_at=self._clock(), match_fields=("transition", "repo", "pr_number"),
         )
 
     def _run_and_pr_binding(self, execution_id: str) -> tuple[ExecutionRun, GitHubBinding]:
@@ -292,54 +283,14 @@ class PullRequestBindingService:
         source: str,
     ) -> bool:
         github_id = f"{source}:{_string_or_empty(item.get('id'))}"
-        if github_id == f"{source}:" or self._has_event(
-            run.execution_id,
-            transition=_review_transition(source),
-            key=github_id,
-        ):
+        if github_id == f"{source}:":
             return False
-
         payload = _review_payload(run, binding, item, source=source, github_id=github_id)
-        self.ledger.append_event(
-            _ledger_event(
-                self.ledger,
-                run,
-                event_type=LedgerEventType.REVIEW_RECORDED,
-                actor=ExecutionActor.GITHUB,
-                payload=payload,
-                created_at=self._clock(),
-            )
+        _, recorded = self.ledger.record_event(
+            run.execution_id, run.task_id, event_type=LedgerEventType.REVIEW_RECORDED, actor=ExecutionActor.GITHUB,
+            payload=payload, created_at=self._clock(), match_fields=("transition", "github_id"),
         )
-        return True
-
-    def _has_event(self, execution_id: str, *, transition: str, key: str) -> bool:
-        return any(
-            event.payload.get("transition") == transition
-            and event.payload.get("github_id") == key
-            for event in self.ledger.read_events(execution_id)
-        )
-
-
-def _ledger_event(
-    ledger: ExecutionLedger,
-    run: ExecutionRun,
-    *,
-    event_type: LedgerEventType,
-    actor: ExecutionActor,
-    payload: dict[str, Any],
-    created_at: str,
-) -> LedgerEvent:
-    event_number = len(ledger.read_events(run.execution_id)) + 1
-    transition = str(payload.get("transition", event_type.value))
-    return LedgerEvent(
-        event_id=f"{run.execution_id}:{event_number:04d}:{event_type.value}:{transition}",
-        execution_id=run.execution_id,
-        task_id=run.task_id,
-        event_type=event_type,
-        actor=actor,
-        payload=payload,
-        created_at=created_at,
-    )
+        return recorded
 
 
 def _summary_path(execution_id: str) -> str:

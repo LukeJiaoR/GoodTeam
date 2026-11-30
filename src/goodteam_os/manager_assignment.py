@@ -3,10 +3,10 @@
 Called under the conversation operation lock. A model can select a capability
 and queue an exact user request, never confirm spending or grant itself scope.
 """
-from datetime import UTC, datetime
 from hashlib import sha256
 
-from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
+from goodteam_os.assistant_queue import project_task_proposal
+from goodteam_os.tasks import LocalTaskStore
 
 
 def queue_assignment(service, *, store, root, message_id, sources, action):
@@ -82,13 +82,11 @@ def queue_assignment(service, *, store, root, message_id, sources, action):
             or task["acceptance_criteria"] != action["acceptance_criteria"]):
         raise ValueError("Assignment retry differs from its original task input.")
     action = {**action, "dependencies": dependencies}
-    proposal = {"id": proposal_id, "exact_request": text, "revision": 1,
-        "source_message_ids": [item["message_id"] for item in sources],
-        "source_event_id": "reply:" + message_id, "status": "queued", "confirmed": False,
-        "run_id": "", "created_at": datetime.now(UTC).isoformat(), "project_task_id": task["id"],
-        "project_task_digest": task_evidence_digest(task), "source": "manager_conversation",
-        "web_search": task.get("web_search"),
-        "assignment": {key: action[key] for key in ("role", "execution_policy", "write_domains", "acceptance_criteria", "delegation", "dependencies") if key in action}}
+    proposal = project_task_proposal(task, proposal_id=proposal_id, text=text, source="manager_conversation",
+                                     source_message_ids=[item["message_id"] for item in sources])
+    proposal.update(source_event_id="reply:" + message_id, web_search=task.get("web_search"),
+                    assignment={key: action[key] for key in ("role", "execution_policy", "write_domains",
+                                "acceptance_criteria", "delegation", "dependencies") if key in action})
 
     def append(session):
         queue = session.setdefault("queued_task_proposals", [])

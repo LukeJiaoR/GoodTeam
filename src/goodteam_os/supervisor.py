@@ -1,4 +1,4 @@
-"""[INPUT]: Web 服务和 Telegram 配置。
+"""[INPUT]: Web 服务工作区、监听地址和前端构建目录。
 [OUTPUT]: 监督已配置的子进程及其心跳。
 [POS]: 本地服务进程监督。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -15,7 +15,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from goodteam_os.service_timeouts import COMPONENT_STOP_TIMEOUT_SECONDS, WEB_STOP_TIMEOUT_SECONDS
 
@@ -184,52 +184,31 @@ def _component_specs(
     frontend_dist: Path,
     state_dir: Path,
 ) -> list[Component]:
-
     runtime = state_dir / "runtime"
     runtime.mkdir(parents=True, exist_ok=True)
-
-    def component(name: str, args: list[str]) -> Component:
-        token = secrets.token_urlsafe(18)
-        heartbeat_token = secrets.token_urlsafe(18)
-        ready = runtime / f"{name}.ready"
-        heartbeat = runtime / f"{name}.heartbeat.json"
-        return Component(
-            name=name,
-            command=[
-                sys.executable,
-                "-m",
-                "goodteam_os.cli",
-                *args,
-                "--ready-file",
-                str(ready),
-                f"--ready-token={token}",
-                "--heartbeat-file",
-                str(heartbeat),
-                f"--heartbeat-token={heartbeat_token}",
-            ],
-            ready_path=ready,
-            ready_token=token,
-            heartbeat_path=heartbeat,
-            heartbeat_token=heartbeat_token,
-        )
-
-    components = [
-        component(
-            "web",
-            [
-                "serve",
-                "--workspace",
-                str(workspace),
-                "--host",
-                host,
-                "--port",
-                str(port),
-                "--frontend-dist",
-                str(frontend_dist),
-            ],
-        ),
-    ]
-    return components
+    ready = runtime / "web.ready"
+    heartbeat = runtime / "web.heartbeat.json"
+    token = secrets.token_urlsafe(18)
+    heartbeat_token = secrets.token_urlsafe(18)
+    web = Component(
+        name="web",
+        command=[
+            sys.executable, "-m", "goodteam_os.cli", "serve",
+            "--workspace", str(workspace),
+            "--host", host,
+            "--port", str(port),
+            "--frontend-dist", str(frontend_dist),
+            "--ready-file", str(ready),
+            f"--ready-token={token}",
+            "--heartbeat-file", str(heartbeat),
+            f"--heartbeat-token={heartbeat_token}",
+        ],
+        ready_path=ready,
+        ready_token=token,
+        heartbeat_path=heartbeat,
+        heartbeat_token=heartbeat_token,
+    )
+    return [web]
 
 
 def _start_component(component: Component, *, state_dir: Path) -> None:
@@ -429,18 +408,3 @@ def _write_projection(
 def _write_ready(path: Path, token: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(token, encoding="utf-8")
-
-
-def _install_component_signal_handlers() -> None:
-    def stop(_signum: int, _frame: object) -> None:
-        raise SystemExit(0)
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-
-
-def _idle_until_signal(*, heartbeat: Callable[[], None] | None = None) -> int:
-    while True:
-        if heartbeat is not None:
-            heartbeat()
-        time.sleep(1.0)

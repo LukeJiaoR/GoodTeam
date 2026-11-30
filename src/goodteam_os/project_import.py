@@ -1,6 +1,6 @@
 """[INPUT]: 项目根目录、项目配置和准备状态。
 [OUTPUT]: 导入结果、工作台地址和项目模式确认。
-[POS]: 注册项目并绑定准备状态。
+[POS]: 注册项目并绑定准备状态，配置与就绪文件共用目录描述符校验。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 from __future__ import annotations
@@ -11,22 +11,29 @@ import logging
 import os
 import secrets
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
 from typing import Iterator
 from urllib.parse import quote
 
+from goodteam_os._project_files import (
+    FileIdentity,
+    descriptor_identity,
+    entry_identity,
+    open_directory_at,
+    unlink_if_descriptor,
+)
 from goodteam_os.project_readiness import ProjectReadinessStore, build_capabilities
 from goodteam_os.projects import build_registered_project_config, load_project_target
 from goodteam_os.project_runtime import normalize_project_key
 
 
+_LOG = logging.getLogger(__name__)
 IMPORT_LOCK_NAME = ".project-import.lock"
 _THREAD_LOCKS: dict[str, threading.Lock] = {}
 _THREAD_LOCKS_GUARD = threading.Lock()
-FileIdentity = tuple[int, int]
 
 
 class ProjectImportError(ValueError):
@@ -48,7 +55,7 @@ class _PublishedConfig:
 
     @property
     def identity(self) -> FileIdentity:
-        return _descriptor_identity(self.descriptor)
+        return descriptor_identity(self.descriptor)
 
     def close(self) -> None:
         os.close(self.descriptor)
@@ -103,35 +110,12 @@ def confirm_project_mode(
     workspace = _validate_workspace_isolation(workspace, root)
     key = normalize_project_key(project_key)
     _validate_project_state_destination(workspace, root, key)
-    try:
-        with _workspace_import_lock(workspace) as workspace_fd:
-            readiness_store = ProjectReadinessStore(
-                workspace,
-                workspace_fd=workspace_fd,
-            )
-            try:
-                readiness = readiness_store.confirm_mode(
-                    key,
-                    mode,
-                    readiness_validator=lambda stored: _validate_project_readiness_binding(
-                        stored,
-                        project_key=key,
-                        root=root,
-                    ),
-                )
-                readiness_store._verify_anchored_write(key)
-                readiness_store._commit_anchored_write(key)
-                return readiness
-            except BaseException:
-                try:
-                    readiness_store._rollback_anchored_write(key)
-                except OSError:
-                    pass
-                raise
-    except OSError as exc:
-        if exc.errno not in {errno.ELOOP, errno.ENOTDIR}:
-            raise
-        raise _workspace_not_isolated_error(workspace, root) from exc
+    with _readiness_write(workspace, root, key) as store:
+        return store.confirm_mode(
+            key,
+            mode,
+            readiness_validator=lambda stored: _validate_project_readiness_binding(stored, project_key=key, root=root),
+        )
 
 
 def mutate_project_readiness(
@@ -147,32 +131,12 @@ def mutate_project_readiness(
     workspace = _validate_workspace_isolation(workspace, root)
     key = normalize_project_key(project_key)
     _validate_project_state_destination(workspace, root, key)
-    try:
-        with _workspace_import_lock(workspace) as workspace_fd:
-            readiness_store = ProjectReadinessStore(workspace, workspace_fd=workspace_fd)
-            try:
-                readiness = readiness_store.mutate(
-                    key,
-                    transform,
-                    readiness_validator=lambda stored: _validate_project_readiness_binding(
-                        stored,
-                        project_key=key,
-                        root=root,
-                    ),
-                )
-                readiness_store._verify_anchored_write(key)
-                readiness_store._commit_anchored_write(key)
-                return readiness
-            except BaseException:
-                try:
-                    readiness_store._rollback_anchored_write(key)
-                except OSError:
-                    pass
-                raise
-    except OSError as exc:
-        if exc.errno not in {errno.ELOOP, errno.ENOTDIR}:
-            raise
-        raise _workspace_not_isolated_error(workspace, root) from exc
+    with _readiness_write(workspace, root, key) as store:
+        return store.mutate(
+            key,
+            transform,
+            readiness_validator=lambda stored: _validate_project_readiness_binding(stored, project_key=key, root=root),
+        )
 
 
 def mutate_project_readiness_root_failure(
@@ -209,23 +173,22 @@ def mutate_project_readiness_root_failure(
                 details={"project_key": key},
             )
 
+    with _readiness_write(workspace, root, key) as store:
+        return store.mutate(key, transform, readiness_validator=validate_failure_binding)
+
+
+@contextmanager
+def _readiness_write(workspace: Path, root: Path, key: str) -> Iterator[ProjectReadinessStore]:
     try:
         with _workspace_import_lock(workspace) as workspace_fd:
-            readiness_store = ProjectReadinessStore(workspace, workspace_fd=workspace_fd)
+            store = ProjectReadinessStore(workspace, workspace_fd=workspace_fd)
             try:
-                readiness = readiness_store.mutate(
-                    key,
-                    transform,
-                    readiness_validator=validate_failure_binding,
-                )
-                readiness_store._verify_anchored_write(key)
-                readiness_store._commit_anchored_write(key)
-                return readiness
+                yield store
+                store._verify_anchored_write(key)
+                store._commit_anchored_write(key)
             except BaseException:
-                try:
-                    readiness_store._rollback_anchored_write(key)
-                except OSError:
-                    pass
+                with suppress(OSError):
+                    store._rollback_anchored_write(key)
                 raise
     except OSError as exc:
         if exc.errno not in {errno.ELOOP, errno.ENOTDIR}:
@@ -262,41 +225,6 @@ def read_bound_project_readiness(
         raise _workspace_not_isolated_error(workspace, root) from exc
 
 
-def _verify_workspace_identity(workspace: Path, workspace_fd: int) -> None:
-    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
-    current_fd = os.open(workspace, flags)
-    try:
-        if _descriptor_identity(current_fd) != _descriptor_identity(workspace_fd):
-            raise OSError(errno.ENOTDIR, "GoodTeam workspace directory changed")
-    finally:
-        os.close(current_fd)
-
-
-def _validate_project_root_identity(
-    readiness: dict[str, object],
-    root: Path,
-    *,
-    project_key: str,
-) -> None:
-    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(root, flags)
-    try:
-        current = os.fstat(descriptor)
-    finally:
-        os.close(descriptor)
-    stored = readiness.get("root_identity")
-    if (
-        not isinstance(stored, dict)
-        or stored.get("device") != current.st_dev
-        or stored.get("inode") != current.st_ino
-    ):
-        raise ProjectImportError(
-            "project_readiness_mismatch",
-            "Project readiness root identity does not match the requested project.",
-            details={"project_key": project_key},
-        )
-
-
 def _validate_project_readiness_binding(
     readiness: dict[str, object],
     *,
@@ -331,7 +259,7 @@ def _import_project_locked(
     default_worker_mode: str,
 ) -> dict[str, object]:
     projects_dir = workspace / "projects"
-    projects_fd = _open_directory_at(workspace_fd, "projects", create=False)
+    projects_fd = open_directory_at(workspace_fd, "projects", create=False)
     try:
         registered = _load_registered_projects(
             list(existing_configs or []),
@@ -363,7 +291,7 @@ def _import_project_locked(
             _validate_write_destination(workspace, root, config_path)
             _validate_project_state_destination(workspace, root, key)
             if projects_fd is None:
-                projects_fd = _open_directory_at(workspace_fd, "projects", create=True)
+                projects_fd = open_directory_at(workspace_fd, "projects", create=True)
                 assert projects_fd is not None
             _verify_directory_identity_at(workspace_fd, "projects", projects_fd)
             try:
@@ -444,10 +372,11 @@ def _import_project_locked(
                 except OSError:
                     pass
                 try:
-                    _unlink_if_descriptor(
+                    unlink_if_descriptor(
                         projects_fd,
                         config_path.name,
                         published_config.descriptor,
+                        logger=_LOG,
                     )
                 except OSError:
                     pass
@@ -580,28 +509,13 @@ def _open_absolute_directory(path: Path) -> int:
     descriptor = os.open(path.anchor, flags)
     try:
         for name in path.parts[1:]:
-            child_descriptor = _open_directory_at(descriptor, name, create=True)
+            child_descriptor = open_directory_at(descriptor, name, create=True)
             assert child_descriptor is not None
             os.close(descriptor)
             descriptor = child_descriptor
         return descriptor
     except BaseException:
         os.close(descriptor)
-        raise
-
-
-def _open_directory_at(parent_fd: int, name: str, *, create: bool) -> int | None:
-    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
-    if create:
-        try:
-            os.mkdir(name, mode=0o755, dir_fd=parent_fd)
-        except FileExistsError:
-            pass
-    try:
-        return os.open(name, flags, dir_fd=parent_fd)
-    except FileNotFoundError:
-        if not create:
-            return None
         raise
 
 
@@ -633,7 +547,7 @@ def _publish_config_exclusively(
             temporary.write(content)
             temporary.flush()
             os.fsync(temporary.fileno())
-            owned_identity = _descriptor_identity(owned_descriptor)
+            owned_identity = descriptor_identity(owned_descriptor)
             os.link(
                 temporary_name,
                 destination.name,
@@ -643,7 +557,7 @@ def _publish_config_exclusively(
             )
             destination_linked = True
             try:
-                final_identity = _entry_identity(directory_fd, destination.name)
+                final_identity = entry_identity(directory_fd, destination.name)
             except FileNotFoundError as exc:
                 raise OSError(
                     errno.ENOTDIR,
@@ -659,10 +573,11 @@ def _publish_config_exclusively(
     except BaseException:
         if owned_descriptor is not None and destination_linked:
             try:
-                _unlink_if_descriptor(
+                unlink_if_descriptor(
                     directory_fd,
                     destination.name,
                     owned_descriptor,
+                    logger=_LOG,
                 )
             except OSError:
                 pass
@@ -673,10 +588,11 @@ def _publish_config_exclusively(
                 if owned_descriptor is None:
                     os.unlink(temporary_name, dir_fd=directory_fd)
                 else:
-                    _unlink_if_descriptor(
+                    unlink_if_descriptor(
                         directory_fd,
                         temporary_name,
                         owned_descriptor,
+                        logger=_LOG,
                     )
             except OSError:
                 pass
@@ -694,7 +610,7 @@ def _verify_published_config(
 ) -> None:
     _verify_directory_identity_at(workspace_fd, "projects", projects_fd)
     try:
-        current_identity = _entry_identity(projects_fd, name)
+        current_identity = entry_identity(projects_fd, name)
     except FileNotFoundError as exc:
         raise OSError(errno.ENOTDIR, f"Published config disappeared: {name}") from exc
     if current_identity != published_config.identity:
@@ -702,70 +618,14 @@ def _verify_published_config(
 
 
 def _verify_directory_identity_at(parent_fd: int, name: str, pinned_fd: int) -> None:
-    current_fd = _open_directory_at(parent_fd, name, create=False)
+    current_fd = open_directory_at(parent_fd, name, create=False)
     if current_fd is None:
         raise OSError(errno.ENOTDIR, f"Workspace directory disappeared: {name}")
     try:
-        if _descriptor_identity(current_fd) != _descriptor_identity(pinned_fd):
+        if descriptor_identity(current_fd) != descriptor_identity(pinned_fd):
             raise OSError(errno.ENOTDIR, f"Workspace directory changed: {name}")
     finally:
         os.close(current_fd)
-
-
-def _descriptor_identity(descriptor: int) -> FileIdentity:
-    stat_result = os.fstat(descriptor)
-    return stat_result.st_dev, stat_result.st_ino
-
-
-def _entry_identity(directory_fd: int, name: str) -> FileIdentity:
-    stat_result = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-    return stat_result.st_dev, stat_result.st_ino
-
-
-def _unlink_if_descriptor(
-    directory_fd: int,
-    name: str,
-    expected_descriptor: int,
-) -> None:
-    quarantine_name = f".{name}.{secrets.token_hex(16)}.quarantine"
-    try:
-        os.rename(
-            name,
-            quarantine_name,
-            src_dir_fd=directory_fd,
-            dst_dir_fd=directory_fd,
-        )
-    except FileNotFoundError:
-        return
-    try:
-        quarantined_identity = _entry_identity(directory_fd, quarantine_name)
-    except FileNotFoundError as exc:
-        raise OSError(
-            errno.ENOTDIR,
-            f"Quarantined entry disappeared: {name}",
-        ) from exc
-    if quarantined_identity == _descriptor_identity(expected_descriptor):
-        try:
-            os.unlink(quarantine_name, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pass
-        return
-    try:
-        os.link(
-            quarantine_name,
-            name,
-            src_dir_fd=directory_fd,
-            dst_dir_fd=directory_fd,
-            follow_symlinks=False,
-        )
-    except FileExistsError:
-        pass
-    except OSError:
-        pass
-    logging.getLogger(__name__).warning(
-        "Preserved foreign replacement as %s",
-        quarantine_name,
-    )
 
 
 def _load_registered_projects(

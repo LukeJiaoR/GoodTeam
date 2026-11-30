@@ -1,5 +1,5 @@
 """[INPUT]: 已注册任务锁、Worker 请求与 Skill 版本。
-[OUTPUT]: 不可变 Worker 快照、预检、运行入口与公开方法证据。
+[OUTPUT]: 原子发布的 Worker 快照、预检、运行入口与公开方法证据。
 [POS]: 普通 Role 方法和专用 Reviewer 分别进入各自的运行检查。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -9,8 +9,6 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
-import fcntl
-import json
 import os
 from pathlib import Path
 import re
@@ -18,12 +16,13 @@ from typing import Any
 from uuid import uuid4
 
 from .availability import SkillAvailabilityStore
-from .filesystem import directory, open_lock_file, regular_file, subdirectory, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, replace_file, subdirectory, write_new
 from .library import LOCAL_SCOPE_OWNER, SkillLibraryService
 from .pi_methods import METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, READONLY_CODEX_METHODS, RoleMethodInput
-from .models import SkillConflict, SkillError, SkillScope, canonical_json, content_digest
+from .models import SkillConflict, SkillError, SkillScope, canonical_json, content_digest, decode_stored_object
 from .task_context import task_skill_context, validate_task_skill_context
 from .task_locks import MAX_REGISTRY_BYTES, MAX_RESOURCE_BYTES, REGISTRY_SCHEMA, SNAPSHOT_SCHEMA, TaskSkillIdentity, TaskSkillLockStore
+from .worker_creation_lock import SKILL_JOB_STAGING_PREFIX
 
 WORKER_REQUEST_SCHEMA = "worker_skill_request.v1"
 WORKER_METADATA_LOADER = "goodteam.worker-metadata.v1"
@@ -54,21 +53,8 @@ def _digest(value: object) -> str:
 
 
 def _json(data: bytes) -> dict[str, Any]:
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError("Duplicate key")
-            result[key] = value
-        return result
-    try:
-        result = json.loads(data, object_pairs_hook=pairs)
-        if not isinstance(result, dict):
-            raise ValueError("Expected object")
-        _digest(result)
-        return result
-    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
-        raise SkillError("worker_skill_input_invalid", "Persisted Worker Skill input is invalid.") from exc
+    return decode_stored_object(data, _digest, code="worker_skill_input_invalid",
+                                message="Persisted Worker Skill input is invalid.")
 
 
 def _services(store):
@@ -93,13 +79,8 @@ def _request_lock(operator: Path, job_id: str):
     if SKILL_JOB_RE.fullmatch(job_id) is None:
         raise SkillError("worker_skill_identity_invalid", "Worker Skill jobs require a registered stable identity.")
     with directory(operator / "skills" / "worker-requests", create=True) as fd:
-        lock = open_lock_file(fd, job_id + ".lock")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with exclusive_file_lock(fd, job_id + ".lock"):
             yield fd
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            os.close(lock)
 
 
 def _job_id(root: Path, scope, command_key: object) -> str:
@@ -268,17 +249,10 @@ def _read_publication(fd: int, job_id: str, expected: dict[str, Any]) -> bool:
 
 
 def _publish_receipt(fd: int, job_id: str, expected: dict[str, Any]) -> None:
-    if not _read_publication(fd, job_id, expected):
-        name = ".publish-" + uuid4().hex
-        try:
-            write_new(fd, name, _publication_bytes(job_id, expected))
-            os.rename(name, job_id + ".published.json", src_dir_fd=fd, dst_dir_fd=fd)
-        finally:
-            try:
-                os.unlink(name, dir_fd=fd)
-            except FileNotFoundError:
-                pass
-    os.fsync(fd)
+    if _read_publication(fd, job_id, expected):
+        os.fsync(fd)
+    else:
+        replace_file(fd, job_id + ".published.json", _publication_bytes(job_id, expected))
 
 
 def _publish_job(root: Path, job_id: str, expected: dict[str, Any], snapshot: dict[str, Any],
@@ -308,7 +282,7 @@ def _publish_job(root: Path, job_id: str, expected: dict[str, Any], snapshot: di
                 raise SkillError("worker_skill_input_missing", "A published Skill job has missing immutable inputs.") from None
             if published:
                 raise SkillError("worker_skill_input_missing", "A published Skill job was lost; history cannot be reset to a new job.")
-        temporary = ".skill-prepare-" + uuid4().hex
+        temporary = SKILL_JOB_STAGING_PREFIX + uuid4().hex
         os.mkdir(temporary, mode=0o700, dir_fd=jobs)
         written = []
         try:
@@ -454,16 +428,7 @@ def original_worker_request(store, *, command_key: str, context: dict[str, Any])
 
 
 def _write_status(fd: int, payload: dict[str, Any]) -> None:
-    name = ".skill-status-" + uuid4().hex
-    try:
-        write_new(fd, name, canonical_json(payload).encode("utf-8"))
-        os.replace(name, "status.json", src_dir_fd=fd, dst_dir_fd=fd)
-        os.fsync(fd)
-    finally:
-        try:
-            os.unlink(name, dir_fd=fd)
-        except FileNotFoundError:
-            pass
+    replace_file(fd, "status.json", canonical_json(payload).encode("utf-8"))
 
 
 def run_skill_worker_job(store, job_id: str, *, sandbox_context=None) -> dict[str, Any]:

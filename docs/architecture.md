@@ -5,6 +5,9 @@ Projects imports a repository and records its readiness. Work owns the Task
 Assistant conversation, draft and queue. Team configures project Roles and
 Workers. Knowledge shows repository understanding and project memory.
 
+The [project iteration UML](project-iteration-uml.md) traces record ownership,
+delivery and recovery from a confirmed task to the next Manager selection.
+
 ```mermaid
 flowchart LR
     P[Project import] --> C[Task Assistant]

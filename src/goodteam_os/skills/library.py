@@ -6,7 +6,6 @@ publishes only those captured bytes; it never reopens the source directory.
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -18,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .filesystem import directory, open_lock_file
+from .filesystem import directory, exclusive_file_lock
 from .models import SkillConflict, SkillError, SkillScope, SkillSource, bounded_text, canonical_json
 from .package import SkillPackage, capture_package, package_from_files
 from .store import SkillStore
@@ -141,13 +140,8 @@ class SkillLibraryService:
     def _proposal_lock(self, proposal_id: str):
         proposal_id = _safe_proposal_id(proposal_id)
         with directory(self.proposals) as fd:
-            descriptor = open_lock_file(fd, f".{proposal_id}.lock")
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            with exclusive_file_lock(fd, f".{proposal_id}.lock"):
                 yield
-            finally:
-                fcntl.flock(descriptor, fcntl.LOCK_UN)
-                os.close(descriptor)
 
     def _load_proposal(self, proposal_id: str) -> dict[str, Any]:
         path = self._proposal_path(proposal_id) / "proposal.json"

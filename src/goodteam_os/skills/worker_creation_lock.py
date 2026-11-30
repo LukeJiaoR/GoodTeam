@@ -7,18 +7,23 @@ creation concurrency boundary; protected Skill registries remain authoritative.
 from __future__ import annotations
 
 from contextlib import contextmanager
-import fcntl
 from functools import wraps
 import hashlib
-import os
 from pathlib import Path
 import threading
+from collections.abc import Iterator
 
-from .filesystem import directory, open_lock_file
+from .filesystem import directory, exclusive_file_lock
 
 _GUARD = threading.Lock()
 _LOCKS: dict[str, threading.RLock] = {}
 _HELD = threading.local()
+SKILL_JOB_STAGING_PREFIX = ".skill-prepare-"
+
+
+def published_job_paths(jobs: Path) -> Iterator[Path]:
+    """The Skill publisher renames its staging directory before a job can start."""
+    return (path for path in jobs.iterdir() if not path.name.startswith(SKILL_JOB_STAGING_PREFIX))
 
 
 @contextmanager
@@ -34,17 +39,12 @@ def _creation_lock(root: Path, key: str):
             yield
             return
         with directory(location, create=True) as fd:
-            descriptor = open_lock_file(fd, digest + ".lock")
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            with exclusive_file_lock(fd, digest + ".lock"):
                 _HELD.keys = held | {identity}
                 try:
                     yield
                 finally:
                     _HELD.keys = held
-            finally:
-                fcntl.flock(descriptor, fcntl.LOCK_UN)
-                os.close(descriptor)
 
 
 def serialized_worker_creation(function):

@@ -15,6 +15,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Callable
 
+from goodteam_os.execution.sandbox_policy import within
 from goodteam_os.tasks import LocalTaskStore
 from goodteam_os.web import ProjectApiError, start_planning_batch
 
@@ -528,18 +529,10 @@ def _default_self_worktree_root(workspace: Path, repo_root: Path) -> Path:
     if explicit:
         return Path(explicit)
     candidate = workspace / "smoke-worktrees" / "goodteam-self"
-    if _is_inside(candidate, repo_root):
+    if within(candidate, repo_root):
         digest = sha256(str(workspace.resolve()).encode("utf-8")).hexdigest()[:12]
         return Path(tempfile.gettempdir()) / "goodteam-smoke-worktrees" / digest / "goodteam-self"
     return candidate
-
-
-def _is_inside(path: Path, root: Path) -> bool:
-    try:
-        path.resolve().relative_to(root.resolve())
-        return True
-    except ValueError:
-        return False
 
 
 def _contentops_verification_commands(contentops_root: Path, python_command: str) -> list[dict[str, str]]:

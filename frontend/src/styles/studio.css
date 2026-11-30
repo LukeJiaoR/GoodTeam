@@ -191,7 +191,6 @@
 }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace { grid-template-areas: 'center outcomes'; grid-template-columns: minmax(0,1fr) 20rem; gap: 24px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace[data-evidence-collapsed=true] { grid-template-columns: minmax(0,1fr); grid-template-areas: 'center'; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-task-sidebar { border-right: 0; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-task-navigation { padding: 12px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-task-navigation__heading { padding: 0 10px; font-size: var(--studio-text-small); font-weight: 500; color: var(--product-text-muted); }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-task-navigation button:not(.product-button) { padding: 12px; border-radius: 12px; font-size: var(--studio-text-control); }
@@ -216,7 +215,6 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace:not(.team-workspace--composing) .conversation-entry-context { min-height: 1.5rem; max-height: 8rem; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-actor-list { padding: 10px 14px 14px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-actor-list > li { background: var(--product-bg); border: 0; border-radius: 18px; padding: 12px; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-outcome-list > li { background: var(--product-bg); border: 0; border-radius: 15px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-pane--outcomes .team-pane__header { padding: 16px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-pane__eyebrow { font-size: var(--studio-text-small); }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-pane--outcomes[hidden] { display: none; }
@@ -271,19 +269,11 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event:not(.team-manager-event--system) { margin-block: .75rem; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event > .team-avatar { display: none; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-system-chip__text { flex: 1; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-manager-system-chip__dot { background: var(--work-text-muted); width: 4px; height: 4px; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-manager-heading > .team-avatar { display: none; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-assistant-settings { border-color: transparent; background: transparent; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-conversation-scope { border-bottom: 0; color: var(--work-text-muted); font-size: var(--chat-meta); }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; min-width: 0; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row [data-send-icon="true"] { width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row .project-composer-modes { flex-wrap: wrap; gap: 0; }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools .team-change-context { border: 0; padding: 0; margin: 0; }
-.product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools .team-change-context > button { width: 44px; height: 44px; min-height: 44px; margin: 0; padding: 0; border: 0; background: transparent; color: var(--work-text-muted); }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-change-context-help { position: relative; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-change-context-help > summary { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; list-style: none; color: var(--work-text-muted); border-radius: 50%; cursor: pointer; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-change-context-help > summary::-webkit-details-marker { display: none; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-change-context-help__body { position: absolute; z-index: 10; bottom: calc(100% + 8px); inset-inline-start: -7rem; width: min(18rem, 65vw); max-height: 12rem; overflow: auto; padding: 1rem; background: var(--work-surface); border: 1px solid var(--work-border); border-radius: 12px; box-shadow: var(--product-shadow); font-size: var(--chat-control); }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details { position: relative; margin-inline-start: auto; color: var(--work-text-muted); font-size: var(--chat-meta); }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details > summary { display: flex; align-items: center; justify-content: center; width: 32px; height: 28px; border-radius: 6px; list-style: none; cursor: pointer; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-message-details > summary::-webkit-details-marker { display: none; }
@@ -328,8 +318,7 @@
   .product-shell.product-shell--studio .knowledge-view-switcher { width: 100%; }
   .product-shell.product-shell--studio .knowledge-view-switcher button { flex: 1; min-width: 0; padding-inline: 8px; font-size: var(--studio-text-small); }
   .product-shell--studio .work-workspace-shell[data-workspace] .product-work-page { width: calc(100% - 24px); height: auto; min-height: 0; padding-top: 14px; }
-  .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace,
-  .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace.team-workspace--composing { display: flex; flex-direction: column; }
+  .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace { display: flex; flex-direction: column; }
   .product-shell--studio .work-workspace-shell[data-workspace] .team-pane { border-radius: 16px; }
   .product-shell--studio .work-workspace-shell[data-workspace] .team-pane--execution { max-height: none; }
   .product-shell--studio .work-workspace-shell[data-workspace] .team-pane--manager { border-radius: 0; }

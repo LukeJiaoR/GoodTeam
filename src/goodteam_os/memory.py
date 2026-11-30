@@ -113,6 +113,12 @@ def default_embedder():
     return embed
 
 
+def read_project_text(path: Path) -> tuple[str, str]:
+    """Return the text and digest of the same bytes, preserving read_text's newline handling."""
+    data = path.read_bytes()
+    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"), hashlib.sha256(data).hexdigest()
+
+
 class ProjectMemoryStore:
     def __init__(self, project_root: Path):
         self.project_root = project_root
@@ -120,45 +126,15 @@ class ProjectMemoryStore:
     def memory_path(self, project_key: str = "") -> Path:
         return self.project_root / ".goodteam" / "memory" / "project-memory.md"
 
-    def ensure_project_memory(self, project_key: str, project_name: str = "") -> Path:
-        path = self.memory_path(project_key)
-        if path.is_file():
-            return path
-        name = project_name.strip() or project_key
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            f"""# Project Memory: {name}
-
-## Long-Term Memory
-
-- Stable product, architecture, ownership, deployment, and workflow facts live here.
-
-## Mid-Term Memory
-
-- Active initiatives, decisions in progress, unresolved risks, and current team conventions live here.
-
-## Near-Term Memory
-
-- Current run goals, recent handoffs, next actions, and reviewer feedback live here.
-
-## Update Rules
-
-- Keep secrets out of memory.
-- Prefer durable facts with source references.
-- Move repeated near-term facts into mid-term or long-term sections when they stabilize.
-""",
-            encoding="utf-8",
-        )
-        return path
-
     def read_project_memory(self, project_key: str) -> dict[str, str]:
         path = self.memory_path(project_key)
         if not path.is_file():
             return {"path": str(path), "content": "", "summary": ""}
-        content = path.read_text(encoding="utf-8")
+        content, digest = read_project_text(path)
         return {
             "path": str(path),
             "content": content,
+            "source_sha256": digest,
             "summary": summarize_markdown(content),
         }
 
@@ -215,20 +191,6 @@ class RoleMemoryStore:
                 ).encode("utf-8"),
             )
         return paths
-
-    def ensure_all_role_memories(
-        self,
-        roles: list[dict[str, str]],
-        project_name: str = "",
-    ) -> dict[str, dict[str, Path]]:
-        return {
-            str(role["key"]): self.ensure_role_memory(
-                role_key=str(role["key"]),
-                role_name=str(role.get("name", role["key"])),
-                project_name=project_name,
-            )
-            for role in roles
-        }
 
     def _empty_role_memory(self, role_key: str) -> dict[str, object]:
         return {
@@ -877,10 +839,6 @@ Role: `{role_key}`
 - Move stable facts upward from short-term to mid-term or long-term when they stop being temporary.
 """
 
-    @serialized_role
-    def _append_event_to_memory(self, role_key: str, event: dict[str, str]) -> None:
-        self._repair_memory_projection(role_key, [event])
-
     def _repair_memory_projection(self, role_key: str, events: list[dict[str, str]]) -> None:
         # Batch replay once per horizon, rather than rewrite the entire markdown
         # for every WAL event. The lock is owned by append/rebuild callers.
@@ -1039,10 +997,6 @@ Role: `{role_key}`
 
     def _read_events(self, role_key: str) -> list[dict[str, str]]:
         return self._wal_snapshot(role_key)[0]
-
-    def _wal_integrity(self, role_key: str, *, events=None) -> tuple[int, str]:
-        snapshot, digest, _ = self._wal_snapshot(role_key)
-        return len(snapshot), digest
 
     def _projection_matches_wal(self, role_key: str, index: dict[str, object]) -> bool:
         events, digest, _ = self._wal_snapshot(role_key)

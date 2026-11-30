@@ -1,6 +1,6 @@
 """[INPUT]: 本机或 PostgreSQL 项目注册表与项目配置路径。
 [OUTPUT]: 项目注册、发现与可恢复的移除记录。
-[POS]: 为配置发现与重新导入保存同一份项目登记。
+[POS]: 按配置路径或项目键更新同一份登记，供配置发现与重新导入使用。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 from __future__ import annotations
@@ -109,47 +109,23 @@ class ProjectRegistry:
 
         with _REGISTRY_LOCK, state_documents.document_lock(self.registry_path):
             data = self._read_data()
-            projects = list(data.get("projects", []))
-            updated = False
             now_iso = datetime.now(UTC).isoformat()
-
-            for entry in projects:
-                if not isinstance(entry, dict):
-                    continue
-                entry_config = str(entry.get("config_path", "")).strip()
-                entry_key = str(entry.get("key", "")).strip()
-                match = False
-                if entry_config and Path(entry_config).expanduser().resolve() == resolved_config:
-                    match = True
-                elif project_key and entry_key == project_key:
-                    match = True
-
-                if match:
-                    if project_key:
-                        entry["key"] = project_key
-                    entry["config_path"] = str(resolved_config)
-                    if resolved_root:
-                        entry["root"] = str(resolved_root)
-                    if resolved_state:
-                        entry["state_path"] = str(resolved_state)
-                    entry["updated_at"] = now_iso
-                    updated = True
+            for entry in data["projects"]:
+                path = Path(entry["config_path"].strip()).expanduser().resolve()
+                if path == resolved_config or (project_key and entry.get("key", "").strip() == project_key):
                     break
+            else:
+                entry = {"key": project_key}
+                data["projects"].append(entry)
 
-            if not updated:
-                new_entry: dict[str, Any] = {
-                    "key": project_key,
-                    "config_path": str(resolved_config),
-                    "updated_at": now_iso,
-                }
-                if resolved_root:
-                    new_entry["root"] = str(resolved_root)
-                if resolved_state:
-                    new_entry["state_path"] = str(resolved_state)
-                projects.append(new_entry)
-
-            data["version"] = 1
-            data["projects"] = projects
+            if project_key:
+                entry["key"] = project_key
+            entry["config_path"] = str(resolved_config)
+            if resolved_root:
+                entry["root"] = str(resolved_root)
+            if resolved_state:
+                entry["state_path"] = str(resolved_state)
+            entry["updated_at"] = now_iso
             self._write_data(data)
 
     def unregister_project(self, key_or_config_path: str | Path) -> bool:

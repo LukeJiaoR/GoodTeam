@@ -1,12 +1,12 @@
 /**
  * [INPUT]: 项目团队快照、运行配置目录与团队命令 API。
  * [OUTPUT]: 按职责显示角色配置，提供独立的 Worker 管理入口。
- * [POS]: 连接角色、任务助手和 Worker 的配置对话框。
+ * [POS]: 连接角色、任务助手和 Worker 的配置对话框，按项目保留编辑状态和历史读取。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import useAgentCatalog from './useAgentCatalog';
-import { AlertTriangle, Bot, ChevronDown, History, PackageOpen, Pause, Pencil, Play, Plus, Settings2, Trash2, UserRoundCog, X } from 'lucide-react';
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Bot, ChevronDown, History, PackageOpen, Pause, Pencil, Play, Plus, Settings2, Trash2, UserRoundCog } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useOutletContext, useParams } from 'react-router-dom';
 import CollectionToolbar from '../../components/ui/CollectionToolbar';
 import Button from '../../components/ui/Button';
@@ -14,6 +14,7 @@ import ProductError from '../../components/ui/ProductError';
 import PageHeading from '../../components/ui/PageHeading';
 import StatusBadge from '../../components/ui/StatusBadge';
 import useProjectState from '../runs/useProjectState';
+import useApiSnapshot from '../../hooks/useApiSnapshot';
 import { settingsApi } from '../settings/settingsApi';
 import './team.css';
 import BatchWorkerDialog from './BatchWorkerDialog';
@@ -22,7 +23,7 @@ import { saveAssistantRuntime } from './saveAssistantRuntime';
 import ResponsibilityGroup from './ResponsibilityGroup';
 import RoleSkillsDialog from './RoleSkillsDialog';
 import SkillLibraryPanel from './SkillLibraryPanel';
-import useTeamDialog from './useTeamDialog';
+import TeamDialogFrame from './TeamDialogFrame';
 import { buildTeamModel, capabilityCounts, groupTeamRoles } from './teamModel';
 
 function newCommandKey() {
@@ -44,44 +45,45 @@ function WorkerRosterRole({ role, saving, openDialog, runCommands, t }) {
       <div className="team-worker__workers">
         {role.workers.length ? (
           <ul className="team-role-workers">
-            {role.workers.map((worker) => (
-              <li key={worker.id}>
-                <details className="team-member" onKeyDown={closeDetailsOnEscape}>
-                  <summary aria-label={t('team.workerSettings', { name: `${role.label} / ${worker.name} (${worker.id})` })}>
-                    <strong>{worker.name}</strong>
-                    <span className="team-role-workers__runtime">{worker.provider} · {worker.model || t('team.dialog.inheritModel')}</span>
-                    <StatusBadge tone={worker.dispatchable && role.state === 'enabled' ? 'active' : 'neutral'}>
-                      {t(role.state === 'disabled' ? 'team.availability.disabled' : worker.lifecycle !== 'active' ? 'team.availability.inactive' : worker.dispatchable ? 'team.availability.ready' : 'team.availability.unavailable')}
-                    </StatusBadge>
-                    <span className="team-member__toggle">{t('team.configuration')}<ChevronDown aria-hidden="true" size={14} /></span>
-                  </summary>
-                  <div className="team-member__details">
-                    <dl>
-                      <div><dt>Worker ID</dt><dd>{worker.id}</dd></div>
-                      <div><dt>{t('team.dialog.reasoning')}</dt><dd>{worker.reasoningDepth === 'default' ? t('team.dialog.reasoningDefault') : worker.reasoningDepth}</dd></div>
-                      {worker.additionalPrompt ? <div className="team-member__prompt"><dt>{t('team.dialog.additionalPrompt')}</dt><dd>{worker.additionalPrompt}</dd></div> : null}
-                    </dl>
-                    <span className="team-role-workers__actions">
-                      <button type="button" className="product-button product-button--secondary team-edit-button" aria-label={t('team.actions.editAria', { name: `${role.label} / ${worker.name} (${worker.id})` })} disabled={saving} onClick={() => openDialog({ type: 'worker', worker })}>
-                        <Pencil aria-hidden="true" size={14} />{t('team.config.edit')}
-                      </button>
-                      {worker.lifecycle === 'active' ? (
-                        <button type="button" className="team-icon-button" title={t('team.actions.pause')} aria-label={t('team.actions.pauseAria', { name: `${role.label} / ${worker.name} (${worker.id})` })} disabled={saving} onClick={() => runCommands([{ kind: 'inactivate_worker', worker_id: worker.id }], { reason: `Pause ${worker.name}` })}>
-                          <Pause aria-hidden="true" size={14} />
+            {role.workers.map((worker) => {
+              const name = `${role.label} / ${worker.name} (${worker.id})`;
+              const active = worker.lifecycle === 'active';
+              const action = active ? 'pause' : 'activate';
+              const LifecycleIcon = active ? Pause : Play;
+              return (
+                <li key={worker.id}>
+                  <details className="team-member" onKeyDown={closeDetailsOnEscape}>
+                    <summary aria-label={t('team.workerSettings', { name })}>
+                      <strong>{worker.name}</strong>
+                      <span className="team-role-workers__runtime">{worker.provider} · {worker.model || t('team.dialog.inheritModel')}</span>
+                      <StatusBadge tone={worker.dispatchable && role.state === 'enabled' ? 'active' : 'neutral'}>
+                        {t(role.state === 'disabled' ? 'team.availability.disabled' : worker.lifecycle !== 'active' ? 'team.availability.inactive' : worker.dispatchable ? 'team.availability.ready' : 'team.availability.unavailable')}
+                      </StatusBadge>
+                      <span className="team-member__toggle">{t('team.configuration')}<ChevronDown aria-hidden="true" size={14} /></span>
+                    </summary>
+                    <div className="team-member__details">
+                      <dl>
+                        <div><dt>Worker ID</dt><dd>{worker.id}</dd></div>
+                        <div><dt>{t('team.dialog.reasoning')}</dt><dd>{worker.reasoningDepth === 'default' ? t('team.dialog.reasoningDefault') : worker.reasoningDepth}</dd></div>
+                        {worker.additionalPrompt ? <div className="team-member__prompt"><dt>{t('team.dialog.additionalPrompt')}</dt><dd>{worker.additionalPrompt}</dd></div> : null}
+                      </dl>
+                      <span className="team-role-workers__actions">
+                        <button type="button" className="product-button product-button--secondary team-edit-button" aria-label={t('team.actions.editAria', { name })} disabled={saving} onClick={() => openDialog({ type: 'worker', worker })}>
+                          <Pencil aria-hidden="true" size={14} />{t('team.config.edit')}
                         </button>
-                      ) : (
-                        <button type="button" className="team-icon-button" title={t('team.actions.activate')} aria-label={t('team.actions.activateAria', { name: `${role.label} / ${worker.name} (${worker.id})` })} disabled={saving} onClick={() => runCommands([{ kind: 'activate_worker', worker_id: worker.id }], { reason: `Activate ${worker.name}` })}>
-                          <Play aria-hidden="true" size={14} />
+                        <button type="button" className="team-icon-button" key={action} title={t(`team.actions.${action}`)} aria-label={t(`team.actions.${action}Aria`, { name })} disabled={saving}
+                          onClick={() => runCommands([{ kind: active ? 'inactivate_worker' : 'activate_worker', worker_id: worker.id }], { reason: `${active ? 'Pause' : 'Activate'} ${worker.name}` })}>
+                          <LifecycleIcon aria-hidden="true" size={14} />
                         </button>
-                      )}
-                      <button type="button" className="team-icon-button" title={t('team.actions.delete')} aria-label={t('team.actions.deleteAria', { name: `${role.label} / ${worker.name} (${worker.id})` })} disabled={saving} onClick={() => runCommands([{ kind: 'delete_worker', worker_id: worker.id }], { reason: `Delete ${worker.name}` })}>
-                        <Trash2 aria-hidden="true" size={14} />
-                      </button>
-                    </span>
-                  </div>
-                </details>
-              </li>
-            ))}
+                        <button type="button" className="team-icon-button" title={t('team.actions.delete')} aria-label={t('team.actions.deleteAria', { name })} disabled={saving} onClick={() => runCommands([{ kind: 'delete_worker', worker_id: worker.id }], { reason: `Delete ${worker.name}` })}>
+                          <Trash2 aria-hidden="true" size={14} />
+                        </button>
+                      </span>
+                    </div>
+                  </details>
+                </li>
+              );
+            })}
           </ul>
         ) : <p className="team-worker__empty">{t('team.noWorkers')}</p>}
       </div>
@@ -89,11 +91,9 @@ function WorkerRosterRole({ role, saving, openDialog, runCommands, t }) {
   );
 }
 
-function HistoryPanel({ onClose, events, t }) {
-  const titleId = useId();
-  const dialogRef = useRef(null);
-  const closeRef = useRef(null);
-  const handleKeyDown = useTeamDialog(dialogRef, closeRef, onClose);
+function HistoryPanel({ api, projectKey, onClose, t }) {
+  const readEvents = useCallback((key, signal) => api.getTeamEvents(key, { signal }), [api]);
+  const { data, loading, error, refresh } = useApiSnapshot(projectKey, readEvents);
   const actorLabels = {
     user: t('team.actor.user'),
     manager: t('team.actor.manager'),
@@ -108,68 +108,57 @@ function HistoryPanel({ onClose, events, t }) {
   };
   const decisions = useMemo(() => {
     const grouped = new Map();
-    for (const event of events || []) {
+    for (const event of Array.isArray(data?.events) ? data.events : []) {
       const key = event.decision_id || event.id;
       if (!grouped.has(key)) grouped.set(key, []);
       grouped.get(key).push(event);
     }
     return [...grouped.values()];
-  }, [events]);
+  }, [data]);
 
   return (
-    <div className="team-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section
-        ref={dialogRef}
-        className="team-dialog team-history"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onKeyDown={handleKeyDown}
-      >
-        <header className="team-dialog__header">
-          <div>
-            <p className="team-dialog__eyebrow">{t('team.history.eyebrow')}</p>
-            <h2 id={titleId}>{t('team.history.title')}</h2>
-            <p>{t('team.history.description')}</p>
-          </div>
-          <button ref={closeRef} className="team-icon-button" type="button" onClick={onClose} aria-label={t('team.history.close')}>
-            <X aria-hidden="true" size={18} />
-          </button>
-        </header>
-        <div className="team-history__list">
-          {decisions.length === 0 ? <p className="team-history__empty">{t('team.history.empty')}</p> : null}
-          {decisions.map((group) => (
-            <article className="team-history__decision" key={group[0].decision_id || group[0].id}>
-              <header>
-                <code>{group[0].decision_id}</code>
-                <time>{group[0].timestamp}</time>
-              </header>
-              <ul>
-                {group.map((event) => (
-                  <li key={event.id}>
-                    <strong>{event.event}</strong>
-                    <span>{event.target?.id ? ` · ${event.target.id}` : ''}</span>
-                    <em>
-                      {actorLabels[event.actor] || event.actor} · {surfaceLabels[event.surface] || event.surface}
-                      {event.cause === 'cascade' ? ` · ${t('team.history.cascade')}` : ''}
-                    </em>
-                    {event.reason ? <p>{event.reason}</p> : null}
-                  </li>
-                ))}
-              </ul>
-            </article>
-          ))}
-        </div>
-        <footer className="team-dialog__footer">
-          <Button variant="secondary" onClick={onClose}>{t('team.history.close')}</Button>
-        </footer>
-      </section>
-    </div>
+    <TeamDialogFrame className="team-dialog team-history" onClose={onClose}
+      title={t('team.history.title')} eyebrow={t('team.history.eyebrow')} description={t('team.history.description')}
+      closeLabel={t('team.history.close')}>
+      <div className="team-history__list">
+        {loading ? <p role="status">{t('product.states.loading')}</p> : null}
+        {error ? <ProductError error={error} onRetry={refresh} t={t} /> : null}
+        {!loading && !error && decisions.length === 0 ? <p className="team-history__empty">{t('team.history.empty')}</p> : null}
+        {decisions.map((group) => (
+          <article className="team-history__decision" key={group[0].decision_id || group[0].id}>
+            <header>
+              <code>{group[0].decision_id}</code>
+              <time>{group[0].timestamp}</time>
+            </header>
+            <ul>
+              {group.map((event) => (
+                <li key={event.id}>
+                  <strong>{event.event}</strong>
+                  <span>{event.target?.id ? ` · ${event.target.id}` : ''}</span>
+                  <em>
+                    {actorLabels[event.actor] || event.actor} · {surfaceLabels[event.surface] || event.surface}
+                    {event.cause === 'cascade' ? ` · ${t('team.history.cascade')}` : ''}
+                  </em>
+                  {event.reason ? <p>{event.reason}</p> : null}
+                </li>
+              ))}
+            </ul>
+          </article>
+        ))}
+      </div>
+      <footer className="team-dialog__footer">
+        <Button variant="secondary" onClick={onClose}>{t('team.history.close')}</Button>
+      </footer>
+    </TeamDialogFrame>
   );
 }
 
 export default function TeamPage({ api = settingsApi }) {
   const { projectKey = '' } = useParams();
+  return <ProjectTeam key={projectKey} api={api} projectKey={projectKey} />;
+}
+
+function ProjectTeam({ api, projectKey }) {
   const { t } = useOutletContext();
   const { data, error, refresh, status } = useProjectState(projectKey, { api: { getProjectState: api.getProjectSettings }, poll: true });
   const { agents, error: loadError, failedProvider, loadCatalog } = useAgentCatalog(api);
@@ -178,7 +167,6 @@ export default function TeamPage({ api = settingsApi }) {
   const [savedNotice, setSavedNotice] = useState(false);
   const [dialog, setDialog] = useState(null);
   const [manageWorkers, setManageWorkers] = useState(false);
-  const [events, setEvents] = useState([]);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -233,16 +221,6 @@ export default function TeamPage({ api = settingsApi }) {
     }
   };
 
-  const openHistory = async () => {
-    setMutationError(null);
-    try {
-      const payload = await api.getTeamEvents(projectKey);
-      setEvents(Array.isArray(payload?.events) ? payload.events : []);
-      setDialog({ type: 'history' });
-    } catch (caught) {
-      setMutationError(caught);
-    }
-  };
   const closeDialog = useCallback(() => {
     if (commandPending.current || saving) return;
     setDialog(null);
@@ -304,7 +282,7 @@ export default function TeamPage({ api = settingsApi }) {
               </button>
             ) : (
               <>
-                <button type="button" className="product-button product-button--secondary team-configure-button" onClick={openHistory}>
+                <button type="button" className="product-button product-button--secondary team-configure-button" onClick={() => openDialog({ type: 'history' })}>
                   <History aria-hidden="true" size={16} />
                   {t('team.history.button')}
                 </button>
@@ -366,52 +344,49 @@ export default function TeamPage({ api = settingsApi }) {
               expansionContext={`${query.trim()}:${filter}`}
               onConfigure={manageWorkers ? undefined : () => openDialog({ type: 'batch', roleKeys: group.roles.map((role) => role.role) })}>
               <div className="team-worker-list">
-                {group.roles.map((role) => manageWorkers ? (
-                  <WorkerRosterRole key={role.role} role={role} saving={saving} openDialog={openDialog} runCommands={runCommands} t={t} />
-                ) : (
-                  <article className="team-role" key={role.role} aria-labelledby={`team-role-${role.role}`}>
-                    <div className="team-role__identity">
-                      <h3 id={`team-role-${role.role}`}>{role.label}</h3>
-                      <details className="team-role-settings" onKeyDown={closeDetailsOnEscape}>
-                        <summary aria-label={t('team.roleSettings', { name: role.label })}>
-                          <StatusBadge tone={role.state === 'disabled' ? 'neutral' : role.capabilityTone}>
-                            {role.state === 'disabled' ? t('team.state.disabled') : t(`team.capability.${role.capability}`)}
-                          </StatusBadge>
-                          <ChevronDown aria-hidden="true" size={14} />
-                        </summary>
-                        <div className="team-role-actions">
-                          {role.state === 'enabled' ? (
-                            <button type="button" className="product-button product-button--secondary" disabled={saving} onClick={() => runCommands([{ kind: 'disable_role', role: role.role }], { reason: `Disable ${role.label}` })}>
-                              {t('team.actions.disableRole')}
+                {group.roles.map((role) => {
+                  if (manageWorkers) return <WorkerRosterRole key={role.role} role={role} saving={saving} openDialog={openDialog} runCommands={runCommands} t={t} />;
+                  const enabled = role.state === 'enabled';
+                  return (
+                    <article className="team-role" key={role.role} aria-labelledby={`team-role-${role.role}`}>
+                      <div className="team-role__identity">
+                        <h3 id={`team-role-${role.role}`}>{role.label}</h3>
+                        <details className="team-role-settings" onKeyDown={closeDetailsOnEscape}>
+                          <summary aria-label={t('team.roleSettings', { name: role.label })}>
+                            <StatusBadge tone={role.state === 'disabled' ? 'neutral' : role.capabilityTone}>
+                              {role.state === 'disabled' ? t('team.state.disabled') : t(`team.capability.${role.capability}`)}
+                            </StatusBadge>
+                            <ChevronDown aria-hidden="true" size={14} />
+                          </summary>
+                          <div className="team-role-actions">
+                            <button type="button" className="product-button product-button--secondary" disabled={saving} key={String(enabled)}
+                              onClick={() => runCommands([{ kind: enabled ? 'disable_role' : 'enable_role', role: role.role }], { reason: `${enabled ? 'Disable' : 'Enable'} ${role.label}` })}>
+                              {t(enabled ? 'team.actions.disableRole' : 'team.actions.enableRole')}
                             </button>
-                          ) : (
-                            <button type="button" className="product-button product-button--secondary" disabled={saving} onClick={() => runCommands([{ kind: 'enable_role', role: role.role }], { reason: `Enable ${role.label}` })}>
-                              {t('team.actions.enableRole')}
+                            <button type="button" className="product-button product-button--secondary" disabled={saving} onClick={() => openDialog({ type: 'role-skills', roleKey: role.role })}>
+                              <PackageOpen aria-hidden="true" size={14} />
+                              {t('team.roleSkills.button')}
                             </button>
-                          )}
-                          <button type="button" className="product-button product-button--secondary" disabled={saving} onClick={() => openDialog({ type: 'role-skills', roleKey: role.role })}>
-                            <PackageOpen aria-hidden="true" size={14} />
-                            {t('team.roleSkills.button')}
-                          </button>
-                        </div>
-                        <p className="team-role-method-status" data-status={role.skillBinding.status}>
-                          <span>{t(`team.roleSkills.status.${role.skillBinding.status}`)}</span>
-                          {role.skillBinding.executionStatus !== 'connected'
-                            ? <small>{t('team.roleSkills.executionPending')}</small>
-                            : null}
-                        </p>
-                        {role.capability === 'degraded' ? (
-                          <p className="team-role-warning"><AlertTriangle aria-hidden="true" size={13} />{t('team.degradedHint')}</p>
-                        ) : null}
-                      </details>
-                    </div>
-                    <button type="button" className="product-button product-button--secondary" disabled={saving || role.state !== 'enabled'}
-                      aria-label={t('team.roleRuntime.title', { name: role.label })}
-                      onClick={() => openDialog({ type: 'batch', roleKeys: [role.role], roleLabel: role.label })}>
-                      {t('team.config.edit')}
-                    </button>
-                  </article>
-                ))}
+                          </div>
+                          <p className="team-role-method-status" data-status={role.skillBinding.status}>
+                            <span>{t(`team.roleSkills.status.${role.skillBinding.status}`)}</span>
+                            {role.skillBinding.executionStatus !== 'connected'
+                              ? <small>{t('team.roleSkills.executionPending')}</small>
+                              : null}
+                          </p>
+                          {role.capability === 'degraded' ? (
+                            <p className="team-role-warning"><AlertTriangle aria-hidden="true" size={13} />{t('team.degradedHint')}</p>
+                          ) : null}
+                        </details>
+                      </div>
+                      <button type="button" className="product-button product-button--secondary" disabled={saving || !enabled}
+                        aria-label={t('team.roleRuntime.title', { name: role.label })}
+                        onClick={() => openDialog({ type: 'batch', roleKeys: [role.role], roleLabel: role.label })}>
+                        {t('team.config.edit')}
+                      </button>
+                    </article>
+                  );
+                })}
               </div>
             </ResponsibilityGroup>
           ))}
@@ -443,7 +418,7 @@ export default function TeamPage({ api = settingsApi }) {
           />
         );
       })() : null}
-      {dialog?.type === 'history' ? <HistoryPanel events={events} onClose={closeDialog} t={t} /> : null}
+      {dialog?.type === 'history' ? <HistoryPanel api={api} projectKey={projectKey} onClose={closeDialog} t={t} /> : null}
       {dialog?.type === 'batch' ? (
         <BatchWorkerDialog
           {...runtimeProps}
@@ -455,29 +430,20 @@ export default function TeamPage({ api = settingsApi }) {
           t={t}
         />
       ) : null}
-      {dialog?.type === 'worker' ? (
+      {dialog?.type === 'worker' || dialog?.type === 'create' ? (
         <WorkerDialog
+          key={dialog.type}
           {...runtimeProps}
           onClose={closeDialog}
-          onSubmit={(commands) => runCommands(commands, { reason: `Update ${dialog.worker.name}` })}
+          onSubmit={(commands) => runCommands(commands, { reason: dialog.worker ? `Update ${dialog.worker.name}` : 'Add worker' })}
+          roles={dialog.worker ? undefined : team.roles}
           saving={saving}
           t={t}
           worker={dialog.worker}
         />
       ) : null}
-      {dialog?.type === 'create' ? (
-        <WorkerDialog
-          {...runtimeProps}
-          onClose={closeDialog}
-          onSubmit={(commands) => runCommands(commands, { reason: 'Add worker' })}
-          roles={team.roles}
-          saving={saving}
-          t={t}
-        />
-      ) : null}
       {dialog?.type === 'manager' ? (
         <WorkerDialog
-          key={projectKey}
           {...runtimeProps}
           manager
           managerRuntime={team.manager}

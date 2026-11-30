@@ -3,50 +3,15 @@ import { ArrowRight, FolderOpen, ShieldCheck, X } from 'lucide-react';
 import Button from '../../components/ui/Button';
 import InlineNotice from '../../components/ui/InlineNotice';
 import { useDirectoryPicker } from '../../hooks/useDirectoryPicker';
+import { handleDialogKeyDown } from '../../utils/dialogKeyboard';
 import { translate } from '../../i18n';
 import {
-  projectErrorMessageKey,
+  projectErrorMessage,
   projectRecoveryPresentation,
 } from './projectPresentation';
 
-const FOCUSABLE_SELECTOR = [
-  'button:not([disabled])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  'a[href]',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',');
-
-function isAbortError(error) {
-  return error?.name === 'AbortError';
-}
-
 function defaultReloadPage() {
   globalThis.location?.reload();
-}
-
-function pickerStrings(t) {
-  return {
-    browserLabel: t('projects.directoryPicker.browserLabel'),
-    directoryTitle: t('projects.directoryPicker.directoryTitle'),
-    fileTitle: t('projects.directoryPicker.fileTitle'),
-    directoryDescription: t('projects.directoryPicker.directoryDescription'),
-    fileDescription: t('projects.directoryPicker.fileDescription'),
-    close: t('projects.directoryPicker.close'),
-    up: t('projects.directoryPicker.up'),
-    newFolderLabel: t('projects.directoryPicker.newFolderLabel'),
-    newFolderPlaceholder: t('projects.directoryPicker.newFolderPlaceholder'),
-    newFolderAction: t('projects.directoryPicker.newFolderAction'),
-    newFolderRequired: t('projects.directoryPicker.newFolderRequired'),
-    loading: t('projects.directoryPicker.loading'),
-    errorTitle: t('projects.directoryPicker.errorTitle'),
-    emptyDirectory: t('projects.directoryPicker.emptyDirectory'),
-    noSelectableFiles: t('projects.directoryPicker.noSelectableFiles'),
-    cancel: t('projects.directoryPicker.cancel'),
-    selectFolder: t('projects.directoryPicker.selectFolder'),
-    gitRepository: t('projects.directoryPicker.gitRepository'),
-  };
 }
 
 export default function LoadProjectPanel({
@@ -57,7 +22,6 @@ export default function LoadProjectPanel({
   reloadPage = defaultReloadPage,
 }) {
   const inputId = useId();
-  const dialogRef = useRef(null);
   const inputRef = useRef(null);
   const activeRef = useRef(true);
   const importRequestRef = useRef(null);
@@ -94,7 +58,7 @@ export default function LoadProjectPanel({
   const { chooseLocalPath, directoryPickerModal } = useDirectoryPicker(
     (path) => setRoot(path),
     () => setError({ code: 'internal_error', recovery: ['choose_another_directory'] }),
-    { strings: pickerStrings(t) },
+    { language },
   );
 
   const browse = () => {
@@ -141,7 +105,7 @@ export default function LoadProjectPanel({
       }
       onImported?.(payload);
     } catch (caught) {
-      if (isCurrentRequest() && !isAbortError(caught)) {
+      if (isCurrentRequest() && caught?.name !== 'AbortError') {
         setError(caught);
       }
     } finally {
@@ -149,21 +113,6 @@ export default function LoadProjectPanel({
         importRequestRef.current = null;
         setBusy(false);
       }
-    }
-  };
-
-  const handleDialogKeyDown = (event) => {
-    if (event.key !== 'Tab' || !dialogRef.current) return;
-    const focusable = [...dialogRef.current.querySelectorAll(FOCUSABLE_SELECTOR)];
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
     }
   };
 
@@ -186,8 +135,9 @@ export default function LoadProjectPanel({
       if (event.target === event.currentTarget) close();
     }}>
       <form
-        ref={dialogRef}
         className="projects-import-dialog"
+        inert={Boolean(directoryPickerModal)}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="projects-load-title"
@@ -258,7 +208,7 @@ export default function LoadProjectPanel({
             <InlineNotice
               id={`${inputId}-error`}
               tone="error"
-              title={t(projectErrorMessageKey(error?.code))}
+              title={projectErrorMessage(error?.code, t)}
               action={recoveryActions.length > 0 ? (
                 <div className="projects-recovery-actions">
                   {recoveryActions.map(({ item, presentation }) => (
@@ -303,8 +253,8 @@ export default function LoadProjectPanel({
             <ArrowRight aria-hidden="true" size={16} />
           </Button>
         </footer>
-        {directoryPickerModal}
       </form>
+      {directoryPickerModal}
     </div>
   );
 }

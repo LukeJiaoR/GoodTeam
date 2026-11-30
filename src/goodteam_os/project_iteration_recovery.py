@@ -1,5 +1,5 @@
 """[INPUT]: 原批次、终止凭据和 Manager 或用户的恢复决定。
-[OUTPUT]: 原批次的恢复证据、运行记录和重试结果。
+[OUTPUT]: 共用已确认批次身份读取、恢复校验、重试派工报告和放弃记录。
 [POS]: 复用原派工批次，仅为已终止的失败任务启动新尝试。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -17,7 +17,7 @@ from goodteam_os.goal_continuation import goal_guard
 from goodteam_os.skills.pi_methods import ORDINARY_METHODS
 from goodteam_os.memory_storage import read_bytes
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
-from goodteam_os.tasks import LocalTaskStore
+from goodteam_os.tasks import LocalTaskStore, project_task_intent
 from goodteam_os.project_batch_lock import project_batch_guard
 
 
@@ -25,13 +25,13 @@ def _digest(value):
     return "sha256:" + sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def _batch(workspace, project_key, root, run_id):
+def read_confirmed_project_batch(workspace, project_key, root, run_id, *, identity_error=ValueError):
     if not isinstance(run_id, str) or re.fullmatch(r"task-batch-[a-f0-9]{64}", run_id) is None:
-        raise ValueError("An existing project batch identity is required.")
+        raise identity_error("An existing project batch identity is required.")
     store = TaskAssistantSessionStore(workspace, project_key)
     batch = store.read().get("project_task_batches", {}).get(run_id)
     if not batch or not batch.get("confirmed") or batch.get("project_root") != str(Path(root).resolve()):
-        raise ValueError("The original confirmed project batch is unavailable.")
+        raise identity_error("The original confirmed project batch is unavailable.")
     return store, batch
 
 
@@ -135,7 +135,7 @@ def _continuation_pending_for_recovery(current, batch, report_digest):
 
 def project_batch_recovery_evidence(*, workspace, project_key, root, run_id):
     """Read-only eligibility and exact version, including live/unpublished runs."""
-    store, batch = _batch(workspace, project_key, root, run_id)
+    store, batch = read_confirmed_project_batch(workspace, project_key, root, run_id)
     dispatch_id = effective_dispatch_id(batch)
     command = batch.get("recovery_commands", {}).get(batch.get("current_recovery_attempt"), {})
     attempt_id = command.get("attempt_id", "")
@@ -220,9 +220,9 @@ def retire_project_batch_worker(*, workspace, project_key, root, run_id, job_id,
     if confirmed_processes_stopped is not True:
         raise ValueError("Confirm the original Worker and all related processes have stopped after local inspection.")
     _identifier(job_id)
-    store, _saved = _batch(workspace, project_key, root, run_id)
+    store, _saved = read_confirmed_project_batch(workspace, project_key, root, run_id)
     with goal_guard(workspace, project_key), project_batch_guard(workspace, project_key), conversation_lock(store):
-        _store, batch = _batch(workspace, project_key, root, run_id)
+        _store, batch = read_confirmed_project_batch(workspace, project_key, root, run_id)
         dispatch_id = effective_dispatch_id(batch)
         with dispatch_workspace_lock(Path(root), dispatch_id):
             report = json.loads(read_bytes(dispatch_artifact_root(root, dispatch_id) / "report.json"))
@@ -269,26 +269,30 @@ def retire_project_batch_worker(*, workspace, project_key, root, run_id, job_id,
             return project_batch_recovery_evidence(workspace=workspace, project_key=project_key, root=root, run_id=run_id)
 
 
+def _recovery_task_claims(ledger, batch, *, retry):
+    known = {task["id"]: task for task in ledger["tasks"]}
+    for binding in batch["task_bindings"]:
+        task = known.get(binding["task_id"], {})
+        if (task.get("run_id") != batch["run_id"] or task.get("delivery_verified")
+                or retry and task.get("status") == "canceled"
+                or project_task_intent(task) != binding["task_intent"]):
+            raise ValueError("The original project task claim or scope changed.")
+    return known
+
+
 def reconcile_recovery_tasks(root, project_key, batch, command):
     """Finish the admitted session command's LocalTaskStore projection once."""
-    from goodteam_os.tasks import project_task_intent
 
     retry = command["request"]["action"] == "retry_project_batch"
     selected = command["request"].get("retry_task_ids", []) if retry else batch["task_ids"]
     tasks = LocalTaskStore(root, project_key)
     with tasks._lock():
         ledger = tasks._read()
-        known = {task["id"]: task for task in ledger["tasks"]}
-        for binding in batch["task_bindings"]:
-            task = known.get(binding["task_id"], {})
-            if (task.get("run_id") != batch["run_id"] or task.get("delivery_verified")
-                    or retry and task.get("status") == "canceled"
-                    or project_task_intent(task) != binding["task_intent"]):
-                raise ValueError("The original project task claim or scope changed.")
+        known = _recovery_task_claims(ledger, batch, retry=retry)
         changed = False
+        target = "in_progress" if retry else "canceled"
         for identifier in selected:
             task = known[identifier]
-            target = "in_progress" if retry else "canceled"
             if task.get("status") != target:
                 task.update(status=target, updated_at=tasks._now())
                 changed = True
@@ -352,7 +356,6 @@ def recover_project_batch(*, workspace, project_key, root, request):
 def _recover_project_batch(*, workspace, project_key, root, request, manager_pending):
     """Manager 调用已持有续跑锁。HTTP 调用在此获取续跑锁。"""
     from goodteam_os.assistant_requests import conversation_lock
-    from goodteam_os.tasks import project_task_intent
     from goodteam_os.project_iteration_execution import (
         _require_execution_slot, _require_authority,
     )
@@ -366,7 +369,7 @@ def _recover_project_batch(*, workspace, project_key, root, request, manager_pen
         raise ValueError("Explicitly choose whether to resume the same blocked continuation.")
     if retry and manager_pending is None and request.get("billing_acknowledged") is not True:
         raise ValueError("Confirm the additional failed-task Worker charges.")
-    store, batch = _batch(workspace, project_key, root, request.get("run_id"))
+    store, batch = read_confirmed_project_batch(workspace, project_key, root, request.get("run_id"))
     command_id = sha256(key.encode()).hexdigest()
     # Replaying repairs only this command's incomplete projection/launch. The
     # continuation consent is never applied again, including after owner Stop.
@@ -380,7 +383,7 @@ def _recover_project_batch(*, workspace, project_key, root, request, manager_pen
         return _response(workspace, project_key, root, store.read()["project_task_batches"][batch["run_id"]], previous)
     guard = goal_guard(workspace, project_key) if manager_pending is None else nullcontext()
     with guard, project_batch_guard(workspace, project_key), conversation_lock(store):
-        _store, batch = _batch(workspace, project_key, root, batch["run_id"])
+        _store, batch = read_confirmed_project_batch(workspace, project_key, root, batch["run_id"])
         previous = batch.get("recovery_commands", {}).get(command_id)
         if previous:
             if previous["request"] != request:
@@ -406,13 +409,7 @@ def _recover_project_batch(*, workspace, project_key, root, request, manager_pen
             tasks = LocalTaskStore(root, project_key)
             with tasks._lock():
                 ledger = tasks._read()
-                known = {task["id"]: task for task in ledger["tasks"]}
-                for binding in batch["task_bindings"]:
-                    task = known.get(binding["task_id"], {})
-                    if (task.get("run_id") != batch["run_id"] or task.get("delivery_verified")
-                            or retry and task.get("status") == "canceled"
-                            or project_task_intent(task) != binding["task_intent"]):
-                        raise ValueError("The original project task claim or scope changed.")
+                known = _recovery_task_claims(ledger, batch, retry=retry)
                 command = {"request": request, "created_at": datetime.now(UTC).isoformat()}
                 if retry:
                     raw = read_bytes(dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json")
@@ -510,10 +507,10 @@ def _admit_manager_retry(current, batch, command, pending, evidence):
     )
 
 
-def execute_recovery(*, workspace, project_key, root, batch):
-    """Called under the existing batch execution guard/Worker thread registry."""
+def dispatch_recovery(*, workspace, project_key, root, batch):
+    """Dispatch the admitted retry whose report is still missing."""
     from goodteam_os.dispatch import dispatch_tracks
-    from goodteam_os.project_iteration_execution import _settle_batch, _require_authority, _require_goal_source, _require_continuation
+    from goodteam_os.project_iteration_execution import _require_authority, _require_goal_source, _require_continuation
 
     store = TaskAssistantSessionStore(workspace, project_key)
     command_id = batch["current_recovery_attempt"]
@@ -522,32 +519,27 @@ def execute_recovery(*, workspace, project_key, root, batch):
         _require_goal_source(workspace, project_key, batch.get("goal_source"), batch["run_id"])
         _require_continuation(store.read(), command.get("manager_continuation_id"))
 
-    report_path = dispatch_artifact_root(root, command["dispatch_run_id"]) / "report.json"
-    if report_path.exists():
-        report = json.loads(read_bytes(report_path))
+    _require_authority(workspace, project_key, root, batch["project_config"], batch.get("expected_authority"))
+    read_dispatch_recovery(Path(root), command["source"])
+    if command["started"]:
+        # A reserved transport is not a new permission after restart. All
+        # original attempt jobs need durable returns before report recovery.
+        from goodteam_os.workers import WorkerJobStore
+        found = [job for job in WorkerJobStore(root).list_jobs() if job.get("run_id") == command["dispatch_run_id"]]
+        if len(found) != len(command["tracks"]):
+            raise ValueError("Recovery dispatch outcome is unknown; no replacement attempt was started.")
+        for job in found:
+            dispatch_job_terminal(Path(root), {**job, "job_id": job["id"], "dispatch_run_id": command["dispatch_run_id"]})
     else:
-        _require_authority(workspace, project_key, root, batch["project_config"], batch.get("expected_authority"))
-        read_dispatch_recovery(Path(root), command["source"])
-        if command["started"]:
-            # A reserved transport is not a new permission after restart. All
-            # original attempt jobs need durable returns before report recovery.
-            from goodteam_os.workers import WorkerJobStore
-            found = [job for job in WorkerJobStore(root).list_jobs() if job.get("run_id") == command["dispatch_run_id"]]
-            if len(found) != len(command["tracks"]):
-                raise ValueError("Recovery dispatch outcome is unknown; no replacement attempt was started.")
-            for job in found:
-                dispatch_job_terminal(Path(root), {**job, "job_id": job["id"], "dispatch_run_id": command["dispatch_run_id"]})
-        else:
-            check_start()
-            def started(session):
-                _require_continuation(session, command.get("manager_continuation_id"))
-                session["project_task_batches"][batch["run_id"]]["recovery_commands"][command_id]["started"] = True
-                return session
-            store._mutate(started)
-        reconcile_recovery_tasks(root, project_key, batch, command)
-        report = dispatch_tracks(project_root=Path(root).resolve(), tracks=command["tracks"],
-            projects_dir=Path(workspace) / "projects", logical_task_id=command["attempt_id"],
-            require_isolation=True, recovery_source=command["source"],
-            capacity_check_start=check_start,
-            **({"worker_setup": batch["worker_setup"]} if batch.get("worker_setup") else {}))
-    return _settle_batch(workspace, project_key, root, batch, report=report)
+        check_start()
+        def started(session):
+            _require_continuation(session, command.get("manager_continuation_id"))
+            session["project_task_batches"][batch["run_id"]]["recovery_commands"][command_id]["started"] = True
+            return session
+        store._mutate(started)
+    reconcile_recovery_tasks(root, project_key, batch, command)
+    return dispatch_tracks(project_root=Path(root).resolve(), tracks=command["tracks"],
+        projects_dir=Path(workspace) / "projects", logical_task_id=command["attempt_id"],
+        require_isolation=True, recovery_source=command["source"],
+        capacity_check_start=check_start,
+        **({"worker_setup": batch["worker_setup"]} if batch.get("worker_setup") else {}))

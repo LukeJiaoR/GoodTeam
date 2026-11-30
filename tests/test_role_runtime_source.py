@@ -1,4 +1,4 @@
-"""Explicit configuration reuse reaches original Worker jobs, not a new pool."""
+"""Team capability snapshots and runtime-source selection for existing Worker jobs."""
 from copy import deepcopy
 
 import pytest
@@ -12,6 +12,23 @@ from goodteam_os.team_control_plane import (
     resolve_worker_from_state,
 )
 from goodteam_os.workers import WorkerJobStore
+
+
+def test_team_view_uses_one_probe_per_backend_and_refreshes_next_request(tmp_path):
+    store = TeamControlPlaneStore(tmp_path, "DEMO")
+    state = store.load_or_migrate(legacy_target={"worker_backend": {"mode": "fake"}})
+    probes = []
+
+    def doctor(provider):
+        probes.append(provider)
+        return {"ready": len(probes) == 1}
+
+    for expected in (True, False):
+        roles = build_team_capability_view(state, backend_doctor=doctor)["roles"]
+        research = next(role for role in roles if role["role"] == "research")
+        assert research["capability"] == ("ready" if expected else "degraded")
+        assert research["workers"][0]["dispatchable"] is expected
+    assert probes == ["fake", "fake"]
 
 
 def test_role_uses_explicit_runtime_source_without_inheriting_methods(tmp_path, monkeypatch):

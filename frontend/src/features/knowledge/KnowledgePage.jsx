@@ -9,6 +9,7 @@ import ProductError from '../../components/ui/ProductError';
 import PageHeading from '../../components/ui/PageHeading';
 import RepositoryOverview from '../projects/RepositoryOverview';
 import useProjectState from '../runs/useProjectState';
+import useApiSnapshot from '../../hooks/useApiSnapshot';
 import { knowledgeApi } from './knowledgeApi';
 
 function updatedLabel(value, language) {
@@ -287,6 +288,16 @@ function MemoryView({ projectKey, search, setSearch, language, t }) {
   );
 }
 
+async function readOverview(projectKey, signal) {
+  const home = await knowledgeApi.getKnowledgeHome(projectKey, { signal });
+  const readiness = home?.readiness;
+  let overview = readiness?.artifacts?.repository_overview || readiness?.artifacts?.repository_understanding;
+  if (!overview && !signal.aborted && readiness?.steps?.some(step => step.id === 'repository_understanding' && step.status === 'complete')) {
+    overview = await knowledgeApi.getRepositoryUnderstanding(projectKey, { signal });
+  }
+  return { home, overview };
+}
+
 export default function KnowledgePage() {
   const { projectKey = '' } = useParams();
   const { language, t } = useOutletContext();
@@ -294,29 +305,7 @@ export default function KnowledgePage() {
   const view = VIEWS.some(([key]) => key === search.get('view')) ? search.get('view') : 'overview';
   const api = useMemo(() => ({ getProjectState: knowledgeApi.getKnowledgeState }), []);
   const { data, error, refresh, status } = useProjectState(projectKey, { api, poll: false });
-  const [overviewResponse, setOverviewResponse] = useState(null);
-  const [overviewRequest, setOverviewRequest] = useState(0);
-  const overviewKey = JSON.stringify([projectKey, overviewRequest]);
-  const overviewReady = overviewResponse?.key === overviewKey && !overviewResponse.signal.aborted;
-  const overviewError = overviewReady ? overviewResponse.error : null;
-  useEffect(() => {
-    const controller = new AbortController();
-    async function loadOverview() {
-      try {
-        const payload = await knowledgeApi.getKnowledgeHome(projectKey, { signal: controller.signal });
-        if (controller.signal.aborted) return;
-        const artifact = payload?.readiness?.artifacts?.repository_overview || payload?.readiness?.artifacts?.repository_understanding;
-        const content = artifact || (payload?.readiness?.steps?.some((step) => step.id === 'repository_understanding' && step.status === 'complete')
-          ? await knowledgeApi.getRepositoryUnderstanding(projectKey, { signal: controller.signal }) : null);
-        if (controller.signal.aborted) return;
-        setOverviewResponse({ key: overviewKey, signal: controller.signal, home: payload, overview: content, error: null });
-      } catch (caught) {
-        if (!controller.signal.aborted && caught.name !== 'AbortError') setOverviewResponse({ key: overviewKey, signal: controller.signal, error: caught });
-      }
-    }
-    void loadOverview();
-    return () => controller.abort();
-  }, [projectKey, overviewKey]);
+  const { data: detail, loading: overviewLoading, error: overviewError, refresh: refreshOverview } = useApiSnapshot(projectKey, readOverview);
   if (status === 'loading') return <main id="main-content" className="product-page"><div className="product-workspace-skeleton" role="status"><span /><span /><span /></div></main>;
   if (status === 'error' && !data) return <main id="main-content" className="product-page"><ProductError error={error} onRetry={() => refresh()} t={t} /></main>;
   return (
@@ -328,9 +317,9 @@ export default function KnowledgePage() {
       />
       <nav className="knowledge-view-switcher" aria-label={t('knowledge.views.label')}>{VIEWS.map(([item, Icon]) => <button aria-pressed={view === item} className={view === item ? 'is-active' : ''} key={item} onClick={() => { const next = new URLSearchParams(search); next.set('view', item); setSearch(next); }}><Icon aria-hidden="true" size={17} /><span>{t(`knowledge.views.${item}`)}</span></button>)}</nav>
       {status === 'stale' ? <ProductError error={error} onRetry={() => refresh()} t={t} /> : null}
-      {view === 'overview' && !overviewReady ? <p role="status">{t('product.states.loading')}</p> : null}
-      {view === 'overview' && overviewError ? <ProductError error={overviewError} onRetry={() => setOverviewRequest((value) => value + 1)} t={t} /> : null}
-      {view === 'overview' && overviewReady && !overviewError ? <OverviewView home={overviewResponse.home} language={language} overview={overviewResponse.overview} t={t} /> : null}
+      {view === 'overview' && overviewLoading ? <p role="status">{t('product.states.loading')}</p> : null}
+      {view === 'overview' && overviewError ? <ProductError error={overviewError} onRetry={refreshOverview} t={t} /> : null}
+      {view === 'overview' && !overviewLoading && !overviewError ? <OverviewView home={detail.home} language={language} overview={detail.overview} t={t} /> : null}
       {view === 'memory' ? <MemoryView key={projectKey} projectKey={projectKey} search={search} setSearch={setSearch} language={language} t={t} /> : null}
     </main>
   );

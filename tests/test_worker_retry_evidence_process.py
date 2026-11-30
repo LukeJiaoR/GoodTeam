@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import signal
 import sys
+import threading
 
 import pytest
 
@@ -26,6 +27,41 @@ def test_read_only_cli_allows_web_reads_with_its_restricted_tools(tmp_path, adap
     else:
         assert "--sandbox" in command and evidence["runtime_sandbox_mode"] == "plan"
         assert json.loads(command[command.index("--settings") + 1])["permissions"]["allow"] == ["read_url(*)"]
+
+
+def test_inflight_heartbeat_cannot_replace_terminal_status(tmp_path, monkeypatch):
+    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
+    monkeypatch.setattr("goodteam_os.workers.WORKER_HEARTBEAT_INTERVAL_SECONDS", 0.01)
+    workers = WorkerJobStore(tmp_path)
+    job = workers.create_job(run_id="heartbeat", role="research", adapter="claude",
+                             task="Return a local report", context="Isolated fixture")
+    job_root = workers.root / job["id"]
+    owner = threading.current_thread()
+    tick_started, tick_done, terminal_written = threading.Event(), threading.Event(), threading.Event()
+    write_status = workers._write_status
+
+    def slow_status(root, record, status, summary, extra=None):
+        tick = status == "running" and threading.current_thread() is not owner
+        if tick:
+            tick_started.set()
+            terminal_written.wait(timeout=0.5)
+        saved = write_status(root, record, status, summary, extra=extra)
+        if tick:
+            tick_done.set()
+        elif status == "completed":
+            terminal_written.set()
+        return saved
+
+    def complete_pty(*_args, **_kwargs):
+        assert tick_started.wait(timeout=5)
+        return 0, "Report complete.", ""
+
+    monkeypatch.setattr(workers, "_write_status", slow_status)
+    monkeypatch.setattr("goodteam_os.workers._run_command_in_pty", complete_pty)
+    result = workers._run_cli_worker(job_root, job, command=["fixture"], model="fixture", preflight={},
+        label="Offline worker", capture="stdout", summarize=lambda *_: "Completed", use_pty=True)
+    assert tick_done.wait(timeout=5)
+    assert json.loads((job_root / "status.json").read_text())["status"] == result["status"] == "completed"
 
 
 @pytest.mark.parametrize("use_pty", [False, True], ids=["pipe", "pty"])

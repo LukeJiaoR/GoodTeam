@@ -1,12 +1,16 @@
-from goodteam_os.models import _parse_simple_yaml
+import json
+from pathlib import Path
+
+from goodteam_os.models import _parse_simple_yaml, load_model_profile
+from goodteam_os.project_registry import ProjectRegistry
 from goodteam_os.projects import build_project_config, init_project, write_project_config
 
 
 def test_build_project_config_round_trips_through_parser(tmp_path):
     text = build_project_config(
         key="MYAPP",
-        name="My App",
-        repo_path="/home/dev/myapp",
+        name='My "App"\nRelease #1',
+        repo_path="/home/dev/My App: QA #1",
         model_profile="balanced",
         worker_mode="fake",
         delivery_mode="mvp",
@@ -16,7 +20,7 @@ def test_build_project_config_round_trips_through_parser(tmp_path):
 
     parsed = _parse_simple_yaml(config_path)
 
-    assert parsed["name"] == "My App"
+    assert parsed["name"] == 'My "App"\nRelease #1'
     assert parsed["key"] == "MYAPP"
     assert parsed["model_profile"] == "balanced"
     assert parsed["delivery_mode"] == "mvp"
@@ -26,7 +30,7 @@ def test_build_project_config_round_trips_through_parser(tmp_path):
         "implementation": "fake",
         "qa": "fake",
     }
-    assert parsed["repos"]["app"] == "/home/dev/myapp"
+    assert parsed["repos"]["app"] == "/home/dev/My App: QA #1"
     assert "reviewer_profiles" not in parsed
 
 
@@ -40,6 +44,7 @@ def test_parse_simple_yaml_decodes_json_style_quoted_scalars(tmp_path):
                 '  staging_deploy_command: "\\"deploy:prod # safe\\""',
                 "legacy:",
                 "  single_quoted: 'legacy literal'",
+                """  names: [plain, 'design, docs', "QA, code", 007, false]""",
             ]
         )
         + "\n",
@@ -51,6 +56,15 @@ def test_parse_simple_yaml_decodes_json_style_quoted_scalars(tmp_path):
     assert parsed["name"] == "Quoted: Product #1"
     assert parsed["deployment_backend"]["staging_deploy_command"] == '"deploy:prod # safe"'
     assert parsed["legacy"]["single_quoted"] == "legacy literal"
+    assert parsed["legacy"]["names"] == ["plain", "design, docs", "QA, code", "007", "false"]
+
+
+def test_reference_config_selects_an_existing_profile_and_worker_mode():
+    config = _parse_simple_yaml(Path("projects/example.yaml"))
+    assert load_model_profile(Path("models.yaml"), config["model_profile"])["planner"]["primary"]
+    assert (config["worker_backend"]["mode"], config["delivery_mode"], config["source_type"]) == (
+        "fake", "custom", "existing_project",
+    )
 
 
 def test_build_project_config_defaults_repo_to_cwd_placeholder():
@@ -109,3 +123,18 @@ def test_init_project_writes_config_and_returns_doctor_report(tmp_path):
     preflight = report["worker_backend_preflight"]
     assert preflight["mode"] == "fake"
     assert preflight["ready"] is True
+
+
+def test_reregister_by_key_then_path_preserves_existing_registry_fields(tmp_path):
+    path = tmp_path / "projects.json"
+    legacy = {"key": "DEMO", "config_path": str(tmp_path / "old.yaml"), "state_path": "saved", "custom": 7}
+    path.write_text(json.dumps({"projects": [legacy]}))
+    config = tmp_path / "moved.yaml"
+    root = tmp_path / "repo"
+    registry = ProjectRegistry(path)
+
+    registry.register_project(config, key="demo", root=root)
+    registry.register_project(config)
+    entry, = registry.list_registered_projects()
+    assert entry.pop("updated_at")
+    assert entry == {**legacy, "config_path": str(config), "root": str(root)}

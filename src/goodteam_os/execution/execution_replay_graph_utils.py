@@ -38,60 +38,6 @@ BROKER_TRANSITIONS = {
 }
 
 
-def add_node(
-    nodes: list[dict[str, Any]],
-    node_id: str,
-    node_type: str,
-    label: str,
-    *,
-    status: str,
-    event: dict[str, Any] | None,
-    data: dict[str, Any],
-    warnings: list[dict[str, str]] | None = None,
-) -> None:
-    if any(node["id"] == node_id for node in nodes):
-        return
-    event_id = str(event.get("event_id", "")) if event else ""
-    nodes.append(
-        {
-            "id": node_id,
-            "type": node_type,
-            "label": label,
-            "status": status,
-            "occurred_at": str(event.get("created_at", "")) if event else "",
-            "refs": {
-                "ledger_event_ids": [event_id] if event_id else [],
-                "transitions": [str(event_payload(event).get("transition", ""))] if event else [],
-            },
-            "data": data,
-            "warnings": list(warnings or []),
-        }
-    )
-
-
-def add_warning(
-    nodes: list[dict[str, Any]],
-    warnings: list[dict[str, str]],
-    code: str,
-    *,
-    message: str | None = None,
-    after_node_id: str = "",
-) -> None:
-    warning = {"code": code, "message": message or WARNING_MESSAGES.get(code, code)}
-    if code not in {item["code"] for item in warnings}:
-        warnings.append(warning)
-    node_id = f"warning:{code}"
-    add_node(
-        nodes,
-        node_id,
-        "warning",
-        f"Warning: {code}",
-        status="warning",
-        event=None,
-        data={"code": code, "message": warning["message"], "after": after_node_id},
-    )
-
-
 def dict_value(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 

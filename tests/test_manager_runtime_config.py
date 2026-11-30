@@ -1,20 +1,38 @@
 """[INPUT]: 团队存储、Manager 运行配置和独立项目目录。
-[OUTPUT]: 验证配置迁移、默认启动和推理档位。
+[OUTPUT]: 验证配置创建、迁移、默认启动和推理档位。
 [POS]: 通过团队配置验证 Manager 启动边界。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
 from goodteam_os.manager_execution import _manager_settings
+from goodteam_os.models import _parse_simple_yaml
 from goodteam_os.projects import load_project_target
 from goodteam_os.team_control_plane import (
     TeamControlPlaneError, TeamControlPlaneStore, build_team_capability_view,
     build_team_state_from_legacy_config, resolve_worker_from_state,
 )
-from goodteam_os.web import normalize_worker_type_settings
+from goodteam_os.web import _create_project_config_from_request, normalize_worker_type_settings
 from goodteam_os.worker_routing import worker_type_settings_for_role
+
+
+def test_create_project_keeps_manager_settings_and_worker_count(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    manager = {"reasoning_depth": "high", "additional_prompt": '优先审查 "变化"。\n保留上下文。'}
+    result = _create_project_config_from_request(tmp_path, {
+        "project_name": "Demo", "project_key": "DEMO", "docs_path": str(repo), "init_git": False,
+        "worker_type_settings": {"orchestrator": manager, "research": {"desired_instances": 2}},
+        "delivery_contract_required": "false",
+    })
+    assert result["delivery_contract"]["required"] is False
+    persisted = _parse_simple_yaml(Path(result["project_config"]))["worker_type_settings"]
+    assert persisted["orchestrator"] == manager
+    assert normalize_worker_type_settings(persisted) == result["worker_type_settings"]
+    assert result["worker_type_settings"]["research"]["desired_instances"] == 2
 
 
 def test_real_manager_runtime_migrates_without_replacing_worker_backends(tmp_path, monkeypatch):

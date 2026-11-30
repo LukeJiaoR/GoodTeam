@@ -291,20 +291,6 @@ def _is_review_role(role: str) -> bool:
     return lowered in _REVIEW_ROLES or "review" in lowered
 
 
-def _task_status_reason(status: str, unmet_dependencies: Sequence[str]) -> str:
-    if status == "waiting" and unmet_dependencies:
-        return "waiting_for_dependencies"
-    return {
-        "up_next": "not_started",
-        "working": "worker_running",
-        "reviewing": "awaiting_review",
-        "fixing": "fix_in_progress",
-        "blocked": "execution_blocked",
-        "completed": "delivered",
-        "stopped": "stopped",
-    }.get(status, "not_started")
-
-
 def _mission_title(objective: str) -> str:
     first = next((line.strip() for line in objective.splitlines() if line.strip()), "")
     return first[:120]

@@ -1,11 +1,23 @@
+"""[INPUT]: 已选仓库来源及项目理解缓存。
+[OUTPUT]: 仅在理解摘要和来源记录完整且仍匹配时复用项目上下文。
+[POS]: 供项目理解生成、估算与 Manager 后续迭代读取。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+"""
 from __future__ import annotations
 
 import ast
 import hashlib
+import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable
+
+import yaml
+
+from goodteam_os.repository_context import (
+    collect_project_context, render_shallow_directory_tree, summarize_context_file, visible_context_name,
+)
 
 
 CONTEXT_DIR_NAME = ".goodteam/context"
@@ -14,29 +26,40 @@ INDEX_FILE = "index.md"
 SOURCES_FILE = "sources.yaml"
 SOURCES_SCHEMA = "project_context_sources.v2"
 
-_IGNORED_DIRS = {".git", ".goodteam", ".venv", "__pycache__", "node_modules", "dist", "build", ".next"}
-_TEXT_SUFFIXES = {".js", ".jsx", ".ts", ".tsx"}
+_SKELETON_SUFFIXES = {".py", ".js", ".jsx", ".ts", ".tsx"}
+_JS_SIGNATURE = re.compile(
+    r"^\s*(?:(?:export\s+)?(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\([^)]*\)"
+    r"|export\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?\([^)]*\)\s*=>)"
+)
 
 
 def read_context_entry(root: Path) -> dict[str, object] | None:
     context_dir = root / CONTEXT_DIR_NAME
-    understanding_path = context_dir / UNDERSTANDING_FILE
-    try:
-        understanding = understanding_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
+    understanding = _read_text_if_present(context_dir / UNDERSTANDING_FILE)
     if not understanding.strip():
         return None
     index = _read_text_if_present(context_dir / INDEX_FILE)
-    sources = _parse_sources_yaml(context_dir / SOURCES_FILE)
-    if (sources.get("schema_version") != SOURCES_SCHEMA
-            or sources.get("understanding_sha256") != _digest(understanding)
-            or not _sources_current(sources.get("sources", []), root)):
+    manifest = _read_source_manifest(context_dir / SOURCES_FILE)
+    sources = manifest.get("sources")
+    legacy = "source_count" not in manifest and "index_sha256" not in manifest
+    if legacy and sources == "" and index == _deterministic_index([]):
+        sources = manifest["sources"] = []  # The original writer emitted a bare sources: for an empty list.
+    if (manifest.get("schema_version") != SOURCES_SCHEMA
+            or manifest.get("understanding_sha256") != _digest(understanding)
+            or not isinstance(sources, list)
+            or not _sources_current(sources, root)):
+        return None
+    if legacy:
+        # The old index has one bullet per source. Either a topic or a path
+        # can contain a newline, so count markers in its original rendering.
+        if not index.startswith("# Context Index\n") or index.count("\n- ") != _deterministic_index(sources).count("\n- "):
+            return None
+    elif manifest.get("source_count") != str(len(sources)) or manifest.get("index_sha256") != _digest(index):
         return None
     return {
         "understanding": understanding,
         "index": index,
-        "sources": sources,
+        "sources": manifest,
         "source": "l1_cache",
     }
 
@@ -86,7 +109,7 @@ def build_code_skeleton(root: Path, *, max_files: int = 400, max_bytes: int = 1_
         relative = path.relative_to(root)
         lines.append(f"- {relative}")
         lines.extend(f"  - {signature}" for signature in signatures)
-    return "\n".join(line for line in lines if line is not None)
+    return "\n".join(lines)
 
 
 def generate_context_entry(
@@ -98,16 +121,16 @@ def generate_context_entry(
     context_dir = root / CONTEXT_DIR_NAME
     context_dir.mkdir(parents=True, exist_ok=True)
     source_records = [_source_record(source, root=root) for source in sources]
+    understanding = _deterministic_understanding(sources)
     if generator is not None:
-        prompt = _generation_prompt(sources)
-        understanding = generator(prompt)
-    else:
-        understanding = _deterministic_understanding(sources)
+        understanding = generator(understanding)
     index = _deterministic_index(sources)
     source_record = {
         "schema_version": SOURCES_SCHEMA,
         "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "understanding_sha256": _digest(understanding),
+        "index_sha256": _digest(index),
+        "source_count": str(len(source_records)),
         "sources": source_records,
     }
     if not _sources_current(source_records, root):
@@ -117,7 +140,9 @@ def generate_context_entry(
     index_path = context_dir / INDEX_FILE
     understanding_path.write_text(understanding, encoding="utf-8")
     index_path.write_text(index, encoding="utf-8")
-    (context_dir / SOURCES_FILE).write_text(_dump_sources_yaml(source_record), encoding="utf-8")
+    (context_dir / SOURCES_FILE).write_text(
+        yaml.safe_dump(source_record, sort_keys=False, allow_unicode=True), encoding="utf-8",
+    )
     return {
         "understanding_path": str(understanding_path),
         "index_path": str(index_path),
@@ -135,8 +160,6 @@ def load_or_generate_context(
     entry = read_context_entry(root)
     if entry is not None:
         return {"entry": entry, "estimate": None, "generated": False, "source": "l1_cache"}
-
-    from goodteam_os.repository_context import collect_project_context
 
     sources = collect_project_context(project_config)
     if not sources:
@@ -162,116 +185,56 @@ def _read_text_if_present(path: Path) -> str:
         return ""
 
 
-def _parse_sources_yaml(path: Path) -> dict[str, object]:
+def _read_source_manifest(path: Path) -> dict:
+    text = _read_text_if_present(path)
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        # The original v2 writer indented its list and wrote Python repr for
+        # quoted values. Bare legacy strings can contain YAML indicators.
+        header, legacy, entries = text.partition("\nsources:\n  - ")
+        if legacy:
+            return {**_legacy_manifest_fields(header), "sources": [
+                _legacy_manifest_fields(row) for row in entries.split("\n  - ")
+            ]}
+        # The v2 API treats every scalar, including timestamps, as text.
+        record = yaml.load(text, Loader=yaml.BaseLoader)
+    except (ValueError, SyntaxError, yaml.YAMLError, RecursionError):
         return {}
-    result: dict[str, object] = {}
-    sources: list[dict[str, str]] = []
-    current: dict[str, str] | None = None
-    for raw_line in text.splitlines():
-        line = raw_line.rstrip()
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped == "sources:":
-            result["sources"] = sources
-            continue
-        if stripped.startswith("- "):
-            current = {}
-            sources.append(current)
-            item = stripped[2:]
-            if ": " in item:
-                key, value = item.split(": ", 1)
-                current[key] = _unquote_yaml_scalar(value)
-            continue
-        if raw_line.startswith("  ") and current is not None and ": " in stripped:
-            key, value = stripped.split(": ", 1)
-            current[key] = _unquote_yaml_scalar(value)
-            continue
-        if ": " in stripped:
-            key, value = stripped.split(": ", 1)
-            result[key] = _unquote_yaml_scalar(value)
-    if sources and "sources" not in result:
-        result["sources"] = sources
-    return result
+    return record if isinstance(record, dict) else {}
 
 
-def _dump_sources_yaml(record: dict[str, object]) -> str:
-    lines = [f"{key}: {_quote_yaml_scalar(str(record.get(key, '')))}"
-             for key in ("schema_version", "generated_at", "understanding_sha256")]
-    lines.append("sources:")
-    for source in record.get("sources", []):
-        if not isinstance(source, dict):
-            continue
-        first = True
-        for key in ["repo", "path", "url", "purpose", "topic", "kind", "value",
-                    "relative_path", "snapshot_kind", "sha256"]:
-            value = source.get(key)
-            if value is None or value == "":
-                continue
-            prefix = "  - " if first else "    "
-            lines.append(f"{prefix}{key}: {_quote_yaml_scalar(str(value))}")
-            first = False
-        if first:
-            lines.append("  - value: ''")
-    return "\n".join(lines) + "\n"
-
-
-def _quote_yaml_scalar(value: str) -> str:
-    if not value or any(char in value for char in [":", "#", "\n", "'", '"']):
-        return repr(value)
-    return value
-
-
-def _unquote_yaml_scalar(value: str) -> str:
-    value = value.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-        return value[1:-1]
-    return value
+def _legacy_manifest_fields(block: str) -> dict[str, str]:
+    fields = {}
+    for line in block.splitlines():
+        key, value = line.strip().split(": ", 1)
+        if value[:1] in {"'", '"'} and value.endswith(value[0]):
+            value = ast.literal_eval(value)
+        if key in fields or not isinstance(value, str):
+            raise ValueError("Invalid legacy context field")
+        fields[key] = value
+    return fields
 
 
 def _iter_skeleton_files(root: Path):
-    for path in sorted(root.rglob("*"), key=lambda item: str(item.relative_to(root)).lower()):
-        if any(part in _IGNORED_DIRS or part.startswith(".") for part in path.relative_to(root).parts):
-            continue
-        if path.is_file() and (path.suffix == ".py" or path.suffix in _TEXT_SUFFIXES):
-            yield path
+    files = []
+    for parent, directories, names in os.walk(root):
+        directories[:] = [name for name in directories if visible_context_name(name)]
+        for name in names:
+            path = Path(parent) / name
+            if visible_context_name(name) and path.suffix in _SKELETON_SUFFIXES and path.is_file():
+                files.append(path)
+    return sorted(files, key=lambda path: str(path.relative_to(root)).lower())
 
 
 def _render_directory_tree(root: Path) -> str:
-    try:
-        from goodteam_os.repository_context import render_shallow_directory_tree
-
-        tree = render_shallow_directory_tree(root)
-        if tree:
-            return tree
-    except Exception:
-        pass
-    lines = [f"{root.name}/"]
-    try:
-        children = sorted(root.iterdir(), key=lambda item: item.name.lower())
-    except OSError:
-        return "\n".join(lines)
-    for child in children:
-        if child.name in _IGNORED_DIRS or child.name.startswith("."):
-            continue
-        lines.append(f"- {child.name}{'/' if child.is_dir() else ''}")
-    return "\n".join(lines)
+    return render_shallow_directory_tree(root) or f"{root.name}/"
 
 
 def _file_signatures(path: Path) -> list[str]:
-    if path.suffix == ".py":
-        return _python_signatures(path)
-    if path.suffix in _TEXT_SUFFIXES:
-        return _js_ts_signatures(path)
-    return []
-
-
-def _python_signatures(path: Path) -> list[str]:
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if path.suffix != ".py":
+            return [match.group().strip() for line in text.splitlines() if (match := _JS_SIGNATURE.match(line))]
+        tree = ast.parse(text)
     except (OSError, UnicodeDecodeError, SyntaxError):
         return []
     lines: list[str] = []
@@ -294,26 +257,6 @@ def _format_arguments(args: ast.arguments) -> str:
     if args.kwarg is not None:
         parts.append(f"**{args.kwarg.arg}")
     return ", ".join(parts)
-
-
-def _js_ts_signatures(path: Path) -> list[str]:
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return []
-    signatures: list[str] = []
-    patterns = [
-        re.compile(r"^\s*export\s+(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\([^)]*\)"),
-        re.compile(r"^\s*export\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?\([^)]*\)\s*=>"),
-        re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\([^)]*\)"),
-    ]
-    for line in lines:
-        for pattern in patterns:
-            match = pattern.match(line)
-            if match:
-                signatures.append(match.group(0).strip())
-                break
-    return signatures
 
 
 def _deterministic_understanding(sources: list[dict]) -> str:
@@ -354,13 +297,7 @@ def _source_summary(source: dict) -> str:
 
 
 def _summarize_text(content: str) -> str:
-    try:
-        from goodteam_os.repository_context import summarize_context_file
-
-        return _cap(summarize_context_file(content).strip())
-    except Exception:
-        lines = [line.strip() for line in content.splitlines() if line.strip()]
-        return _cap(" ".join(lines[:6]))
+    return _cap(summarize_context_file(content).strip())
 
 
 def _cap(value: str, limit: int = 1200) -> str:
@@ -391,34 +328,29 @@ def _source_digest(source: dict, root: Path) -> str:
 
 def _sources_current(sources: list[dict], root: Path) -> bool:
     try:
-        return all(re.fullmatch(r"[a-f0-9]{64}", source.get("sha256", ""))
+        return all(isinstance(source, dict) and all(isinstance(value, str) for value in source.values())
+                   and re.fullmatch(r"[a-f0-9]{64}", source.get("sha256", ""))
                    and _source_digest(source, root) == source["sha256"] for source in sources)
     except (OSError, ValueError, KeyError):
         return False
 
 
 def _source_record(source: dict, *, root: Path) -> dict[str, str]:
-    record = {
-        "repo": str(source.get("repo", "")),
-        "path": str(source.get("path", "")),
-        "url": str(source.get("url", "")),
-        "purpose": str(source.get("purpose", "")),
-        "topic": str(source.get("topic", "")),
-        "kind": str(source.get("kind", "")),
-        "value": str(source.get("value", "")),
-    }
-    if not record["path"]:
+    record = {key: str(source[key]) for key in ("repo", "path", "url", "purpose", "topic", "kind", "value")
+              if key in source and source[key] != ""}
+    if not record.get("path"):
         return {**record, "snapshot_kind": "captured",
                 "sha256": _digest(str(source.get("content") or source.get("summary") or ""))}
     path = Path(record["path"]).resolve()
     record["path"] = str(path)
-    if path.is_relative_to(root.resolve()):
-        record["relative_path"] = str(path.relative_to(root.resolve()))
+    root = root.resolve()
+    if path.is_relative_to(root):
+        record["relative_path"] = str(path.relative_to(root))
     record["snapshot_kind"] = ("file" if path.is_file() else "directory_tree"
                                if source.get("purpose") == "Shallow project directory overview" else "code_skeleton")
-    record["sha256"] = _source_digest(record, root)
+    captured = source.get("source_sha256")
+    if (record["snapshot_kind"] in {"directory_tree", "code_skeleton"} and isinstance(source.get("summary"), str)
+            and source.get("purpose") in {"Shallow project directory overview", "Code skeleton", "Project context directory"}):
+        captured = _digest(source["summary"])
+    record["sha256"] = captured or _source_digest(record, root)
     return record
-
-
-def _generation_prompt(sources: list[dict]) -> str:
-    return _deterministic_understanding(sources)

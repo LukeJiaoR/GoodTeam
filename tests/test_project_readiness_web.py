@@ -7,6 +7,7 @@ import pytest
 
 from goodteam_os import web
 from goodteam_os.project_import import ProjectImportError, confirm_project_mode, import_project
+from goodteam_os.project_readiness import ProjectReadinessStore
 
 
 def _sync_dispatch(
@@ -118,6 +119,57 @@ def test_new_project_api_persists_brief_and_never_writes_target(
     assert list(root.iterdir()) == []
 
 
+def test_failed_preflight_can_retry_and_wait_for_confirmation(tmp_path):
+    workspace = tmp_path / "workspace"
+    root = tmp_path / "repo"
+    root.mkdir()
+    key = import_project(workspace, str(root))["project"]["project_key"]
+    confirm_project_mode(workspace, key, root, "new_project")
+    reports = iter([{"status": "fail", "message": "offline"}, {"status": "warn", "message": "check manually"}])
+    executor = web.ProjectReadinessExecutor(workspace, preflight=lambda _key: next(reports))
+
+    failed = executor.start(key, root, {"goal": "Build", "brief": "Local project"}, background=False)
+    step = next(step for step in failed["steps"] if step["id"] == "worker_preflight")
+    assert failed["execution"]["status"] == step["status"] == "failed"
+    assert step["error"]["message"] == "offline" and step["completed_at"]
+    assert step["recovery"] == ["configure_worker", "retry_readiness"]
+
+    waiting = executor.retry(key, root, background=False)
+    step = next(step for step in waiting["steps"] if step["id"] == "worker_preflight")
+    assert waiting["execution"]["status"] == step["status"] == "needs_input"
+    assert waiting["execution"]["attempt"] == 2 and step["completed_at"] is None
+    assert step["input_requirements"]["message"] == step["error"]["message"] == "check manually"
+    assert executor.artifact(key, root, step["artifact_refs"][0])["content"]["status"] == "warn"
+    with pytest.raises(web.ReadinessExecutionError, match="explicitly acknowledged"):
+        executor.submit_input(key, root, step["id"], {"confirmed": False}, background=False)
+    assert executor.status(key, root) == waiting
+    ready = executor.submit_input(key, root, step["id"], {"confirmed": True}, background=False)
+    assert ready["lifecycle"] == "ready" and ready["execution"]["current_step_id"] == ""
+
+
+def test_failed_mode_confirmation_restores_original_readiness_and_can_retry(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    root = tmp_path / "repo"
+    root.mkdir()
+    key = import_project(workspace, str(root))["project"]["project_key"]
+    path = workspace / "state" / "projects" / key / "readiness.json"
+    original = path.read_bytes()
+    inode = path.stat().st_ino
+
+    def fail_verification(_store, _key):
+        assert json.loads(path.read_bytes())["project_mode"] == "existing_project"
+        raise OSError("verification failed")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(ProjectReadinessStore, "_verify_anchored_write", fail_verification)
+        with pytest.raises(OSError, match="verification failed"):
+            confirm_project_mode(workspace, key, root, "existing_project")
+
+    assert path.read_bytes() == original
+    assert path.stat().st_ino == inode
+    assert confirm_project_mode(workspace, key, root, "existing_project")["project_mode"] == "existing_project"
+
+
 def test_readiness_step_artifact_api_uses_step_id_not_a_filesystem_path(
     tmp_path: Path,
     synchronous_ready_executor: None,
@@ -181,23 +233,36 @@ def test_project_config_key_change_between_lookup_and_load_fails_closed(
     root = tmp_path / "repo"
     root.mkdir()
     key = import_project(workspace, str(root))["project"]["project_key"]
-    real_load = web.load_project_target
-    calls = 0
+    original_lookup = web._project_config_for_key
 
-    def changing_load(config_path: Path) -> dict[str, object]:
-        nonlocal calls
-        calls += 1
-        target = dict(real_load(config_path))
-        if calls >= 2:
-            target["key"] = "OTHER"
-        return target
+    def change_key_after_lookup(workspace, key):
+        path = original_lookup(workspace, key)
+        path.write_text("key: OTHER\n", encoding="utf-8")
+        return path
 
-    monkeypatch.setattr(web, "load_project_target", changing_load)
+    monkeypatch.setattr(web, "_project_config_for_key", change_key_after_lookup)
 
     with pytest.raises(web.ProjectApiError) as captured:
         web._project_target_and_root(workspace, key)
 
     assert captured.value.code == "project_config_changed"
+
+
+def test_project_list_preserves_removal_while_registry_is_unreadable(tmp_path):
+    from goodteam_os.project_registry import ProjectRegistry
+
+    config = tmp_path / "projects" / "removed.local.yaml"
+    config.parent.mkdir()
+    config.write_text("key: REMOVED\n")
+    registry = ProjectRegistry()
+    registry.set_configs_removed([config], removed=True)
+    saved = registry.registry_path.read_bytes()
+    registry.registry_path.write_bytes(b"{")
+    with pytest.raises(web.ProjectApiError) as error:
+        web.handle_project_api_get(tmp_path, "/api/projects")
+    assert (error.value.status, error.value.code) == (503, "project_registry_unavailable")
+    registry.registry_path.write_bytes(saved)
+    assert web.handle_project_api_get(tmp_path, "/api/projects") == (200, {"projects": []})
 
 
 def test_invalid_artifact_step_segment_uses_stable_error() -> None:

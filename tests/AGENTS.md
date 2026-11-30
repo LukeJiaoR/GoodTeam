@@ -19,30 +19,31 @@ test_ci_change_classifier.py: One smoke check for focused CI classifier paths af
 test_cli_doctor.py: 验证 CLI 检查与 CodeBuddy ACP 模型目录。
 test_codex_app_server.py: Protocol subprocess evidence; these tests do not invoke a model provider.
 test_codex_local_engine.py: 验证 codex local engine 的行为。
-test_context_freshness.py: Project iterations must not reuse understanding of changed source files.
+test_context_freshness.py: 核对项目理解缓存的来源内容、完整清单、索引与既有记录兼容性。
 test_conversation_attachments.py: 验证 conversation attachments 的行为。
 test_database_subprocess.py: 验证数据库配置隔离与连接池退出清理。
 test_delivery_backlog_judgment.py: Real grant/ledger/question/answer/queue path; Manager and capability are fixtures.
-test_delivery_feedback_drain.py: Real grant/ledger/source/discovery; Git verification and Manager are fixtures.
+test_delivery_feedback_drain.py: 验证交付事件和批次状态一起保存，Manager 逐项消费已验证结果。
 test_discovery_context_refresh.py: Real discovery/grant/ledger path; original Git verifier and Manager are fixtures.
 test_dispatch_capacity.py: Ten is a real direct-dispatch concurrency bound, not a planning limit.
 test_dispatch_isolation.py: 共享派工池通过 Git worktree 验证隔离、确认重放与失败证据。
-test_dispatch_shared_capacity.py: Actual shared locking/threads/process exit; Worker terminal bytes are fixtures.
+test_dispatch_shared_capacity.py: 验证共享容量、Worker 原子发布和进程退出后的执行槽保留。
 test_execution_authority.py: Semantic authority checks use isolated storage and no provider execution.
 test_execution_cli.py: 验证 execution cli 的行为。
 test_execution_idempotency.py: 验证 execution idempotency 的行为。
-test_execution_ledger.py: 验证 execution ledger 的行为。
+test_execution_ledger.py: 验证账本回放，以及文件和 PostgreSQL 下并发 CI 回调的去重与编号。
 test_execution_path_claims.py: 验证 execution path claims 的行为。
-test_execution_review_surfaces.py: 验证 CLI/HTTP 证据查询与记忆归档回放一致。
+test_execution_review_surfaces.py: 验证证据查询、记忆归档回放、PR 补丁中断恢复及旧记录回读。
 test_execution_sandbox_integration.py: 验证 execution sandbox integration 的行为。
 test_feedback_recovery_handoff.py: Explicit recovery rejoins released feedback ownership; execution is a fixture.
 test_full_smoke_preflight.py: 验证 full smoke preflight 的行为。
 test_goal_assessment_native.py: 验证 goal assessment native 的行为。
 test_goal_continuation.py: 验证 Goal 权限与真实批次证据。
 test_goal_continuation_http.py: Real HTTP/background service/run/Worker evidence, with synthetic local models.
-test_greenfield_recovery.py: Representative regressions from the real StockFlow greenfield trial.
-test_init.py: 验证 init 的行为。
+test_greenfield_recovery.py: 验证空项目的原批次恢复、结果重放及会话写入失败时的任务状态。
+test_init.py: 核对项目初始化、配置字符串往返、示例档位与注册表兼容性。
 test_legacy_launch_routes.py: 验证已退役的写入口返回 404，历史操作记录仍可读取。
+test_local_json.py: 核对 Worker 与 Pi 共用的原子本地 JSON 写入及替换失败回滚。
 test_iteration_context_inputs.py: Representative continuity, complete-prompt budget and planner replay contracts.
 test_manager_app_server_lifecycle.py: 验证 Manager 原生会话的首次仓库读取、并发控制、角色记忆与只读回退。
 test_manager_assignment.py: 验证 CodeBuddy 的只读终端与首次派工、Codex 根据 Worker 结果继续派工。
@@ -53,7 +54,7 @@ test_manager_dialogue.py: Offline continuation adapter with an in-memory checkpo
 test_manager_execution.py: Manager conversation uses native threads and plain replies, never WorkerJobs.
 test_manager_goal_intake.py: Saving later work never admits it into an already active Goal.
 test_manager_input_priority.py: Durable admission and native recovery do not block project conversation.
-test_manager_runtime_config.py: 验证 Manager 配置迁移、默认启动和推理档位。
+test_manager_runtime_config.py: 验证 Manager 配置的创建、迁移、默认启动和推理档位。
 test_manager_runtime_observation.py: Read real local session files; no provider execution or paid Manager call.
 test_manager_skill_context.py: Native Manager input reuses pinned Role/Skill records without a Worker job.
 test_manager_tools.py: 验证委派校验先于操作登记，保留完整验收标准、原队列身份和项目控制额度。
@@ -96,7 +97,7 @@ test_project_observation_judgment.py: Offline judgment contract; no live Manager
 test_project_observation_runtime.py: Native observation integration with local event files and a simulated Manager.
 test_project_outcome_discovery.py: 验证交付驱动续跑、批次回执绑定和新 Work 反馈对候选判断的影响。
 test_project_question_board.py: One lifecycle through real file stores/locks, with explicit Manager packets.
-test_project_readiness_web.py: 验证 project readiness web 的行为。
+test_project_readiness_web.py: 验证项目列表的移除状态、就绪 API 与模式确认的回滚重试。
 test_project_running_observation.py: Observation input contract, not autonomous model/provider acceptance.
 test_project_worker_follow_up.py: Manager decision -> durable original Pi queue; no external model requests.
 test_providers.py: 隔离 PostgreSQL 中的共用 Provider，以及原派工的 QA Skill 和重试凭据。
@@ -111,11 +112,11 @@ test_review_capture.py: Pinned native JSONL compatibility; no provider or projec
 test_review_inputs.py: The tool-free local Reviewer still receives the complete inline input.
 test_review_question_ready.py: Real local grant/ledger/board route with terminal-evidence and model fixtures.
 test_role_loop_composition.py: Real Manager choice -> queue -> batch -> Role method capture, before Git execution.
-test_role_runtime_source.py: Explicit configuration reuse reaches original Worker jobs, not a new pool.
+test_role_runtime_source.py: 验证团队快照的后端状态一致性和 Worker 作业对显式运行配置的复用。
 test_role_skill_input.py: Ordinary Role input contract only; no native runtime or paid invocation.
 test_running_human_board.py: Real grant/ledger/question/answer/queue path; Manager and capability are fixtures.
-test_selected_task_entry.py: 验证单任务确认和批次确认复用队列准入。
-test_skill_library.py: 验证 skill library 的行为。
+test_selected_task_entry.py: 验证单任务确认复用队列准入，确认写入中断后按原团队版本恢复。
+test_skill_library.py: 验证 Skill 库安装、重放与注册表原子写入。
 test_task_assistant.py: Project research uses task intake; import and reads never start inspection.
 test_task_assistant_session.py: 验证 task assistant session 的行为。
 test_task_delegation.py: Persisted assignment -> runtime track -> job evidence, without a live provider.
@@ -124,6 +125,6 @@ test_web_cors.py: CORS response-header policy, independent of POST execution aut
 test_web_search.py: 验证 web search 的行为。
 test_worker_invocation_context.py: Real job persistence/readback with fixture states, not live-model acceptance.
 test_worker_output_context.py: Offline original Runtime entry -> existing Manager observation contract.
-test_worker_retry_evidence_process.py: Actual offline CLI boundaries: retry evidence, host timeout, and artifact copy.
+test_worker_retry_evidence_process.py: 验证离线 CLI 心跳和终态的写入顺序、超时、重试凭据与产物留存。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

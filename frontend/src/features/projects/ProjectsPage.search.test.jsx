@@ -104,3 +104,16 @@ test('Back and Forward restore literal search queries while typing replaces only
   expect(params().get('filter')).toBe('active');
   expect(params().get('source')).toBe('bookmark');
 });
+
+test('explains a registry failure in Chinese and shows the current list after retry', async () => {
+  const api = { listProjects: vi.fn()
+    .mockImplementationOnce(() => { throw Object.assign(new Error('Registry unreadable'), { code: 'project_registry_unavailable' }); })
+    .mockResolvedValueOnce({ projects: [] }) };
+  const router = createMemoryRouter([{ path: '/projects', element: <ProjectsPage api={api} language="zh-CN" /> }],
+    { initialEntries: ['/projects'] });
+  render(<RouterProvider router={router} />);
+  const alert = await screen.findByRole('alert', { name: '项目注册表暂时无法读取，请在恢复后重试。' });
+  await userEvent.click(within(alert).getByRole('button', { name: '重试' }));
+  expect(await screen.findByRole('heading', { name: '添加第一个项目' })).toBeVisible();
+  expect(api.listProjects).toHaveBeenCalledTimes(2);
+});

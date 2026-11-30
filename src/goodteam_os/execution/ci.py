@@ -8,7 +8,7 @@ from typing import Any
 
 from goodteam_os.execution.github import GitHubClient, GitHubExecutionBindingStore
 from goodteam_os.execution.ledger import ExecutionLedger
-from goodteam_os.execution.models import ExecutionActor, LedgerEvent, LedgerEventType
+from goodteam_os.execution.models import ExecutionActor, LedgerEventType
 
 
 Clock = Callable[[], str]
@@ -106,16 +106,9 @@ class CIStatusService:
         }
         if reason is not None:
             payload["reason"] = reason
-        if _has_observation(self.ledger, execution_id, payload["observation_key"]):
-            return
-        self.ledger.append_event(
-            _ledger_event(
-                self.ledger,
-                execution_id=execution_id,
-                task_id=resolved_task_id,
-                payload=payload,
-                created_at=self._clock(),
-            )
+        self.ledger.record_event(
+            execution_id, resolved_task_id, event_type=LedgerEventType.STATUS_CHANGED, actor=ExecutionActor.GITHUB,
+            payload=payload, created_at=self._clock(), match_fields=("transition", "observation_key"),
         )
 
 
@@ -135,26 +128,6 @@ def _check_state(check: dict[str, Any]) -> str:
     if status == "completed" and normalized_conclusion in FAILING_CONCLUSIONS:
         return "failed"
     return "pending"
-
-
-def _ledger_event(
-    ledger: ExecutionLedger,
-    *,
-    execution_id: str,
-    task_id: str,
-    payload: dict[str, Any],
-    created_at: str,
-) -> LedgerEvent:
-    event_number = len(ledger.read_events(execution_id)) + 1
-    return LedgerEvent(
-        event_id=f"{execution_id}:{event_number:04d}:status_changed:ci_observed",
-        execution_id=execution_id,
-        task_id=task_id,
-        event_type=LedgerEventType.STATUS_CHANGED,
-        actor=ExecutionActor.GITHUB,
-        payload=payload,
-        created_at=created_at,
-    )
 
 
 def _utc_now() -> str:
@@ -180,11 +153,3 @@ def _observation_key(
         "reason": reason,
     }
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
-
-
-def _has_observation(ledger: ExecutionLedger, execution_id: str, observation_key: str) -> bool:
-    return any(
-        event.payload.get("transition") == "ci_observed"
-        and event.payload.get("observation_key") == observation_key
-        for event in ledger.read_events(execution_id)
-    )

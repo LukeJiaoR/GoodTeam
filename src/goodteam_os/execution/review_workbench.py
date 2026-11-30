@@ -7,7 +7,7 @@ from typing import Any
 
 from goodteam_os.execution.evidence import ExecutionEvidenceService
 from goodteam_os.execution.ledger import ExecutionLedger
-from goodteam_os.execution.models import ExecutionActor, LedgerEvent, LedgerEventType
+from goodteam_os.execution.models import ExecutionActor, LedgerEventType
 from goodteam_os.execution.review_workbench_contract import (
     ALLOWED_REVIEW_DECISIONS,
     Clock,
@@ -104,57 +104,22 @@ class ReviewWorkbenchService:
             raise ValueError(f"Execution not found: {execution_id}")
 
         evidence = self.evidence_service.get_evidence(execution_id)
-        decision_evidence_hash = _decision_evidence_hash(evidence)
-        existing = matching_decision_event(
-            replay["events"],
-            decision=normalized_decision,
-            reviewer=normalized_reviewer,
-            reason=normalized_reason,
-            decision_evidence_hash=decision_evidence_hash,
-        )
-        if existing is not None:
-            return {"status": "deduped", "event": json_ready(existing)}
-
-        event = self._decision_event(
-            execution_id,
-            task_id=str(evidence.get("task_id") or execution_id),
-            decision=normalized_decision,
-            reviewer=normalized_reviewer,
-            reason=normalized_reason,
-            evidence=evidence,
-        )
-        self.ledger.append_event(event)
+        decision_fields = dict(decision=normalized_decision, reviewer=normalized_reviewer, reason=normalized_reason)
+        evidence_hash = _decision_evidence_hash(evidence)
+        with self.ledger.event_lock(execution_id):
+            existing = matching_decision_event(self.ledger.read_events(execution_id), **decision_fields,
+                                               decision_evidence_hash=evidence_hash)
+            if existing is not None:
+                return {"status": "deduped", "event": json_ready(existing)}
+            reviewed_at = self._clock()
+            event, _ = self.ledger.record_event(
+                execution_id, str(evidence.get("task_id") or execution_id),
+                event_type=LedgerEventType.REVIEW_RECORDED, actor=ExecutionActor.SYSTEM,
+                payload=_decision_payload(execution_id, **decision_fields, reviewed_at=reviewed_at,
+                                          evidence=evidence, decision_evidence_hash=evidence_hash),
+                created_at=reviewed_at,
+            )
         return {"status": "recorded", "event": json_ready(event)}
-
-    def _decision_event(
-        self,
-        execution_id: str,
-        *,
-        task_id: str,
-        decision: str,
-        reviewer: str,
-        reason: str,
-        evidence: dict[str, Any],
-    ) -> LedgerEvent:
-        event_number = len(self.ledger.read_events(execution_id)) + 1
-        reviewed_at = self._clock()
-        payload = _decision_payload(
-            execution_id,
-            decision=decision,
-            reviewer=reviewer,
-            reason=reason,
-            reviewed_at=reviewed_at,
-            evidence=evidence,
-        )
-        return LedgerEvent(
-            event_id=_decision_event_id(execution_id, event_number),
-            execution_id=execution_id,
-            task_id=task_id,
-            event_type=LedgerEventType.REVIEW_RECORDED,
-            actor=ExecutionActor.SYSTEM,
-            payload=payload,
-            created_at=reviewed_at,
-        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -179,6 +144,7 @@ def _decision_payload(
     reason: str,
     reviewed_at: str,
     evidence: dict[str, Any],
+    decision_evidence_hash: str,
 ) -> dict[str, Any]:
     return {
         "transition": REVIEW_DECISION_TRANSITION,
@@ -194,7 +160,7 @@ def _decision_payload(
         "evidence_ref": f"evidence/{execution_id}.json",
         "evidence_schema_version": str(evidence.get("schema_version", "")),
         "evidence_hash": stable_hash(evidence),
-        "decision_evidence_hash": _decision_evidence_hash(evidence),
+        "decision_evidence_hash": decision_evidence_hash,
         "reviewed_at": reviewed_at,
     }
 
@@ -220,13 +186,6 @@ def _is_workbench_decision_event(event: Any) -> bool:
         isinstance(payload, dict)
         and payload.get("transition") == REVIEW_DECISION_TRANSITION
         and payload.get("source") == "review_workbench"
-    )
-
-
-def _decision_event_id(execution_id: str, event_number: int) -> str:
-    return (
-        f"{execution_id}:{event_number:04d}:"
-        f"{LedgerEventType.REVIEW_RECORDED.value}:{REVIEW_DECISION_TRANSITION}"
     )
 
 

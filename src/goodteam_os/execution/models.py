@@ -136,7 +136,7 @@ class RuntimePolicy(_JsonModel):
             _dict_copy(self.external_invocation, "external_invocation"),
         )
         object.__setattr__(self, "sandbox", _dict_copy(self.sandbox, "sandbox"))
-        object.__setattr__(self, "path_scope", _path_scope_policy(self.path_scope))
+        object.__setattr__(self, "path_scope", _path_scope(self.path_scope))
         object.__setattr__(self, "verification", _dict_copy(self.verification, "verification"))
         object.__setattr__(self, "operator_flags", _dict_copy(self.operator_flags, "operator_flags"))
         object.__setattr__(self, "sources", _string_list(self.sources))
@@ -269,17 +269,6 @@ def _dict_list(value: Any, field_name: str) -> list[dict[str, Any]]:
 
 
 def _path_scope(value: Any) -> dict[str, Any]:
-    path_scope = _dict_copy(value, "path_scope")
-    normalized: dict[str, Any] = {}
-    for key, item in path_scope.items():
-        if key in {"focus_paths", "allowed_paths", "excluded_paths"}:
-            normalized[key] = _string_list(item)
-        else:
-            normalized[str(key)] = item
-    return normalized
-
-
-def _path_scope_policy(value: Any) -> dict[str, Any]:
     path_scope = _dict_copy(value, "path_scope")
     normalized: dict[str, Any] = {}
     for key, item in path_scope.items():

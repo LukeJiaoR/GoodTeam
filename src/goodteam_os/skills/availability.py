@@ -11,15 +11,13 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
-import fcntl
-import json
 import os
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .filesystem import directory, open_lock_file, regular_file, subdirectory, write_new
-from .models import SkillConflict, SkillError, SkillScope, bounded_text, canonical_json, content_digest, identifier
+from .filesystem import directory, exclusive_file_lock, regular_file, replace_file, subdirectory, write_new
+from .models import SkillConflict, SkillError, SkillScope, bounded_text, canonical_json, content_digest, decode_stored_object, identifier
 from .store import SkillStore
 
 AVAILABILITY_SCHEMA = "skill_availability.v1"
@@ -31,22 +29,8 @@ def _digest(value: Any) -> str:
 
 
 def _decode(data: bytes) -> dict[str, Any]:
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError("Duplicate key")
-            result[key] = value
-        return result
-
-    try:
-        value = json.loads(data, object_pairs_hook=pairs)
-        if not isinstance(value, dict):
-            raise ValueError("Expected object")
-        canonical_json(value)
-        return value
-    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
-        raise SkillError("availability_corrupt", "Current Skill availability metadata is invalid.") from exc
+    return decode_stored_object(data, canonical_json, code="availability_corrupt",
+                                message="Current Skill availability metadata is invalid.")
 
 
 class SkillAvailabilityStore:
@@ -72,13 +56,8 @@ class SkillAvailabilityStore:
     def _locked(self):
         with directory(self.root) as root_fd:
             with subdirectory(root_fd, self.scope.namespace) as fd:
-                lock = open_lock_file(fd, ".lock")
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
+                with exclusive_file_lock(fd, ".lock"):
                     yield fd
-                finally:
-                    fcntl.flock(lock, fcntl.LOCK_UN)
-                    os.close(lock)
 
     def _check_scope(self, scope: SkillScope) -> None:
         if not isinstance(scope, SkillScope) or scope != self.scope:
@@ -200,16 +179,7 @@ class SkillAvailabilityStore:
         if len(data) > MAX_AVAILABILITY_BYTES:
             raise SkillError("availability_limit", "Current Skill availability metadata limit reached; no change committed.")
         with subdirectory(fd, "registry") as registry_fd:
-            temporary = ".index-" + uuid4().hex
-            try:
-                write_new(registry_fd, temporary, data)
-                os.replace(temporary, "index.json", src_dir_fd=registry_fd, dst_dir_fd=registry_fd)
-                os.fsync(registry_fd)
-            finally:
-                try:
-                    os.unlink(temporary, dir_fd=registry_fd)
-                except FileNotFoundError:
-                    pass
+            replace_file(registry_fd, "index.json", data)
 
     def current_status(self, scope: SkillScope, skill_id: str, version_id: str) -> dict[str, Any]:
         """Concrete TaskSkillLockStore availability reader; no cached allow state."""

@@ -10,6 +10,7 @@ from goodteam_os.dispatch_workspace import dispatch_artifact_root, dispatch_job_
 from goodteam_os.memory_storage import atomic_write, read_bytes, role_lock
 from goodteam_os.parallel_capacity import DEFAULT_MAX_CONCURRENT_WORKERS
 from goodteam_os.skills.models import canonical_json
+from goodteam_os.skills.worker_creation_lock import published_job_paths
 import json
 
 
@@ -92,7 +93,7 @@ def _unmanaged_running(project_root, slots):
     root = Path(project_root) / '.goodteam' / 'workers' / 'jobs'
     if not root.exists():
         return 0
-    for directory in root.iterdir():
+    for directory in published_job_paths(root):
         raw = read_bytes(directory / 'job.json')
         if raw is None:
             continue
