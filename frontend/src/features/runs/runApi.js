@@ -1,11 +1,4 @@
-import { requestJson } from '../../lib/api/client';
-
-const jsonPost = (path, body, { signal } = {}) => requestJson(path, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify(body),
-  signal,
-});
+import { postJson, requestJson } from '../../lib/api/client';
 
 export const getProjectState = (projectKey, { signal, goalLimit } = {}) => requestJson(
   `/api/state?project=${encodeURIComponent(projectKey)}${goalLimit === undefined ? '' : `&goal_limit=${encodeURIComponent(goalLimit)}`}`,
@@ -17,13 +10,13 @@ export const getGoalHistory = (projectKey, before, { signal } = {}) => requestJs
   { signal, cache: 'no-store' },
 );
 
-export const sendTaskAssistantMessage = (projectKey, body, options) => jsonPost(
+export const sendTaskAssistantMessage = (projectKey, body, options) => postJson(
   `/api/projects/${encodeURIComponent(projectKey)}/task-assistant/messages`, body, options,
 );
-export const uploadConversationAttachment = (projectKey, body, options) => jsonPost(
+export const uploadConversationAttachment = (projectKey, body, options) => postJson(
   `/api/projects/${encodeURIComponent(projectKey)}/task-assistant/attachments`, body, options,
 );
-export const taskAssistantAction = (projectKey, body, options) => jsonPost(
+export const taskAssistantAction = (projectKey, body, options) => postJson(
   `/api/projects/${encodeURIComponent(projectKey)}/task-assistant/actions`, body, options,
 );
 export const runApi = {

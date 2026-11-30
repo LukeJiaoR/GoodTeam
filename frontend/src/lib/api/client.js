@@ -54,3 +54,12 @@ export async function requestJson(path, options = {}) {
   if (!response.ok) throw new ApiError(payload, response.status);
   return payload;
 }
+
+export function postJson(path, body, { signal } = {}) {
+  return requestJson(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
