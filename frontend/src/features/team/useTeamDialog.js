@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
-
-const FOCUSABLE = 'button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled), summary, [href], [tabindex="0"]';
+import { handleDialogKeyDown } from '../../utils/dialogKeyboard';
 
 export default function useTeamDialog(dialogRef, closeRef, onClose) {
   useEffect(() => {
@@ -26,24 +25,5 @@ export default function useTeamDialog(dialogRef, closeRef, onClose) {
     };
   }, [closeRef, dialogRef]);
 
-  return (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onClose();
-    }
-    if (event.key !== 'Tab' || !dialogRef.current) return;
-    const focusable = [...dialogRef.current.querySelectorAll(FOCUSABLE)].filter((element) => {
-      const collapsed = element.closest('details:not([open])');
-      return !collapsed || element === collapsed.querySelector('summary');
-    });
-    const first = focusable[0];
-    const last = focusable.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last?.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first?.focus();
-    }
-  };
+  return (event) => handleDialogKeyDown(event, onClose);
 }

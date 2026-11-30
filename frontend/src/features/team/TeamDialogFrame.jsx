@@ -21,7 +21,7 @@ export default function TeamDialogFrame({
   return (
     <div className={`team-dialog-backdrop${presentation === 'sheet' ? ' team-dialog-backdrop--sheet' : ''}`}
       onMouseDown={(event) => { if (event.target === event.currentTarget) dismiss(); }}>
-      <Frame ref={dialogRef} className={className} role="dialog" aria-modal="true" aria-labelledby={titleId}
+      <Frame ref={dialogRef} className={className} role="dialog" tabIndex={-1} aria-modal="true" aria-labelledby={titleId}
         onKeyDown={handleKeyDown} onSubmit={onSubmit}>
         <header className="team-dialog__header">
           <div>

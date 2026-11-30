@@ -5,13 +5,8 @@ import { chooseLocalPath as chooseLocalPathWithFallback } from '../utils/localPa
 export function useDirectoryPicker(defaultOnSelectDirectory, onError, options = {}) {
   const [picker, setPicker] = useState(null);
 
-  const openDirectoryPicker = (currentPath, onSelect = defaultOnSelectDirectory, options = {}) => {
-    setPicker({
-      initialPath: currentPath || '',
-      mode: options.mode || 'directory',
-      strings: options.strings,
-      onSelect,
-    });
+  const openDirectoryPicker = (initialPath, onSelect = defaultOnSelectDirectory, overrides = {}) => {
+    setPicker({ ...options, ...overrides, initialPath: initialPath || '', onSelect });
   };
 
   const chooseLocalPath = ({
@@ -23,10 +18,7 @@ export function useDirectoryPicker(defaultOnSelectDirectory, onError, options = 
     mode,
     initialPath,
     onSelected,
-    openWebPicker: () => openDirectoryPicker(initialPath, onSelected, {
-      mode,
-      strings: options.strings,
-    }),
+    openWebPicker: () => openDirectoryPicker(initialPath, onSelected, { mode }),
     onError,
     fetchImpl,
   });
