@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 接收对话和项目概览的 Markdown，使用 ChatRichContent 渲染交互内容。
  * [OUTPUT]: 渲染 Markdown，在可回答的消息中支持选择题表单。
- * [POS]: 工作台和项目概览共用的 Markdown 渲染器。
+ * [POS]: 工作台和项目概览共用的 Markdown 分块和行内渲染器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useMemo, useState } from 'react';
@@ -10,26 +10,36 @@ import ChatRichContent, { InteractiveTable } from './ChatRichContent';
 import { parseChatRichContent } from './chatRichContentParser';
 import { groupMarkdownChoices } from './markdownChoiceLists';
 
-/**
- * Validates whether a line is a GFM table separator row (e.g. |---|:---:|---:|).
- */
-function isTableSeparatorRow(line) {
-  if (!line) return false;
-  const trimmed = line.trim();
-  if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) return false;
-  const cells = trimmed.slice(1, -1).split('|').map((s) => s.trim());
-  if (!cells.length) return false;
-  return cells.every((cell) => /^:?-+:?$/.test(cell));
+const OPENING_FENCE = /^(`{3,})([^`]*)$/;
+const HORIZONTAL_RULE = /^(\*\*\*|---|___)$/;
+const LIST_ITEM = /^([ \t]*)([-*+]|\d+\.)\s+(.*)$/;
+const TEXT_TAGS = { paragraph: 'p', blockquote: 'blockquote' };
+const INLINE_EMPHASIS = [
+  ['**', 'strong', 'md-bold'],
+  ['*', 'em', 'md-italic'],
+  ['~~', 'del', 'md-del'],
+];
+
+function tableCells(line) {
+  const text = line?.trim();
+  if (!text?.startsWith('|') || !text.endsWith('|')) return null;
+  return text.slice(1, -1).split('|').map((cell) => cell.trim());
 }
 
-/**
- * Parses inline markdown tokens (bold, italic, strikethrough, inline code, links).
- * Returns an array of React nodes.
- */
+function tableHeader(lines, index) {
+  const cells = tableCells(lines[index]);
+  return cells && tableCells(lines[index + 1])?.every((cell) => /^:?-+:?$/.test(cell)) ? cells : null;
+}
+
+function endsParagraph(lines, index) {
+  const text = lines[index].trim();
+  return !text || text.startsWith('#') || text.startsWith('>') ||
+    OPENING_FENCE.test(text) || HORIZONTAL_RULE.test(text) ||
+    LIST_ITEM.test(lines[index].trimStart()) || Boolean(tableHeader(lines, index));
+}
+
 function renderInlineMarkdown(text) {
   if (!text) return null;
-
-  // Regex splitting on code `...`, bold **...**, italic *...*, strikethrough ~~...~~, and links [...](...)
   const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|\[[^\]]+\]\([^)]+\))/g;
   const parts = text.split(tokenRegex);
 
@@ -45,31 +55,11 @@ function renderInlineMarkdown(text) {
       );
     }
 
-    // Bold
-    if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
-      return (
-        <strong key={index} className="md-bold">
-          {renderInlineMarkdown(part.slice(2, -2))}
-        </strong>
-      );
-    }
-
-    // Italic
-    if (part.startsWith('*') && part.endsWith('*') && part.length >= 2) {
-      return (
-        <em key={index} className="md-italic">
-          {renderInlineMarkdown(part.slice(1, -1))}
-        </em>
-      );
-    }
-
-    // Strikethrough
-    if (part.startsWith('~~') && part.endsWith('~~') && part.length >= 4) {
-      return (
-        <del key={index} className="md-del">
-          {renderInlineMarkdown(part.slice(2, -2))}
-        </del>
-      );
+    for (const [marker, Tag, className] of INLINE_EMPHASIS) {
+      if (part.length >= 2 * marker.length && part.startsWith(marker) && part.endsWith(marker)) {
+        const inner = part.slice(marker.length, -marker.length);
+        return <Tag key={index} className={className}>{renderInlineMarkdown(inner)}</Tag>;
+      }
     }
 
     // Links: [label](url)
@@ -108,7 +98,7 @@ function parseMarkdownBlocks(markdown) {
     const trimmed = line.trim();
 
     // 1. Fenced Code Block
-    const openingFence = trimmed.match(/^(`{3,})([^`]*)$/);
+    const openingFence = trimmed.match(OPENING_FENCE);
     if (openingFence) {
       const lang = openingFence[2].trim();
       const closingFence = new RegExp('^`{' + openingFence[1].length + ',}\\s*$');
@@ -148,7 +138,7 @@ function parseMarkdownBlocks(markdown) {
     }
 
     // 4. Horizontal Rule
-    if (/^(\*\*\*|---|___)$/.test(trimmed)) {
+    if (HORIZONTAL_RULE.test(trimmed)) {
       blocks.push({ type: 'hr' });
       i++;
       continue;
@@ -169,35 +159,27 @@ function parseMarkdownBlocks(markdown) {
     }
 
     // 6. GFM Table (| col1 | col2 | followed by separator |---|---|)
-    if (
-      trimmed.startsWith('|') &&
-      trimmed.endsWith('|') &&
-      i + 1 < rawLines.length &&
-      isTableSeparatorRow(rawLines[i + 1])
-    ) {
-      const headerRow = trimmed.slice(1, -1).split('|').map((s) => s.trim());
-      i += 2; // skip header and separator
+    const headers = tableHeader(rawLines, i);
+    if (headers) {
+      i += 2;
       const rows = [];
-      while (i < rawLines.length && rawLines[i].trim().startsWith('|') && rawLines[i].trim().endsWith('|')) {
-        rows.push(rawLines[i].trim().slice(1, -1).split('|').map((s) => s.trim()));
+      while (i < rawLines.length) {
+        const cells = tableCells(rawLines[i]);
+        if (!cells) break;
+        rows.push(cells);
         i++;
       }
-      blocks.push({
-        type: 'table',
-        headers: headerRow,
-        rows,
-      });
+      blocks.push({ type: 'table', headers, rows });
       continue;
     }
 
     // 7. Lists: retain indentation and marker kind instead of flattening a plan.
-    const listMatch = line.match(/^([ \t]*)([-*+]|\d+\.)\s+(.*)$/);
-    if (listMatch) {
+    if (LIST_ITEM.test(line)) {
       const lists = [];
       const stack = [];
       while (i < rawLines.length && rawLines[i].trim()) {
         const currentLine = rawLines[i];
-        const match = currentLine.match(/^([ \t]*)([-*+]|\d+\.)\s+(.*)$/);
+        const match = currentLine.match(LIST_ITEM);
         const indent = currentLine.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length;
         if (!match) {
           // A continuation belongs to the nearest containing item, not whichever
@@ -242,15 +224,7 @@ function parseMarkdownBlocks(markdown) {
     // 8. Paragraph
     const paraLines = [line];
     i++;
-    while (
-      i < rawLines.length &&
-      rawLines[i].trim() &&
-      !rawLines[i].trim().startsWith('#') &&
-      !/^(`{3,})([^`]*)$/.test(rawLines[i].trim()) &&
-      !rawLines[i].trim().startsWith('>') &&
-      !(rawLines[i].trim().startsWith('|') && rawLines[i].trim().endsWith('|') && i + 1 < rawLines.length && isTableSeparatorRow(rawLines[i + 1])) &&
-      !rawLines[i].match(/^(\s*)([-*+]|\d+\.)\s+/)
-    ) {
+    while (i < rawLines.length && !endsParagraph(rawLines, i)) {
       paraLines.push(rawLines[i]);
       i++;
     }
@@ -335,32 +309,16 @@ export default function MarkdownView({ content, interactive = false, language = 
         switch (block.type) {
           case 'choices':
             return renderChoices(block.questions, idx);
-          case 'heading': {
-            const Tag = `h${block.level}`;
-            return (
-              <Tag key={idx} className={`md-h${block.level}`}>
-                {renderInlineMarkdown(block.content)}
-              </Tag>
-            );
-          }
-          case 'paragraph': {
-            return (
-              <p key={idx} className="md-p">
-                {renderInlineMarkdown(block.content)}
-              </p>
-            );
+          case 'heading':
+          case 'paragraph':
+          case 'blockquote': {
+            const Tag = block.type === 'heading' ? `h${block.level}` : TEXT_TAGS[block.type];
+            return <Tag key={idx} className={`md-${Tag}`}>{renderInlineMarkdown(block.content)}</Tag>;
           }
           case 'code': {
             const rich = interactive && block.lang === 'goodteam-ui' ? parseChatRichContent(block.content) : null;
             if (rich) return <ChatRichContent key={`${idx}:${block.content}`} value={rich} language={language} renderCell={renderInlineMarkdown} />;
             return <CodeBlock key={idx} lang={block.lang} content={block.content} />;
-          }
-          case 'blockquote': {
-            return (
-              <blockquote key={idx} className="md-blockquote">
-                {renderInlineMarkdown(block.content)}
-              </blockquote>
-            );
           }
           case 'table': {
             if (interactive) return <InteractiveTable key={`${idx}:${JSON.stringify(block)}`} headers={block.headers} rows={block.rows} language={language} renderCell={renderInlineMarkdown} />;
