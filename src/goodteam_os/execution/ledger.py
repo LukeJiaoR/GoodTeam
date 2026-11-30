@@ -35,7 +35,7 @@ class ExecutionLedger:
         self, execution_id: str, task_id: str, *,
         event_type: LedgerEventType, actor: ExecutionActor, payload: dict[str, Any], created_at: str,
     ) -> LedgerEvent:
-        """Construct the next legacy GitHub observation event without writing it."""
+        """Construct the next numbered execution event without writing it."""
         number = len(self.read_events(execution_id)) + 1
         transition = str(payload.get("transition", event_type.value))
         return LedgerEvent(event_id=f"{execution_id}:{number:04d}:{event_type.value}:{transition}",
