@@ -1,24 +1,20 @@
 /**
  * [INPUT]: 团队角色与绑定视图。
  * [OUTPUT]: 展示角色基线，提交未来任务的 Skill 绑定。
- * [POS]: 团队设置页面的角色配置，复用 Team 对话框外框。
+ * [POS]: 团队设置页面的角色配置，复用 Skill 库读取结果与 Team 对话框外框。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Button from '../../components/ui/Button';
 import ProductError from '../../components/ui/ProductError';
 import TeamDialogFrame from './TeamDialogFrame';
+import useSkillLibrary from './useSkillLibrary';
 
 const EMPTY_SKILLS = [];
 
 function findVersion(skill, versionId) {
   return (skill?.versions || []).find((version) => version.version_id === versionId) || null;
-}
-
-function latestVersion(skill) {
-  const versions = skill?.versions || [];
-  return versions.length ? versions[versions.length - 1] : null;
 }
 
 function initialSelections(role) {
@@ -55,40 +51,12 @@ export default function RoleSkillsDialog({
   }));
   const [mode, setMode] = useState(role.skillBinding.mode || 'default');
   const [selections, setSelections] = useState(() => initialSelections(role));
-  const [libraryAttempt, setLibraryAttempt] = useState(0);
-  const [libraryResult, setLibraryResult] = useState(null);
+  const { ready: libraryReady, loading, error: loadError, skills, reload } = useSkillLibrary(api);
   const [refreshError, setRefreshError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const readLibrary = async () => {
-      try {
-        const payload = await api.getSkillLibrary({ signal: controller.signal });
-        if (controller.signal.aborted) return;
-        if (!Array.isArray(payload?.skills)) {
-          setLibraryResult({ api, attempt: libraryAttempt, status: 'error', error: { code: 'invalid_response' } });
-          return;
-        }
-        setLibraryResult({ api, attempt: libraryAttempt, status: 'ready', skills: payload.skills });
-      } catch (caught) {
-        if (!controller.signal.aborted) {
-          setLibraryResult({ api, attempt: libraryAttempt, status: 'error', error: caught || {} });
-        }
-      }
-    };
-    readLibrary();
-    return () => controller.abort();
-  }, [api, libraryAttempt]);
-
-  // Only a successful response for this read can classify installed/missing
-  // versions. Retrying the Library must never adopt a new Team/CAS baseline.
-  const currentLibrary = libraryResult?.api === api && libraryResult.attempt === libraryAttempt
-    ? libraryResult : null;
-  const libraryReady = currentLibrary?.status === 'ready';
-  const loading = !currentLibrary;
-  const loadError = currentLibrary?.status === 'error' ? currentLibrary.error : null;
-  const librarySkills = libraryReady ? currentLibrary.skills : EMPTY_SKILLS;
+  // Binding changes may only use versions confirmed by the current library read.
+  const librarySkills = libraryReady ? skills : EMPTY_SKILLS;
   const installedById = useMemo(
     () => new Map(librarySkills.map((skill) => [skill.skill_id, skill])),
     [librarySkills],
@@ -102,7 +70,7 @@ export default function RoleSkillsDialog({
         delete next[skill.skill_id];
         return next;
       }
-      const version = latestVersion(skill);
+      const version = skill.versions?.at(-1);
       if (!version) return next;
       next[skill.skill_id] = {
         skillId: skill.skill_id,
@@ -273,7 +241,7 @@ export default function RoleSkillsDialog({
                 <Button
                   variant="secondary"
                   disabled={saving || refreshing}
-                  onClick={() => setLibraryAttempt((attempt) => attempt + 1)}
+                  onClick={reload}
                 >
                   <RefreshCw aria-hidden="true" size={14} />
                   {t('team.roleSkills.retryLibrary')}
@@ -313,7 +281,7 @@ export default function RoleSkillsDialog({
             <ul className="team-skills-dialog__list">
               {librarySkills.map((skill) => {
                 const selected = selections[skill.skill_id];
-                const version = selected ? findVersion(skill, selected.versionId) : latestVersion(skill);
+                const version = selected ? findVersion(skill, selected.versionId) : skill.versions?.at(-1);
                 return (
                   <li key={skill.skill_id} data-selected={selectedIds.has(skill.skill_id)}>
                     <label className="team-skills-dialog__select">

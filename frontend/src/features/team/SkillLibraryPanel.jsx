@@ -1,8 +1,9 @@
 import { PackageOpen, RefreshCw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import Button from '../../components/ui/Button';
 import ProductError from '../../components/ui/ProductError';
 import TeamDialogFrame from './TeamDialogFrame';
+import useSkillLibrary from './useSkillLibrary';
 
 function commandKey() {
   return globalThis.crypto?.randomUUID?.() || `skill-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -18,42 +19,15 @@ function fileSummary(manifest = {}) {
 
 export default function SkillLibraryPanel({ api, onClose, t }) {
   const previewAttempt = useRef(null);
-  const [libraryAttempt, setLibraryAttempt] = useState(0);
-  const [libraryResult, setLibraryResult] = useState(null);
+  const {
+    ready: libraryReady, loading: libraryLoading, error: libraryError, skills, hasSnapshot, reload,
+  } = useSkillLibrary(api);
   const [sourcePath, setSourcePath] = useState('');
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState('');
   const mutating = busy === 'preview' || busy === 'install';
 
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getSkillLibrary({ signal: controller.signal })
-      .then((payload) => {
-        if (!controller.signal.aborted) {
-          if (!Array.isArray(payload?.skills)) throw Object.assign(new Error(), { code: 'invalid_response' });
-          setLibraryResult({ api, attempt: libraryAttempt, status: 'ready', skills: payload.skills, hasSnapshot: true });
-        }
-      })
-      .catch((caught) => {
-        if (!controller.signal.aborted) setLibraryResult(previous => ({
-          api, attempt: libraryAttempt, status: 'error', error: caught || {},
-          skills: previous?.api === api ? previous.skills : [],
-          hasSnapshot: previous?.api === api && previous.hasSnapshot,
-        }));
-      });
-    return () => controller.abort();
-  }, [api, libraryAttempt]);
-
-  // Only this read's successful response can establish that the library is
-  // empty. Keep earlier same-API data visible as a labelled, older snapshot.
-  const snapshot = libraryResult?.api === api ? libraryResult : null;
-  const currentLibrary = snapshot?.attempt === libraryAttempt ? snapshot : null;
-  const libraryLoading = !currentLibrary;
-  const libraryReady = currentLibrary?.status === 'ready';
-  const libraryError = currentLibrary?.status === 'error' ? currentLibrary.error : null;
-  const skills = snapshot?.skills || [];
-  const refreshLibrary = () => { if (!busy && !libraryLoading) setLibraryAttempt(attempt => attempt + 1); };
   const controlsBusy = Boolean(busy) || libraryLoading;
 
   const submitPreview = async (event) => {
@@ -84,7 +58,7 @@ export default function SkillLibraryPanel({ api, onClose, t }) {
       const result = await api.installLocalSkill(preview.proposal_id);
       setPreview(result);
       // Installation succeeded even if the follow-up library read fails.
-      setLibraryAttempt(attempt => attempt + 1);
+      reload();
     } catch (caught) {
       if (caught?.code === 'proposal_expired') {
         previewAttempt.current = null;
@@ -172,13 +146,13 @@ export default function SkillLibraryPanel({ api, onClose, t }) {
               <h3 id="skill-library-installed">{t('team.skills.installedTitle')}</h3>
               <p>{t('team.skills.installedDescription')}</p>
             </div>
-            <button className="team-icon-button" type="button" disabled={controlsBusy} onClick={refreshLibrary} aria-label={t('team.skills.refresh')}>
+            <button className="team-icon-button" type="button" disabled={controlsBusy} onClick={reload} aria-label={t('team.skills.refresh')}>
               <RefreshCw aria-hidden="true" size={15} />
             </button>
           </div>
           {libraryLoading ? <p role="status">{t('product.states.loading')}</p> : null}
-          {!libraryReady && snapshot?.hasSnapshot ? <p role="status">{t('team.skills.libraryStale')}</p> : null}
-          {libraryError ? <ProductError error={libraryError} onRetry={!controlsBusy ? refreshLibrary : undefined} t={t} /> : null}
+          {!libraryReady && hasSnapshot ? <p role="status">{t('team.skills.libraryStale')}</p> : null}
+          {libraryError ? <ProductError error={libraryError} onRetry={!controlsBusy ? reload : undefined} t={t} /> : null}
           {libraryReady && !skills.length ? <p className="skill-library__empty">{t('team.skills.empty')}</p> : null}
           <ul>
             {skills.map((skill) => {
