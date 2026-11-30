@@ -1,6 +1,6 @@
 """[INPUT]: GoodTeam 请求、工作区与项目服务。
 [OUTPUT]: Dashboard HTTP 响应、项目查询及任务执行入口。
-[POS]: 校验 HTTP 请求，向项目服务提交团队配置并读取项目快照。
+[POS]: 校验 HTTP 请求，向项目服务提交团队配置，按原批次读取派工报告。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import ipaddress
@@ -2047,19 +2047,21 @@ def handle_project_api_get(
     if batch_match:
         from goodteam_os.project_iteration_execution import iteration_batch_report
         from goodteam_os.project_iteration_quality import project_batch_quality_evidence
-        from goodteam_os.project_iteration_recovery import _batch, effective_dispatch_id, project_batch_recovery_evidence
+        from goodteam_os.project_iteration_recovery import effective_dispatch_id, project_batch_recovery_evidence, read_confirmed_project_batch
         from goodteam_os.dispatch_workspace import dispatch_artifact_root
 
         key, _target, root = _project_target_and_root(workspace, _decode_project_api_key(batch_match.group(1)))
         try:
             run_id = batch_match.group(2)
-            _store, batch = _batch(workspace, key, root, run_id)
-            recovery = project_batch_recovery_evidence(workspace=workspace, project_key=key, root=root, run_id=run_id)
-            report = {"run_id": effective_dispatch_id(batch), "batch_run_id": run_id,
+            scope = {"workspace": workspace, "project_key": key, "root": root, "run_id": run_id}
+            _, batch = read_confirmed_project_batch(**scope)
+            dispatch_id = effective_dispatch_id(batch)
+            recovery = project_batch_recovery_evidence(**scope)
+            report = {"run_id": dispatch_id, "batch_run_id": run_id,
                       "project_root": str(Path(root).resolve()), "status": batch["status"]}
-            if (dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json").exists():
-                report = iteration_batch_report(workspace=workspace, project_key=key, root=root, run_id=run_id)
-            quality = project_batch_quality_evidence(workspace=workspace, project_key=key, root=root, run_id=run_id)
+            if (dispatch_artifact_root(root, dispatch_id) / "report.json").exists():
+                report = iteration_batch_report(**scope)
+            quality = project_batch_quality_evidence(**scope)
             return 200, {**report, "recovery": recovery,
                          **({"quality": quality} if quality["required"] or batch.get("manager_acceptance") else {})}
         except (OSError, ValueError) as exc:
