@@ -7,6 +7,7 @@
 ```mermaid
 flowchart TB
     UI["Projects · Work · Team · Knowledge"] --> HTTP["Dashboard HTTP"]
+    HTTP -.->|项目快照与 Goal 历史| SidePane["Work 的 Worker 状态与历史交付侧栏"]
     HTTP --> Setup["项目登记、就绪与团队配置"]
     HTTP --> Manager["Manager 对话与选题"]
     HTTP --> Queue["Task Assistant 队列与批次"]
@@ -20,6 +21,8 @@ flowchart TB
     CLI["本地 CLI"] -->|配置候选检查与评审| Delivery
     Delivery -->|已验证交付| Continuation
 ```
+
+工作台从项目快照读取 Worker 状态，按需加载更早的 Goal 记录。侧栏标签切换只更新页面显示。[工作台侧栏](../frontend/src/features/runs/workspace/TeamWorkspace.jsx) · [项目快照与历史查询](../frontend/src/features/runs/runApi.js)
 
 Web 提供项目工作台，后台服务推进已授权的续跑。任务账和会话支持文件与 PostgreSQL 存储。派工工作区、Worker 结果和 Git 候选保留在本机，供后续检查。共享池最多并发 10 个 Worker，容量统计从已发布的作业及执行槽记录读取。[Web 入口](../src/goodteam_os/web.py) · [CLI](../src/goodteam_os/cli.py) · [续跑服务](../src/goodteam_os/goal_continuation.py) · [状态存储](../src/goodteam_os/state_documents.py) · [隔离工作区](../src/goodteam_os/dispatch_workspace.py) · [共享容量](../src/goodteam_os/dispatch_capacity.py)
 
