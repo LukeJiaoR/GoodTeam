@@ -4,7 +4,7 @@
 
 AGENTS.md: 记录项目目录的成员与职责。
 ProjectsPage.jsx: 显示项目目录与待处理事项，调用登记 API 导入或移除项目。
-LoadProjectPanel.jsx: 选择本地目录并提交导入。
+LoadProjectPanel.jsx: 选择本地目录并提交导入。新建文件夹使用独立表单。
 GitRecoveryPanel.jsx: 在项目准备阶段核对要纳入初始提交的文件。
 gitRecoveryApi.js: 提交初始 Git 恢复请求。
 RepositoryOverview.jsx: 显示仓库准备信息与来源上下文。

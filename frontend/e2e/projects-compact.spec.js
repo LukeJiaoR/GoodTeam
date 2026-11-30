@@ -9,6 +9,36 @@ import path from 'node:path';
 import { test, expect, importProject } from './fixtures.js';
 import { getJson } from './business-loop-helpers.js';
 
+test('creating a directory in the web picker imports only after the user selects it and submits', async ({ page, fixture }) => {
+  // Force the browser fallback. Directory reads, creation and the final import use the local server.
+  await page.route('**/api/fs/choose', route => route.fulfill({ json: { status: 'unsupported' } }));
+  const imports = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/projects/import') {
+      imports.push(request.postDataJSON().root);
+    }
+  });
+  await page.goto('/projects');
+  await page.getByRole('button', { name: 'Add project', exact: true }).first().click();
+  const input = page.getByLabel('Project directory');
+  const root = fs.realpathSync(fixture.root);
+  await input.fill(root);
+  await page.getByRole('button', { name: 'Browse', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Select project root directory' });
+  await expect(picker.getByText(root, { exact: true })).toBeVisible();
+  await picker.getByLabel('New folder name').fill('selected-project');
+  await picker.getByRole('button', { name: 'New folder', exact: true }).click();
+  const selected = path.join(root, 'selected-project');
+  await expect(picker.getByText(selected, { exact: true })).toBeVisible();
+  await picker.getByRole('button', { name: 'Select this folder' }).click();
+  await expect(input).toHaveValue(selected);
+  expect(imports).toEqual([]);
+  const imported = page.waitForResponse(response => new URL(response.url()).pathname === '/api/projects/import');
+  await page.getByRole('button', { name: 'Load project', exact: true }).click();
+  expect((await imported).status()).toBe(201);
+  expect(imports).toEqual([selected]);
+});
+
 test('removing a project persists across reload and reimport restores its history', async ({ page, fixture }) => {
   const { project } = await importProject(page, fixture);
   const api = `/api/projects/${fixture.key}`;
