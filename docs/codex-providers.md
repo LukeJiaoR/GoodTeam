@@ -1,63 +1,57 @@
 # Shared API providers in GoodTeam
 
-## Outcome and scope
+## Configure connections
 
-A saved API connection can serve Codex and Pi through each client's native
-OpenAI Responses configuration. **Use provider** selects the Codex default.
-**Pi connection** selects a saved connection or local Pi configuration. Both
-defaults can point to the same Provider ID.
+Open **Settings → API providers** and add the service's name, Base URL and API key.
+Choose its native API protocol. For a gateway, expand **Additional compatible
+protocols** and select the other protocols served at that address.
+OpenAI endpoints usually end in `/v1`. For an Anthropic or Gemini service, enter
+the service root or gateway prefix. GoodTeam appends the appropriate API path.
 
-Each job captures the selected Provider ID and revision. A project batch retry
-preserves that reference. An ordinary Worker reads the current settings for
-that ID at launch and records the revision used. Explicit job model choices
-take precedence over the saved default.
+**Fetch models** lists model IDs using the selected protocol. **Test protocol**
+sends one short generation request with the selected model and checks the native
+response format. Run it for each protocol you intend to use. Listing models alone
+cannot distinguish OpenAI Responses from Chat Completions. The check can incur a
+small provider charge. It runs only when requested. The choices saved on the
+connection are the operator's declarations.
 
-Pi requires an API key and a selected model for a shared connection. GoodTeam
-passes a job-private `models.json` and an environment reference to the key.
-The Pi process reports the actual Provider alias and model before sending its
-first prompt. The local Pi choice uses the existing native configuration.
+In **Settings → Agents**, select a compatible provider for each Agent, enter its
+default model, and save the selection. **Use local configuration** uses the
+Agent's existing login and settings. A multi-protocol gateway uses one shared key
+and address. Each Agent uses the provider's native protocol when it supports it.
+Otherwise it selects the first compatible gateway protocol in the order below.
 
-The previous gap was that Worker execution and model discovery relied on the
-machine's Codex configuration, while Settings had no connection-management or
-usage surface. This change adds a Settings section and reuses the existing
-Worker, model-profile, task-binding and PostgreSQL services from merged PR #670
-(base `fc6ff85fa41705c253deba7c899df35486b9e6cb`).
+| Agent | Native protocols in preference order |
+| --- | --- |
+| Codex | OpenAI Responses |
+| Claude Code | Anthropic Messages |
+| CodeBuddy | OpenAI Responses, OpenAI Chat Completions |
+| Gemini CLI, Antigravity | Gemini API |
+| OpenCode | OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini API |
+| Pi | OpenAI Responses, OpenAI Chat Completions, Anthropic Messages, Gemini API |
 
-## Use
+New Codex and CodeBuddy selections also configure new turns of the corresponding
+project Manager. Existing Worker-only defaults retain the native Manager login
+until the operator saves the selection in Agents. Protected Reviewer and
+correction runs use their separately admitted connections.
 
-1. Configure the existing GoodTeam `GOODTEAM_DATABASE_URL` connection.
-2. Open **Settings → Agent providers → Add provider**.
-3. Enter a name, Responses Base URL (usually ending in `/v1`), optional API Key
-   and default model. **Fetch models** requests `<base_url>/models`. Editing an
-   existing URL refreshes the list when focus leaves the address field. A failed
-   refresh shows the error and keeps the previous list and model selection.
-   Manual model IDs remain available.
-4. Save and choose **Use provider** for Codex. Select the same connection under
-   **Pi connection** to share it. The local choices restore machine configuration.
+**General** contains appearance, language and motion. **Memory retrieval** selects
+an embeddings service independently. **Usage** shows the token counts ordinary
+Codex jobs report.
 
-Provider defaults replace bundled Codex model-profile defaults. Explicit Team,
-role and individual job models retain precedence. Model discovery for the Team
-page uses the active provider, with no invented reasoning capabilities when
-`/models` supplies only model IDs.
+## Execution and compatibility
 
-Each new ordinary Codex job captures the provider ID and revision. Switching the
-active provider affects new jobs. A queued job uses updates to the captured
-connection, including key rotation. Deleting that connection prevents launch.
-An already running subprocess keeps its launch environment. Protected task
-receipts bind the optional provider reference without changing historical
-receipts that predate this field. Manager runtime verification also includes the
-connection identity.
+An ordinary job captures its provider ID, revision, native protocol and any
+Agent-specific model default. Project and Worker model overrides take precedence.
+Retries reuse the captured reference. Key rotation on that provider applies
+at the next ordinary Worker launch. Removing its bound protocol or deleting its
+provider prevents launch. Previously queued local jobs retain local execution.
+Version-one Codex and Pi records retain their provider and model settings.
 
-Explicit legacy Manager and Reviewer retries replay the original provider ID and
-revision, even after the active provider changes. An explicit local connection
-(`null`) or a historical job without this field stays on the local Codex path;
-retry does not acquire a newly activated GoodTeam provider. Ordinary retries
-read current settings for the original Provider ID. Deleted connections fail
-before invocation.
-
-Explicitly admitted native Reviewer/Correction and protected Skill runtimes keep
-their existing independently authorized connections. Settings do not replace their
-admission policies or grant new execution/review authority.
+Place a translation gateway in front of a service when a client needs a different
+wire protocol. Add the gateway URL and key to GoodTeam, then test the protocol
+exposed to the client. Native connections avoid translation differences in tool
+calls, streaming and reasoning. [LiteLLM client compatibility](https://docs.litellm.ai/docs/proxy/client_setup/overview)
 
 ## Persistence and credential boundary
 
@@ -96,6 +90,16 @@ The feature does not import historical Codex sessions, collect separately
 admitted review-runtime streams, infer charges or enforce a token/spending cap.
 
 ## Verification
+
+The PostgreSQL provider tests cover native protocol matching, per-Agent models,
+key isolation, Manager selection and two consecutive project iterations.
+The Settings browser test saves one gateway, checks a model response, assigns
+different Agents and reloads their selections. Native smoke checks used isolated
+CLI homes and a loopback service returning synthetic streaming replies for all
+seven clients. Codex app-server and CodeBuddy ACP also completed Manager turns
+through their selected connection.
+
+### Earlier Codex verification
 
 Tier: **control plane**, because connection identity and credential propagation
 reach Worker execution. All PG and browser runs use a disposable PostgreSQL

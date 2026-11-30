@@ -5,6 +5,8 @@ from functools import lru_cache
 from pathlib import Path
 
 
+_CURRENT_CONNECTION = object()
+
 ModelProfile = dict[str, dict[str, str]]
 
 # Only pure model-profile parsing is reused. Always read the current file first;
@@ -64,11 +66,12 @@ def resolve_project_model_profile(
     *,
     explicit_profile: str = "",
     role_overrides: list[str] | None = None,
+    codex_connection=_CURRENT_CONNECTION,
 ) -> tuple[str, ModelProfile]:
     profile_name = explicit_profile.strip() or str(project_target.get("model_profile", "") or "balanced")
     profile = load_model_profile(config_path, profile_name)
     from goodteam_os.providers import ProviderStore
-    connection = ProviderStore().active()
+    connection = ProviderStore().active() if codex_connection is _CURRENT_CONNECTION else codex_connection
     if connection and connection["model"]:
         for values in profile.values():
             if str(values.get("primary", "")).startswith("codex:"):

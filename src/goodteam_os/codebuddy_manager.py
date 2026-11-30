@@ -22,11 +22,12 @@ class _CodeBuddyAcp(CodexAppServer):
     _jsonrpc_version = "2.0"
     _process_group = True
 
-    def __init__(self, binary, *, cwd, config, args, **transport_options):
-        if any((parent / ".codebuddy" / "models.json").exists() for parent in (cwd, *cwd.parents)):
-            raise ValueError("CodeBuddy ACP cannot load a workspace model endpoint override.")
+    def __init__(self, binary, *, cwd, config, args, connection=None, model="", **transport_options):
         env = worker_environment(cwd)
         env.update(CODEBUDDY_CONFIG_DIR=str(config))
+        if connection:
+            from goodteam_os.provider_launch import codebuddy_connection
+            codebuddy_connection(config, env, connection, model)
         command = [binary, "--acp", "--agent", "cli", "--setting-sources", "", "--tools", "WebFetch",
                    "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "dontAsk",
                    "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false,"permissions":{"allow":["WebFetch"]}}', *args]
@@ -116,7 +117,7 @@ def _read_model_catalog(client, session):
 
 
 class CodeBuddyManager(_CodeBuddyAcp):
-    def __init__(self, binary, *, state, instructions, model, effort, timeout, specs, on_event, on_request):
+    def __init__(self, binary, *, state, instructions, model, effort, timeout, specs, on_event, on_request, connection=None):
         cwd = state / "workspace"
         config = state / "config"
         with directory(cwd, create=True), directory(config, create=True):
@@ -129,7 +130,7 @@ class CodeBuddyManager(_CodeBuddyAcp):
             args.extend(["--effort", effort])
         if model:
             args.extend(["--model", model])
-        super().__init__(binary, cwd=cwd, config=config, args=args, stderr_path=state / "stderr.log",
+        super().__init__(binary, cwd=cwd, config=config, args=args, connection=connection, model=model, stderr_path=state / "stderr.log",
                          on_event=on_event, on_request=self._client_request)
         self.timeout = timeout
         self.thread_id = ""

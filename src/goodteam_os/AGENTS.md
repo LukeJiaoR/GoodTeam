@@ -101,7 +101,9 @@ project_running_observation.py: Deduplicated observation input on an existing co
 project_worker_follow_up.py: Consume bounded Manager follow-up decisions through the original Pi queue.
 projects.py: 项目配置加载与诊断，统一写入 Manager 配置和 Worker 实例设置。
 provider_usage.py: Observed Codex invocation usage, separate from execution/approval authority.
-providers.py: 共用 API 连接、地址绑定密钥、Worker 启动解析和原生协议配置。
+provider_launch.py: 将作业绑定的连接传入各 CLI 的原生配置。
+provider_protocols.py: Agent 原生协议、模型列表和有界协议测试。
+providers.py: 共用 API 连接、地址绑定密钥、Agent 默认值与作业连接引用。
 repository_access.py: 受限仓库路径、文本与字节读取。
 repository_context.py: 读取项目记忆和仓库资料，按文档深度与目录可见性限制扫描范围。
 repository_inventory.py: 仓库清单及其内容摘要。

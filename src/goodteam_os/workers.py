@@ -39,8 +39,10 @@ from goodteam_os.roles import role_definition, stable_role_prompt
 from goodteam_os.pi_rpc import PiRpcError
 from goodteam_os.worker_capabilities import BACKEND_REASONING_DEPTHS, REASONING_DEPTHS
 from goodteam_os.providers import (
-    ProviderStore, ProviderError, PROVIDER_KEY_ENV, codex_connection_arguments,
+    ProviderStore, ProviderError, PROVIDER_KEY_ENV,
 )
+from goodteam_os.provider_launch import AGENT_KEY_ENV, configure_cli
+from goodteam_os.provider_protocols import AGENT_PROTOCOLS, canonical_agent, fetch_models
 from goodteam_os.provider_usage import record_codex_usage
 from goodteam_os.native_worker_events import NativeWorkerAborted
 from goodteam_os.session_runtimes import (
@@ -1224,10 +1226,10 @@ class WorkerJobStore:
             job["max_attempts"] = max_attempts
             job["cli_timeout_seconds"] = cli_timeout
         if (adapter == "codex" and not job_id.startswith("job-correction-")
-                or adapter in SESSION_BACKENDS and task_input is None):
+                or canonical_agent(adapter) in AGENT_PROTOCOLS and task_input is None):
             # Only new requests capture the active provider. Explicit None is
             # the original local configuration, including pre-provider jobs.
-            reference = (ProviderStore().capture("codex" if adapter == "codex" else "pi")
+            reference = (ProviderStore().capture(canonical_agent(adapter))
                          if provider_connection is _CAPTURE_PROVIDER_CONNECTION else provider_connection)
             if reference is not None or adapter == "codex":
                 job["provider_connection"] = reference
@@ -2620,15 +2622,19 @@ class WorkerJobStore:
                                          or spec is not CLI_BACKENDS["codex"] or package_root is None):
             raise ValueError("Role method input requires its original read-only Codex runtime.")
         task_input = self._admit_input_dispatch(job_root, job)
+        providers = ProviderStore()
+        resolve = providers.resolve_worker if task_input is None else providers.resolve
+        connection = resolve(job.get("provider_connection"), agent=spec.which_name)
+        needs_config = spec.which_name == "codebuddy" or connection and spec.which_name in {"claude", "gemini"}
+        with (tempfile.TemporaryDirectory(prefix="goodteam-" + spec.which_name + "-") if needs_config else nullcontext()) as config:
+            return self._run_configured_cli(job_root, job, spec, task_input=task_input, connection=connection,
+                                            config=config, method_input=method_input, package_root=package_root)
+
+    def _run_configured_cli(self, job_root, job, spec, *, task_input, connection, config, method_input, package_root):
         binary = which(spec.which_name) or spec.default_path()
-        connection = None
-        if spec.which_name == "codex":
-            providers = ProviderStore()
-            resolve = providers.resolve_worker if task_input is None else providers.resolve
-            connection = resolve(job.get("provider_connection"))
         raw = str(job.get("model", ""))
-        bare = raw.split(":", 1)[1].strip() if ":" in raw else raw.strip()
-        model = bare or (connection or {}).get("model") or spec.model_default
+        bare = _codex_model_name(raw) if raw.strip() else ""
+        model = ("" if connection and bare == "auto" else bare) or (connection or {}).get("model") or spec.model_default
         result_path = job_root / "result.md"
         runtime_context = (method_input.runtime_context() if method_input is not None
                            else self._worker_runtime_cwd(job))
@@ -2641,6 +2647,7 @@ class WorkerJobStore:
                 if task_input is not None or runtime_context.runtime_workspace_mode != "dispatch_isolated":
                     raise ValueError("CodeBuddy Code requires an ordinary task in an isolated dispatch workspace.")
                 worker_env = codebuddy_worker.worker_environment(runtime_context.runtime_cwd)
+                worker_env["CODEBUDDY_CONFIG_DIR"] = config
                 command += codebuddy_worker.file_tool_options(runtime_context.runtime_cwd, read_only=execution_policy == "read_only")
             except ValueError as exc:
                 return self._write_status(job_root, job, "failed", str(exc), extra={"preflight": preflight,
@@ -2656,7 +2663,6 @@ class WorkerJobStore:
             command = _command_with_execution_policy(command, adapter=adapter, execution_policy=execution_policy)
         pythonpath_workspace_src = adapter != "codebuddy" and (runtime_context.runtime_cwd / "src").is_dir()
         if connection:
-            worker_env[PROVIDER_KEY_ENV] = connection["api_key"]
             preflight["auth_present"] = bool(connection["api_key"])
         command = _command_with_reasoning_depth(
             command,
@@ -2664,8 +2670,7 @@ class WorkerJobStore:
             reasoning_depth=str(job.get("reasoning_depth", "") or ""),
         )
         if connection:
-            index = command.index("-")
-            command[index:index] = codex_connection_arguments(connection)
+            command = configure_cli(spec.which_name, connection, model, command, worker_env, config)
         if adapter == "codex" and "--ignore-user-config" not in command:
             # Codex resolves this path against CODEX_HOME, which is isolated
             # per job. Keep the trusted local catalog bound to its source home.
@@ -2711,15 +2716,10 @@ class WorkerJobStore:
                     "invocation_evidence": runtime_evidence,
                 },
             )
-        config_directory = (
-            tempfile.TemporaryDirectory(prefix="goodteam-codebuddy-") if adapter == "codebuddy" else nullcontext()
-        )
         terminal_options = (codebuddy_worker.terminal_options(runtime_context.runtime_cwd,
                             read_only=execution_policy == "read_only", root_identity=runtime_context.root_identity,
                             git_common=runtime_context.git_common) if adapter == "codebuddy" else nullcontext([]))
-        with config_directory as config, terminal_options as options:
-            if config:
-                worker_env["CODEBUDDY_CONFIG_DIR"] = config
+        with terminal_options as options:
             return self._run_cli_worker(
                 job_root,
                 job,
@@ -2917,8 +2917,12 @@ class WorkerJobStore:
         process_command = _command_with_prompt(command, prompt, prompt_via=prompt_via)
         process_input = None if prompt_via == "arg" else prompt
         started_at = self._now()
-        provider_key = (worker_env or {}).get(PROVIDER_KEY_ENV, "")
-        secret_values = [provider_key] if provider_key else []
+        secret_names = [PROVIDER_KEY_ENV]
+        if runtime_evidence.get("provider_connection"):
+            secret_names.append({"claude": "ANTHROPIC_API_KEY", "anthropic": "ANTHROPIC_API_KEY",
+                                 "gemini": "GEMINI_API_KEY", "agy": "GEMINI_API_KEY",
+                                 "antigravity": "GEMINI_API_KEY"}.get(job.get("adapter"), AGENT_KEY_ENV))
+        secret_values = [value for name in secret_names if (value := (worker_env or {}).get(name))]
         if job.get("adapter") == "codebuddy":
             secret_values.extend(value for name in codebuddy_worker.AUTH_ENV if (value := (worker_env or {}).get(name)))
 
@@ -3072,7 +3076,7 @@ class WorkerJobStore:
             base_extra["worker_setup"] = json.loads((job_root / "setup-result.json").read_text(encoding="utf-8"))
         stdout_path.write_text(stdout, encoding="utf-8")
         stderr_path.write_text(stderr, encoding="utf-8")
-        if provider_key and result_path.is_file():
+        if secret_values and result_path.is_file():
             result_path.write_text(safe_output(result_path.read_text(encoding="utf-8")), encoding="utf-8")
         returncode = int(returncode)
         status = "completed" if returncode == 0 else "failed"
@@ -3660,8 +3664,9 @@ def _runtime_artifact_paths(stdout_path: Path, stderr_path: Path, result_path: P
 
 def _codex_model_name(value: str) -> str:
     model = value.strip() or DEFAULT_CODEX_MODEL
-    if ":" in model:
-        return model.split(":", 1)[1].strip() or DEFAULT_CODEX_MODEL
+    prefix, separator, name = model.partition(":")
+    if separator and (canonical_agent(prefix) in AGENT_PROTOCOLS or prefix in {"fake", "human", "manual"}):
+        return name.strip() or DEFAULT_CODEX_MODEL
     return model
 
 
@@ -3715,13 +3720,13 @@ def worker_backend_doctor(mode: str) -> dict[str, Any]:
         "available": available,
         "auth_env": auth_env,
     }
+    connection = ProviderStore().active(spec.which_name)
+    if connection:
+        report.update(auth_present=bool(connection["api_key"]), ready=available,
+                      provider_connection={"id": connection["id"], "name": connection["name"]},
+                      hint="A saved API connection is selected.")
+        return report
     if spec.which_name == "codex":
-        connection = ProviderStore().active()
-        if connection:
-            report.update(auth_present=bool(connection["api_key"]), ready=available,
-                          provider_connection={"id": connection["id"], "name": connection["name"]},
-                          hint="GoodTeam provider configured; connectivity is checked when a task runs.")
-            return report
         codex_home = os.getenv("CODEX_HOME", "") or os.path.expanduser("~/.codex")
         auth_file = Path(codex_home) / "auth.json"
         auth_file_present = auth_file.is_file()
@@ -3933,53 +3938,32 @@ def _redacted_command_shape(spec: CliBackendSpec) -> list[str]:
 
 
 def _discover_agent(canonical: str) -> dict[str, Any]:
-    """Observe one canonical agent; the discovery scheduler owns fan-out."""
+    """Observe the selected native connection or the CLI's local catalog."""
     report = worker_backend_doctor(canonical)
     aliases = sorted(alias for alias, name in AGENT_CATALOG_ALIASES.items() if name == canonical)
-    if canonical == "pi":
-        return {
-            "backend": canonical,
-            "aliases": aliases,
-            "available": bool(report.get("available")),
-            "ready": bool(report.get("ready")),
-            "command": "pi",
-            "command_path": str(report.get("command_path") or ""),
-            "hint": str(report.get("hint") or ""),
-            "models": [],
-            "models_source": "unsupported",
-            "model_default": "auto",
-            "reasoning_depths": list(BACKEND_REASONING_DEPTHS["pi"]),
-            "runtime_kind": "persistent_session",
-            "capabilities": list(capabilities_dict()),
-        }
-    spec = CLI_BACKENDS[canonical]
+    spec = CLI_BACKENDS.get(canonical)
+    connection = ProviderStore().active(canonical)
+    model_default = (connection or {}).get("model") or (spec.model_default if spec else "auto")
     models: tuple[str, ...] = ()
-    models_source = "unavailable" if canonical in {"codex", "codebuddy", "agy", "opencode"} else "unsupported"
     model_capabilities: dict[str, dict[str, Any]] = {}
-    connection = ProviderStore().active() if canonical == "codex" else None
-    model_default = (connection or {}).get("model") or spec.model_default
+    models_source = "unavailable" if canonical in {"codex", "codebuddy", "agy", "opencode"} else "unsupported"
     if report.get("available"):
         command_path = str(report.get("command_path", ""))
-        if canonical == "claude":
-            # Claude has no stable non-interactive model-list command.
+        if connection:
+            try:
+                models = tuple(fetch_models(connection)["models"])
+                models_source = "live"
+            except ProviderError as exc:
+                report["hint"], models_source = str(exc), "unavailable"
+        elif canonical == "claude":
             models, models_source = spec.models, "static"
         elif canonical == "codex":
-            if connection:
-                from goodteam_os.providers import fetch_models
-
-                try:
-                    live_models = {name: {} for name in fetch_models(connection)["models"]}
-                except ProviderError as exc:
-                    live_models = None
-                    report["hint"] = str(exc)
-            else:
-                live_models = _query_codex_models(command_path)
-            if live_models:
+            if live_models := _query_codex_models(command_path):
                 models, models_source, model_capabilities = tuple(live_models), "live", live_models
         elif canonical == "codebuddy":
             from goodteam_os.codebuddy_manager import query_codebuddy_models
 
-            catalog = query_codebuddy_models(str(report["command_path"]))
+            catalog = query_codebuddy_models(command_path)
             if catalog:
                 model_capabilities, model_default = catalog
                 models, models_source = tuple(model_capabilities), "live"
@@ -3990,19 +3974,21 @@ def _discover_agent(canonical: str) -> dict[str, Any]:
             query_models = _query_agy_models if canonical == "agy" else _query_opencode_models
             if names := query_models(command_path):
                 models, models_source = names, "live"
+    depths = BACKEND_REASONING_DEPTHS.get(canonical, ()) if not connection or canonical == "pi" else ()
     return {
         "backend": canonical,
         "aliases": aliases,
-        "available": bool(report.get("available", False)),
-        "ready": bool(report.get("ready", False)),
+        "available": bool(report.get("available")),
+        "ready": bool(report.get("ready")),
         "command": str(report.get("command", "")),
         "command_path": str(report.get("command_path", "")),
         "hint": str(report.get("hint", "")),
         "models": list(dict.fromkeys(models)),
         "models_source": models_source,
         "model_default": model_default,
-        "model_capabilities": model_capabilities,
-        "reasoning_depths": [] if connection else list(BACKEND_REASONING_DEPTHS.get(canonical, ())),
+        "reasoning_depths": list(depths),
+        **({"runtime_kind": "persistent_session", "capabilities": list(capabilities_dict())}
+           if canonical == "pi" else {"model_capabilities": model_capabilities}),
     }
 
 

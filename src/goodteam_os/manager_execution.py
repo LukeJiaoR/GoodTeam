@@ -14,7 +14,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from goodteam_os.models import resolve_project_model_profile
+from goodteam_os.models import _CURRENT_CONNECTION, resolve_project_model_profile
 from goodteam_os.worker_capabilities import MANAGER_DEFAULT_REASONING_DEPTH
 from goodteam_os.worker_routing import worker_type_settings_for_role
 
@@ -71,7 +71,7 @@ def configured_manager_provider(target):
     return manager_runtime({"provider": provider})["provider"]
 
 
-def _configured_manager_model(target: dict[str, object]) -> str:
+def _configured_manager_model(target: dict[str, object], *, codex_connection=_CURRENT_CONNECTION) -> str:
     from goodteam_os.team_control_plane import attached_team_state
 
     state = attached_team_state(target)
@@ -88,10 +88,22 @@ def _configured_manager_model(target: dict[str, object]) -> str:
     configured_path = str(os.getenv("GOODTEAM_MODEL_CONFIG", "") or "").strip()
     model_config = Path(configured_path).expanduser() if configured_path else Path(__file__).resolve().parents[2] / "models.yaml"
     try:
-        _profile, role_models = resolve_project_model_profile(model_config, target, role_overrides=[])
+        _profile, role_models = resolve_project_model_profile(model_config, target, role_overrides=[], codex_connection=codex_connection)
     except (OSError, ValueError):
         return str(dict(target.get("role_model_overrides", {})).get("orchestrator", "") or "").strip()
     return str(dict(role_models.get("orchestrator", {})).get("primary", "") or "").strip()
+
+
+def manager_connection(target):
+    from goodteam_os.providers import ProviderStore
+
+    agent = configured_manager_provider(target)
+    current = ProviderStore().active(agent) if agent in {"codex", "codebuddy"} else None
+    model = _model_name(_configured_manager_model(target, codex_connection=current if agent == "codex" else None))
+    # Old Worker-only bindings keep the native Manager login until explicitly
+    # saved on the Agents page. New selections apply to both native entry points.
+    connection = current if current and "agent_model" in current else None
+    return connection, model or (connection or {}).get("model", "")
 
 
 def _manager_settings(target: dict[object, object]) -> dict[str, object]:

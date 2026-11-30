@@ -19,6 +19,7 @@ from goodteam_os.memory_storage import read_bytes
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.tasks import LocalTaskStore, project_task_intent
 from goodteam_os.project_batch_lock import project_batch_guard
+from goodteam_os.provider_protocols import AGENT_PROTOCOLS, canonical_agent
 
 
 def _digest(value):
@@ -431,7 +432,7 @@ def _recover_project_batch(*, workspace, project_key, root, request, manager_pen
                                 **({"retry_method_mode": previous_job["method_loading_mode"]}
                                    if previous_job.get("method_loading_mode") in ORDINARY_METHODS else {}),
                                 **({"provider_connection": previous_job.get("provider_connection")}
-                                   if previous_job.get("adapter") in {"codex", "pi", "pi-rpc"}
+                                   if canonical_agent(previous_job.get("adapter")) in AGENT_PROTOCOLS
                                    and (not previous_job.get("task_skill_context")
                                         or previous_job.get("method_loading_mode") in ORDINARY_METHODS)
                                    else {}),

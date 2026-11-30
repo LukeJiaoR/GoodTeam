@@ -9,7 +9,7 @@ import hashlib
 import json
 from datetime import UTC, datetime
 
-from goodteam_os.manager_execution import configured_manager_provider, _configured_manager_model, _manager_settings, _model_name
+from goodteam_os.manager_execution import configured_manager_provider, manager_connection, _manager_settings
 from goodteam_os.projects import load_project_target
 
 
@@ -18,13 +18,17 @@ def runtime_snapshot(config):
         return {"provider": "builtin", "model": "", "reasoning_depth": "default", "fingerprint": "builtin"}
     target = load_project_target(config)
     settings = _manager_settings(target)
+    connection, model = manager_connection(target)
     public = {
         "provider": configured_manager_provider(target),
-        "model": _model_name(_configured_manager_model(target)),
+        "model": model,
         "reasoning_depth": settings.get("reasoning_depth", "default"),
     }
     if public["provider"] in {"codex", "codebuddy"}:
-        public["provider_authority"] = "native_managed"
+        public["provider_authority"] = "saved_connection" if connection else "native_managed"
+        if connection:
+            from goodteam_os.providers import ProviderStore
+            public["provider_connection"] = ProviderStore.reference(connection)
         public["transport"] = "acp" if public["provider"] == "codebuddy" else "app-server"
     encoded = json.dumps({**public, "settings": settings}, sort_keys=True).encode()
     return {**public, "fingerprint": hashlib.sha256(encoded).hexdigest()}

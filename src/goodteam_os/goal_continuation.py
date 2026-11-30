@@ -115,19 +115,21 @@ def authority_snapshot(workspace, project_key, config, root):
                         for worker in team["workers"]],
             "skill_bindings": team["skill_bindings"],
         }
-    connection = ProviderStore().active()
-    # Only a digest is persisted, so a Key rotation can be observed without exposing it.
-    provider = ({key: value for key, value in connection.items() if key not in {"name", "revision"}}
-                if connection else None)
-    pi_connection = ProviderStore().active("pi")
-    pi_provider = ({key: value for key, value in pi_connection.items() if key not in {"name", "revision"}}
-                   if pi_connection else None)
-    return {"schema_version": "execution_authority.v2",
-            **({"pi_provider_sha256": digest(pi_provider)} if pi_provider else {}),
+    active = ProviderStore().active_connections()
+    # Preserve the historical digest shape for existing Codex/Pi grants. Only
+    # the effective native protocol/model matters to an Agent's execution.
+    def provider_digest(agent, connection):
+        fields = {k: v for k, v in connection.items() if k not in {"name", "revision", "protocols", "agent_model"}}
+        if agent in {"codex", "codebuddy"} and "agent_model" in connection:
+            fields["manager_binding"] = True
+        return digest(fields)
+    additional = {agent + "_provider_sha256": provider_digest(agent, connection)
+                  for agent, connection in active.items() if agent != "codex"}
+    return {"schema_version": "execution_authority.v2", **additional,
             **continuation_project_identity(config, root, target=target),
             "config_sha256": digest(target), "team_sha256": digest(team),
             "model_catalogs": {"batch": catalog(batch_catalog), "manager": catalog(manager_catalog)},
-            "provider_sha256": digest(provider), "billing_acknowledged": True}
+            "provider_sha256": provider_digest("codex", active["codex"]) if "codex" in active else digest(None), "billing_acknowledged": True}
 
 
 def same_continuation_project(expected, config, root):

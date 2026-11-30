@@ -31,6 +31,9 @@ test('project settings keeps deep-linked work context and exposes named navigati
   const router = openSettings('/projects/DEMO/work?view=outcomes');
   await user.click(screen.getByRole('link', { name: 'Settings', exact: true }));
   expect(router.state.location.pathname).toBe('/projects/DEMO/settings');
+  await user.click(within(screen.getByRole('navigation', { name: 'Settings categories' })).getByRole('link', { name: 'Agents' }));
+  expect(router.state.location.search).toBe('?section=agents');
+  expect(screen.queryByRole('group', { name: 'Appearance' })).toBeNull();
   expect(screen.getByRole('link', { name: 'Configure team' })).toHaveAttribute('href', '/projects/DEMO/team');
   expect(screen.getByRole('link', { name: 'Workbench' })).toHaveAttribute('aria-label', 'Workbench');
   await user.click(screen.getByRole('link', { name: 'Workbench' }));

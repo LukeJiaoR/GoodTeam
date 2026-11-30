@@ -162,7 +162,8 @@ def test_failed_task_retry_preserves_success_then_delivers_continues_and_abandon
     live = visible(run_id)["recovery"]
     live_command = {"run_id": run_id, "expected_recovery_version": live["version"],
                     "idempotency_key": "must-not-start-live", "confirmed": True}
-    live_job = next(job for job in WorkerJobStore(source).list_jobs() if job.get("status") == "running")
+    live_job = next(job for job in WorkerJobStore(source).list_jobs()
+                    if job.get("project_task_id") == failed["id"] and job.get("status") == "running")
     live_root = WorkerJobStore(source).root / live_job["id"]
     running_bytes = {name: (live_root / name).read_bytes() for name in ("job.json", "status.json")}
     try:

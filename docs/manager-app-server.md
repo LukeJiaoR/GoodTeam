@@ -69,12 +69,14 @@ fields at their defaults and keeps the additional instructions. Each provider
 has its own native session history. Worker roles use their own saved runtimes.
 
 GoodTeam launches `codex app-server` from PATH or `GOODTEAM_CODEX_PATH`.
-Codex owns the sign-in, model connection, integration configuration, and managed
-policies. Changing local MCP settings can change what the Manager can use.
+Codex uses its native sign-in by default. A connection explicitly saved for Codex in
+**Settings → Agents** configures the app-server endpoint and credentials. Codex
+continues to own integration configuration and managed policies. Changing local MCP settings can change what the Manager can use.
 External tools follow their own permissions and confirmation rules.
 
 GoodTeam launches `codebuddy --acp` from PATH or `GOODTEAM_CODEBUDDY_PATH`.
-CodeBuddy can reuse the CLI login of the operating-system user running GoodTeam.
+CodeBuddy can reuse the CLI login of the operating-system user running GoodTeam
+or load the connection explicitly saved for CodeBuddy in **Settings → Agents**.
 GoodTeam gives CodeBuddy a project-scoped runtime directory and exposes its
 project tools and the macOS terminal over local stdio MCP. CodeBuddy also has its
 built-in WebFetch tool on every platform. GoodTeam loads the Manager's Role and Skills

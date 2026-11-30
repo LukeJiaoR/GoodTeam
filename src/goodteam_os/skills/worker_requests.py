@@ -15,6 +15,8 @@ import re
 from typing import Any
 from uuid import uuid4
 
+from goodteam_os.providers import valid_reference
+
 from .availability import SkillAvailabilityStore
 from .filesystem import directory, exclusive_file_lock, regular_file, replace_file, subdirectory, write_new
 from .library import LOCAL_SCOPE_OWNER, SkillLibraryService
@@ -130,11 +132,8 @@ def _request(values: dict[str, Any]) -> dict[str, Any]:
     reference = request.get("provider_connection")
     if reference is None:
         request.pop("provider_connection", None)
-    elif (request.get("method_loading_mode") not in ORDINARY_METHODS
-          or not isinstance(reference, dict) or set(reference) != {"id", "revision"}
-          or not isinstance(reference["id"], str) or not re.fullmatch(r"provider-[a-f0-9]{32}", reference["id"])
-          or type(reference["revision"]) is not int or reference["revision"] < 1):
-        raise SkillError("worker_provider_reference_invalid", "An ordinary Pi method request needs a valid Provider reference.")
+    elif request.get("method_loading_mode") not in ORDINARY_METHODS or not valid_reference(reference):
+        raise SkillError("worker_provider_reference_invalid", "An ordinary method request needs a valid provider reference.")
     if not request.get("method_workspace_mode"):
         request.pop("method_workspace_mode", None)
     elif (request.get("method_loading_mode") not in ORDINARY_METHODS

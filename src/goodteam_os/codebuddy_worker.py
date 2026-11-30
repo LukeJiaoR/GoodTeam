@@ -27,7 +27,7 @@ _MAX_TURNS = 32
 
 def worker_environment(workspace: Path) -> dict[str, str]:
     # CLI 仍会从项目读取模型端点，即使关闭了项目 settings。
-    if (workspace / ".codebuddy" / "models.json").exists():
+    if any((base / ".codebuddy" / "models.json").exists() for base in (workspace, *workspace.parents)):
         raise ValueError("CodeBuddy Worker requires a host-configured model endpoint. Remove the project .codebuddy/models.json from the task source.")
     env = {name: os.environ[name] for name in _RUNTIME_ENV if name in os.environ}
     if any(env.get(name, "").strip() for name in AUTH_ENV) and "CODEBUDDY_BASE_URL" in os.environ:
