@@ -11,7 +11,6 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
-import fcntl
 import os
 import re
 from pathlib import Path
@@ -26,7 +25,7 @@ from .codex_contract import ADAPTER_VERSION, CodexContract
 from .codex_container import CodexContainer
 from .codex_guard import source_bytes
 from .content import ContentSession, _bytes, _decode, _publish_immutable
-from .filesystem import directory, open_lock_file, regular_file, subdirectory, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, subdirectory, write_new
 from .models import SkillError, content_digest
 
 
@@ -183,13 +182,8 @@ class PinnedCodexReviewRuntime:
                   "contract_digest": lease.contract.digest, "adapter": ADAPTER_VERSION}
         name = content_digest(_bytes([snapshot["task_lock_ref"], snapshot["subject"]]))[7:]
         with directory(operator / "skills" / "codex-task-bindings", create=True) as fd:
-            lock = open_lock_file(fd, name + ".lock")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with exclusive_file_lock(fd, name + ".lock"):
                 _publish_immutable(fd, name + ".json", _bytes(record), code="codex_task_runtime_changed")
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-                os.close(lock)
 
     def check_current(self, provider, context_ref):
         # Provider calls authorize again and performs a fresh protected preflight.

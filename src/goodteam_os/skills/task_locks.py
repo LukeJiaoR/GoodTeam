@@ -12,14 +12,13 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
-import fcntl
 import os
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from .bindings import normalize_binding, normalize_items
-from .filesystem import directory, open_lock_file, regular_file, subdirectory, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, subdirectory, write_new
 from .models import SkillConflict, SkillError, SkillScope, bounded_text, canonical_json, content_digest, decode_stored_object, identifier
 from .store import SkillStore
 
@@ -104,13 +103,8 @@ class TaskSkillLockStore:
     def _locked(self):
         with directory(self.root) as root_fd:
             with subdirectory(root_fd, self.scope.namespace) as fd:
-                lock = open_lock_file(fd, ".lock", create=self._create_on_open)
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
+                with exclusive_file_lock(fd, ".lock", create=self._create_on_open):
                     yield fd
-                finally:
-                    fcntl.flock(lock, fcntl.LOCK_UN)
-                    os.close(lock)
 
     def _registry(self, fd: int) -> dict[str, Any]:
         try:

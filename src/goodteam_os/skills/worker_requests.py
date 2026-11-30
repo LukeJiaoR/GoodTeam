@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
-import fcntl
 import os
 from pathlib import Path
 import re
@@ -17,7 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 from .availability import SkillAvailabilityStore
-from .filesystem import directory, open_lock_file, regular_file, subdirectory, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, subdirectory, write_new
 from .library import LOCAL_SCOPE_OWNER, SkillLibraryService
 from .pi_methods import METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, READONLY_CODEX_METHODS, RoleMethodInput
 from .models import SkillConflict, SkillError, SkillScope, canonical_json, content_digest, decode_stored_object
@@ -80,13 +79,8 @@ def _request_lock(operator: Path, job_id: str):
     if SKILL_JOB_RE.fullmatch(job_id) is None:
         raise SkillError("worker_skill_identity_invalid", "Worker Skill jobs require a registered stable identity.")
     with directory(operator / "skills" / "worker-requests", create=True) as fd:
-        lock = open_lock_file(fd, job_id + ".lock")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with exclusive_file_lock(fd, job_id + ".lock"):
             yield fd
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            os.close(lock)
 
 
 def _job_id(root: Path, scope, command_key: object) -> str:
