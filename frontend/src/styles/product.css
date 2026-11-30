@@ -502,8 +502,7 @@
   border: 0;
 }
 
-.product-shell .repository-command-group code,
-.product-shell .repository-overview-raw {
+.product-shell .repository-command-group code {
   display: block;
   max-width: 100%;
   overflow-x: auto;
@@ -516,11 +515,6 @@
 
 .product-shell .repository-command-group code {
   padding: 0.42rem 0.55rem;
-}
-
-.product-shell .repository-overview-raw {
-  margin-top: 1rem;
-  padding: 0.9rem;
 }
 
 .dark .product-shell {
