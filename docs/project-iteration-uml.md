@@ -17,8 +17,11 @@ flowchart TB
     HTTP -->|按原问题记录答复| Feedback["续跑会话中的问题与答复"]
     Feedback -.->|运行时判断的上下文| Manager
     HTTP --> Queue["Task Assistant 队列与批次"]
-    HTTP --> Knowledge["仓库理解与项目、角色记忆"]
-    Knowledge -.->|上下文| Manager
+    HTTP -->|估算或确认生成| Context["项目理解缓存"]
+    Sources["项目文档、浅层目录与代码签名"] -->|采集与核对来源| Context
+    HTTP --> Knowledge["Knowledge 概况与记忆"]
+    Setup -.->|仓库就绪步骤的概况产物| Knowledge
+    Manager -->|按项目根目录身份只读查询| RepoView["根目录条目与 README 摘要"]
     Manager -->|任务提案| Queue
     Continuation["Goal 与项目续跑服务"] -->|已授权的任务| Queue
     Setup -.->|项目根目录、角色与运行配置| Queue
@@ -32,7 +35,11 @@ flowchart TB
     Delivery -->|已验证交付| Continuation
 ```
 
-项目列表按注册表的移除记录过滤本地配置。首次启动时可以发现本地项目。已有注册表损坏时返回 HTTP 503，恢复后仍隐藏已移除的项目。设置页只统计可见配置，进入具体项目时再加载配置并核对项目键。[项目发现与设置](../src/goodteam_os/web.py) · [注册表](../src/goodteam_os/project_registry.py)
+项目列表按注册表的移除记录过滤本地配置。首次启动时可以发现本地项目。已有注册表损坏时返回 HTTP 503，项目页显示具体原因并允许重试。恢复后仍隐藏已移除的项目。在导入窗口里新建文件夹只会创建目录，选好路径并点击「加载项目」才提交导入。[项目发现与设置](../src/goodteam_os/web.py) · [注册表](../src/goodteam_os/project_registry.py) · [导入流程](../frontend/src/features/projects/LoadProjectPanel.jsx)
+
+估算项目理解时会核对已有摘要和来源，读取本身不会重写缓存。确认生成时，用采集文档时读到的内容计算摘要，发布前再核对磁盘。新清单同时记录来源数量、理解正文和索引的摘要。来源清单被截断或文件内容发生变化后，下次估算会提示重新生成。[仓库采集](../src/goodteam_os/repository_context.py) · [项目理解缓存](../src/goodteam_os/context.py) · [新旧清单用例](../tests/test_context_freshness.py)
+
+Knowledge 页优先展示当前项目就绪记录里的仓库概况。若记录只标明理解步骤已完成，页面再取该步骤的产物。切换项目会取消先前的概况请求。Manager 在会话中查询仓库现状时，从绑定的根目录读取可见条目和 README 摘要。[知识页](../frontend/src/features/knowledge/KnowledgePage.jsx) · [Manager 工具](../src/goodteam_os/manager_tools.py)
 
 项目创建和旧设置页共用角色配置写入逻辑。Manager 只有一个，可指定推理档位和附加提示词。普通 Worker 的实例数决定要建立多少个成员。Team 的一次读取对每种后端只探测一次，同一视图中的角色与成员共用该结果。再次读取时会重新探测。[项目配置](../src/goodteam_os/projects.py) · [Manager 创建与迁移用例](../tests/test_manager_runtime_config.py) · [角色可用性用例](../tests/test_role_runtime_source.py)
 
