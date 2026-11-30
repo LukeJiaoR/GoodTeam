@@ -881,16 +881,7 @@ def _capture_non_git(
                 continue
             eligible_seen += 1
             records.append(record)
-            manifest_entries.append(
-                {
-                    "path": entry.path,
-                    "kind": "file",
-                    "identity_kind": "worktree",
-                    "size": int(record["size"]),
-                    "content_hash": str(record["content_hash"]),
-                    "metadata": _manifest_file_metadata(record["metadata"]),
-                }
-            )
+            manifest_entries.append(_hashed_manifest_file(entry.path, "worktree", record))
     records.sort(key=lambda item: str(item["path"]))
     manifest_entries.sort(key=_canonical_json)
     excluded_entries.sort(key=_canonical_json)
@@ -1082,6 +1073,19 @@ def _manifest_file_metadata(metadata: dict[str, object]) -> dict[str, int]:
     }
 
 
+def _hashed_manifest_file(
+    path: str, identity_kind: str, record: dict[str, object],
+) -> dict[str, object]:
+    return {
+        "path": path,
+        "kind": "file",
+        "identity_kind": identity_kind,
+        "size": int(record["size"]),
+        "content_hash": str(record["content_hash"]),
+        "metadata": _manifest_file_metadata(record["metadata"]),
+    }
+
+
 def _git_path_manifest(
     *,
     included_paths: list[str],
@@ -1106,29 +1110,11 @@ def _git_path_manifest(
             continue
         if path in worktree_by_path:
             record = worktree_by_path[path]
-            entries.append(
-                {
-                    "path": path,
-                    "kind": "file",
-                    "identity_kind": "worktree",
-                    "size": int(record["size"]),
-                    "content_hash": str(record["content_hash"]),
-                    "metadata": _manifest_file_metadata(record["metadata"]),
-                }
-            )
+            entries.append(_hashed_manifest_file(path, "worktree", record))
             continue
         if path in untracked_by_path:
             record = untracked_by_path[path]
-            entries.append(
-                {
-                    "path": path,
-                    "kind": "file",
-                    "identity_kind": "untracked",
-                    "size": int(record["size"]),
-                    "content_hash": str(record["content_hash"]),
-                    "metadata": _manifest_file_metadata(record["metadata"]),
-                }
-            )
+            entries.append(_hashed_manifest_file(path, "untracked", record))
             continue
         candidates = index_by_path.get(path, [])
         if not candidates:
