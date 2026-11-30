@@ -122,7 +122,7 @@ task_delegation.py: One task input contract shared by role dispatch entry points
 tasks.py: 保存任务身份、状态、证据和依赖。
 team_control_plane.py: 保存项目角色、Worker 和 Manager 运行配置，记录团队变更，同一决策的成员变更共用审计来源。
 team_workspace.py: 从会话和批次凭据投影 Worker 状态。
-web.py: 校验本机项目请求，为项目登记、派工、交付和历史查询提供 HTTP 路由。
+web.py: 校验本机项目请求，为项目登记、派工、交付和历史查询提供 HTTP 路由。批次报告绑定已确认的原批次及其项目根目录。
 web_search.py: Opt-in hosted search for an existing Pi job, never a new worker runtime.
 worker_capabilities.py: 定义 Manager 请求档位、持久化档位与 Worker 目录后备值。
 worker_output_context.py: Bounded, invocation-bound Worker output. Never a control/reply join.
