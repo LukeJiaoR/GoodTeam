@@ -7,7 +7,6 @@ construction remains closed; no HTTP/task/Skill flag can supply this policy.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -21,7 +20,7 @@ from .codex_local import (EXEC_OPTIONS, MAX_INPUT, LocalCodexReviewRuntime, Loca
 from .codex_runtime import CodexReviewAdmission
 from .codex_version import probe_codex_version
 from .content import ContentSession, _bytes, _decode, _publish_immutable
-from .filesystem import directory, open_lock_file, write_new
+from .filesystem import directory, exclusive_file_lock, write_new
 from .models import SkillError, content_digest
 from .review_process import ReviewProcess
 from .review_progress import MAX_REVIEW_SECONDS
@@ -156,17 +155,10 @@ class TrustedCodexReviewAdmission(CodexReviewAdmission):
                     "model_requested": self.policy["model"], "authority": "native_managed"}
         name = content_digest(_bytes([str(self.root), snapshot["task_lock_ref"], snapshot["subject"]]))[7:]
         with directory(operator / "codex-trusted-tasks", create=True) as fd:
-            lock = open_lock_file(fd, name + ".lock")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with exclusive_file_lock(fd, name + ".lock"):
                 _publish_immutable(fd, name + ".json", _bytes(task_pin), code="trusted_codex_task_changed")
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-                os.close(lock)
         with directory(operator / "codex-trusted-contexts" / self.policy["authorization_id"], create=True) as fd:
-            lock = open_lock_file(fd, "budget.lock")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with exclusive_file_lock(fd, "budget.lock"):
                 _publish_immutable(fd, "authorization.json", _bytes({"policy": self.policy, "digest": self.digest}),
                                    code="trusted_codex_authorization_conflict")
                 contexts = [n for n in os.listdir(fd) if re.fullmatch(r"review-[0-9a-f]{32}\.json", n)]
@@ -174,9 +166,6 @@ class TrustedCodexReviewAdmission(CodexReviewAdmission):
                     raise SkillError("trusted_codex_budget_exhausted", "The authorized native context budget is exhausted.")
                 write_new(fd, context_id + ".json", _bytes(binding))
                 os.fsync(fd)
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-                os.close(lock)
         boundaries = {"mode": "trusted_self_use", "contexts": self.policy.get("max_contexts"),
                       "seconds": self.policy["deadline_seconds"]}
         session = ContentSession("codex", ADAPTER, self.binary_version, self.binary_digest, self.policy["model"], self.digest,

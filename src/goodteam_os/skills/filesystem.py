@@ -98,6 +98,20 @@ def open_lock_file(fd: int, name: str, *, create: bool = True) -> int:
         raise
 
 
+@contextmanager
+def exclusive_file_lock(fd: int, name: str, *, create: bool = True) -> Iterator[None]:
+    """Hold a blocking exclusive lock on the anchored file for the caller's operation."""
+    import fcntl
+
+    lock = open_lock_file(fd, name, create=create)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        os.close(lock)
+
+
 def regular_file(fd: int, name: str, *, maximum: int) -> tuple[bytes, os.stat_result]:
     if "/" in resource_path(name):
         raise SkillError("unsafe_path", "Expected one file path component.")

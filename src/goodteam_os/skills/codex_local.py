@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-import fcntl
 import hashlib
 import json
 import os
@@ -27,7 +26,7 @@ from .codex_contract import _toml
 from .codex_runtime import CodexReviewAdmission
 from .codex_version import probe_codex_version
 from .content import ContentSession, _bytes, _decode, _publish_immutable
-from .filesystem import directory, open_lock_file, regular_file, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, write_new
 from .models import SkillError, content_digest
 from .review_process import ReviewProcess
 
@@ -310,22 +309,15 @@ class LocalCodexReviewAdmission(CodexReviewAdmission):
                          "subject": snapshot["subject"], "selection_digest": self.policy["selection_digest"]}
         name = content_digest(_bytes([str(self.root), snapshot["task_lock_ref"], snapshot["subject"]]))[7:]
         with directory(operator / "codex-local-task-bindings", create=True) as fd:
-            lock = open_lock_file(fd, name + ".lock")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with exclusive_file_lock(fd, name + ".lock"):
                 _publish_immutable(fd, name + ".json", _bytes(selection_ref), code="local_codex_task_runtime_changed")
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-                os.close(lock)
         budget = operator / "codex-local-budgets" / self.policy["authorization_id"]
         if budget.is_relative_to(self.root):
             raise SkillError("local_codex_policy_unsafe", "The context ledger must be outside the Worker root.")
         binding = {"authorization_digest": self.digest, "snapshot_digest": content_digest(_bytes(snapshot)),
                    "context_id": context_id}
         with directory(budget, create=True) as fd:
-            lock = open_lock_file(fd, "budget.lock")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with exclusive_file_lock(fd, "budget.lock"):
                 try:
                     stored = regular_file(fd, "authorization.json", maximum=32 * 1024)[0]
                 except FileNotFoundError:
@@ -338,9 +330,6 @@ class LocalCodexReviewAdmission(CodexReviewAdmission):
                     raise SkillError("local_codex_budget_exhausted", "The authorized CLI context budget is exhausted.")
                 write_new(fd, context_id + ".json", _bytes(binding))
                 os.fsync(fd)  # Consumption is durable before any external invocation.
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-                os.close(lock)
         boundaries = {"schema_version": BOUNDARY_SCHEMA, "context_limit": self.policy["max_contexts"],
                       "deadline_seconds": self.policy["deadline_seconds"], "provider_request_limit": None,
                       "usd_limit": None, "unknown_cost_accepted": True, "strict_skill_binding": False,

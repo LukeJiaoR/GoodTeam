@@ -9,7 +9,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
-import fcntl
 import hashlib
 import json
 import os
@@ -18,7 +17,7 @@ import stat
 from typing import Iterator
 from uuid import uuid4
 
-from .filesystem import directory, open_lock_file, regular_file, subdirectory, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, subdirectory, write_new
 from .models import (
     InstalledSkill, PackageLimits, Publication, SkillConflict, SkillDiagnostic,
     SkillError, SkillPackageVersion, SkillScope, SkillSource, bounded_text,
@@ -95,13 +94,8 @@ class SkillStore:
     def _locked(self) -> Iterator[int]:
         with directory(self.root) as root:
             with subdirectory(root, self.scope.namespace) as fd:
-                lock = open_lock_file(fd, ".lock", create=self._create_on_open)
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
+                with exclusive_file_lock(fd, ".lock", create=self._create_on_open):
                     yield fd
-                finally:
-                    fcntl.flock(lock, fcntl.LOCK_UN)
-                    os.close(lock)
 
     def _empty(self) -> dict:
         return {"schema_version": INDEX_SCHEMA, "scope": asdict(self.scope), "revision": 0,

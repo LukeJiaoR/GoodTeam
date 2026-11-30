@@ -8,12 +8,11 @@ from __future__ import annotations
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass
-import fcntl
 import os
 from typing import Any, Protocol
 from uuid import uuid4
 
-from .filesystem import directory, open_lock_file, regular_file, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, write_new
 from .models import SkillConflict, SkillError, bounded_text, canonical_json, content_digest, decode_stored_object, identifier, resource_path
 from .task_locks import TaskSkillIdentity
 from . import worker_requests as requests
@@ -164,13 +163,8 @@ class SkillContextProvider:
         name = content_digest(_bytes([self.job_id, context_id]))[7:]
         # The Operator root was checked against the actual Worker root by _services.
         with directory(operator / "skills" / "content-contexts" / self.job_id, create=create) as fd:
-            lock = open_lock_file(fd, name + ".lock", create=create)
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            with exclusive_file_lock(fd, name + ".lock", create=create):
                 yield fd, name + ".json"
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-                os.close(lock)
 
     def _reference(self, record):
         return {"schema_version": CONTENT_REF_SCHEMA, "job_id": self.job_id,
