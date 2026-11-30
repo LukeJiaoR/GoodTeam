@@ -825,8 +825,6 @@
   scrollbar-gutter: stable;
 }
 
-/* Until there is work or evidence, give the conversation the available space. */
-
 /* Keep the composer outside the conversation scroll, and results in one scroll. */
 .work-workspace-shell .team-manager-dock,
 .work-workspace-shell .team-pane__header { flex-shrink: 0; }
