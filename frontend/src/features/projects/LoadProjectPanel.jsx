@@ -6,7 +6,7 @@ import { useDirectoryPicker } from '../../hooks/useDirectoryPicker';
 import { handleDialogKeyDown } from '../../utils/dialogKeyboard';
 import { translate } from '../../i18n';
 import {
-  projectErrorMessageKey,
+  projectErrorMessage,
   projectRecoveryPresentation,
 } from './projectPresentation';
 
@@ -208,7 +208,7 @@ export default function LoadProjectPanel({
             <InlineNotice
               id={`${inputId}-error`}
               tone="error"
-              title={t(projectErrorMessageKey(error?.code))}
+              title={projectErrorMessage(error?.code, t)}
               action={recoveryActions.length > 0 ? (
                 <div className="projects-recovery-actions">
                   {recoveryActions.map(({ item, presentation }) => (
