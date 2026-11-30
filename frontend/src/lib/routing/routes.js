@@ -8,6 +8,7 @@ const segment = (value) => encodeURIComponent(String(value || '').trim());
 
 export const routes = Object.freeze({
   projects: () => '/projects',
+  projectSettings: (projectKey) => `/projects/${segment(projectKey)}/settings`,
   projectTeam: (projectKey) => `/projects/${segment(projectKey)}/team`,
   projectWork: (projectKey) => `/projects/${segment(projectKey)}/work`,
   projectKnowledge: (projectKey) => `/projects/${segment(projectKey)}/knowledge`,

@@ -13,7 +13,7 @@ RuntimeFields.jsx: 根据目录和运行规则显示模型与推理深度字段�
 SkillLibraryPanel.jsx: 查询 Skill 库并导入本地 Skill。
 TeamDialogFrame.jsx: 共用 Team 对话框外框、标题及关闭按钮，由调用方决定忙碌时能否关闭。
 TeamDialogFrame.test.jsx: 核对外框焦点、关闭策略和表单提交。
-TeamPage.jsx: 按职责配置角色。独立视图管理 Worker，切换项目时关闭原项目的草稿与历史，并取消历史读取。
+TeamPage.jsx: 团队页与项目设置共用角色和 Worker 配置，切换项目时关闭原项目的草稿与历史，并取消历史读取。
 TeamPage.test.jsx: 验证切换团队后迟到的审计事件不会出现在新项目。
 WorkerDialog.jsx: 创建 Worker 或编辑 Worker 与任务助手的运行配置，复用 Worker 名称字段。
 batchWorkerPlan.vitest.js: 验证角色配置命令的目标范围与字段。

@@ -94,6 +94,14 @@
 
 .settings-layout { display: grid; grid-template-columns: 164px minmax(0, 1fr); align-items: start; gap: 24px; }
 .settings-panel, .settings-layout fieldset { min-width: 0; }
+.settings-team .product-page-heading h2 { margin: 0; font-size: var(--studio-text-body, 14px); line-height: 1.5; }
+.settings-team-projects { margin: 12px 0 0; padding: 0; list-style: none; }
+.settings-team-projects li { border-top: 1px solid var(--product-border); }
+.settings-team-projects a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 12px 4px; color: var(--product-text); text-decoration: none; overflow-wrap: anywhere; }
+.settings-team-projects a:hover { color: var(--product-accent-strong); }
+.settings-team-projects small { color: var(--product-text-muted); }
+.settings-team-projects svg { flex-shrink: 0; margin-inline-start: auto; }
+.settings-team-projects a:focus-visible { outline: 2px solid var(--product-focus); outline-offset: 2px; }
 .settings-sections { display: grid; gap: 3px; }
 .settings-sections a { display: flex; align-items: center; gap: 9px; padding: 9px 12px; color: var(--product-text-muted); border-radius: 6px; text-decoration: none; font-size: 14px; }
 .settings-sections a:hover { background: var(--product-surface-muted); color: var(--product-text); }

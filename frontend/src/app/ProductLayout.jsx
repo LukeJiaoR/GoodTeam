@@ -10,6 +10,7 @@ import ProjectSidebar from './ProjectSidebar';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useAppearancePreferences } from '../hooks/useAppearancePreferences';
 import { projectNavigationDestinations, rememberProjectLocation } from '../lib/routing/projectNavigation';
+import { routes } from '../lib/routing/routes';
 
 const PROJECT_PAGE_LABELS = {
   work: 'product.workNavigation.workbench',
@@ -43,7 +44,7 @@ export default function ProductLayout() {
     try { return projectMatch ? decodeURIComponent(projectMatch[1]) : ''; } catch { return ''; }
   })();
   const destinations = projectNavigationDestinations(projectKey, pathname, search);
-  const settingsDestination = projectKey ? `/projects/${encodeURIComponent(projectKey)}/settings` : '/settings';
+  const settingsDestination = projectKey ? routes.projectSettings(projectKey) : '/settings';
   useEffect(() => { rememberProjectLocation(pathname, search); }, [pathname, search]);
   const isProjectsRoute = pathname === '/projects';
   const currentSection = pathname.match(/^\/projects\/[^/]+\/(work|team|knowledge|settings)(?:\/|$)/)?.[1];

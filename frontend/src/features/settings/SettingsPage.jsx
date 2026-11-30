@@ -1,17 +1,18 @@
 import {
-  ArrowUpRight, Blocks, Cable, ChartNoAxesColumn, Database, Globe2, Moon, Palette, SlidersHorizontal, Sun, Users,
+  Blocks, Cable, ChartNoAxesColumn, Database, Globe2, Moon, Palette, SlidersHorizontal, Sun, Users,
 } from 'lucide-react';
 import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import PageHeading from '../../components/ui/PageHeading';
 import Button from '../../components/ui/Button';
-import { routes } from '../../lib/routing/routes';
 import ProviderSettings from './ProviderSettings';
+import TeamSettings from './TeamSettings';
 import './settingsCompact.css';
 
 const sections = [
   ['general', SlidersHorizontal],
   ['providers', Cable],
   ['agents', Blocks],
+  ['team', Users],
   ['memory', Database],
   ['usage', ChartNoAxesColumn],
 ];
@@ -73,6 +74,10 @@ export default function SettingsPage() {
   const selected = params.get('section');
   const section = sections.some(([id]) => id === selected) ? selected : 'general';
   const { t, preferences } = useOutletContext();
+  let panel;
+  if (section === 'general') panel = <GeneralSettings t={t} preferences={preferences} />;
+  else if (section === 'team') panel = <TeamSettings projectKey={projectKey} t={t} />;
+  else panel = <ProviderSettings key={section} t={t} section={section} />;
 
   return (
     <main id="main-content" className="studio-settings-page settings-compact">
@@ -90,25 +95,7 @@ export default function SettingsPage() {
             );
           })}
         </nav>
-        <div className="settings-panel">
-          {section === 'general'
-            ? <GeneralSettings t={t} preferences={preferences} />
-            : <ProviderSettings key={section} t={t} section={section} />}
-          {section === 'agents' && projectKey && (
-            <section className="studio-settings-section studio-settings-section--row">
-              <header>
-                <Users size={19} aria-hidden="true" />
-                <div>
-                  <h2>{t('product.studio.runtimeTitle')}</h2>
-                  <p>{t('product.studio.runtimeHint')}</p>
-                </div>
-              </header>
-              <Link className="product-button product-button--secondary" to={routes.projectTeam(projectKey)}>
-                {t('product.studio.configureTeam')}<ArrowUpRight size={15} aria-hidden="true" />
-              </Link>
-            </section>
-          )}
-        </div>
+        <div className="settings-panel">{panel}</div>
       </div>
     </main>
   );

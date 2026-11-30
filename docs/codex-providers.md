@@ -35,6 +35,8 @@ project Manager. Existing Worker-only defaults retain the native Manager login
 until the operator saves the selection in Agents. Protected Reviewer and
 correction runs use their separately admitted connections.
 
+**Settings → Team and execution** opens the current project's role, Worker and
+Manager controls. From workspace Settings, select a project to open its team.
 **General** contains appearance, language and motion. **Memory retrieval** selects
 an embeddings service independently. **Usage** shows the token counts ordinary
 Codex jobs report.

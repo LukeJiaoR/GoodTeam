@@ -6,9 +6,20 @@
  */
 import { expect, importProject, test } from './fixtures.js';
 
-test('choosing Codex for a new worker saves the default Sol model without dispatching work', async ({ page, fixture }) => {
+test('team settings opens the selected project and saves a worker without dispatching work', async ({ page, fixture }, testInfo) => {
   await importProject(page, fixture);
-  await page.goto(`/projects/${fixture.key}/team`);
+  await page.goto('/settings');
+  const categories = page.getByRole('navigation', { name: 'Settings categories' });
+  await categories.getByRole('link', { name: 'Team and execution' }).click();
+  await page.getByRole('main').getByRole('link', { name: new RegExp(fixture.name) }).click();
+  await expect(page).toHaveURL(new RegExp('/projects/' + fixture.key + '/settings\\?section=team$'));
+  await expect(page.getByRole('heading', { level: 2, name: 'Team and execution' })).toBeVisible();
+  await expect(page.getByRole('main')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Configure assistant' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('team-settings-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('team-settings-mobile.png') });
   await page.getByRole('button', { name: 'Worker management', exact: true }).click();
   await page.getByRole('button', { name: 'Add worker', exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -19,6 +30,7 @@ test('choosing Codex for a new worker saves the default Sol model without dispat
   await dialog.getByRole('button', { name: 'Add worker', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await page.reload();
+  await expect(categories.getByRole('link', { name: 'Team and execution' })).toHaveAttribute('aria-current', 'page');
   const response = await page.request.get(`/api/state?project=${fixture.key}`);
   expect(response.ok()).toBeTruthy();
   const state = await response.json();
