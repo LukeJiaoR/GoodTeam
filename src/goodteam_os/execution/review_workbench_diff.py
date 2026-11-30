@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ def _diff_from_artifact(project_root: Path, path: Path) -> dict[str, Any]:
 def _diff_from_payload(project_root: Path, path: Path, payload: dict[str, Any]) -> dict[str, Any]:
     changed_files = _changed_files(payload.get("changed_files"))
     patch_path = _patch_path(project_root, payload)
-    patch_state, parsed_files = _patch_projection(Path(patch_path) if patch_path else None)
+    patch_state, parsed_files = _patch_projection(Path(patch_path) if patch_path else None, payload)
     return {
         "available": True,
         "reason": "",
@@ -190,10 +191,18 @@ def _line(kind: str, old_line: int | None, new_line: int | None, text: str) -> d
     }
 
 
-def _patch_projection(patch_path: Path | None) -> tuple[str, list[dict[str, Any]]]:
+def _patch_projection(patch_path: Path | None, metadata: dict) -> tuple[str, list[dict[str, Any]]]:
     if patch_path is None or not patch_path.is_file():
         return "missing", []
-    files, malformed = _parse_unified_diff_result(patch_path.read_text(encoding="utf-8"))
+    try:
+        content = patch_path.read_bytes()
+        if "patch_sha256" in metadata and sha256(content).hexdigest() != metadata["patch_sha256"]:
+            return "digest_mismatch", []
+        files, malformed = _parse_unified_diff_result(content.decode("utf-8"))
+    except OSError:
+        return "missing", []
+    except UnicodeDecodeError:
+        return "parse_failed", []
     if malformed:
         return "parse_failed", []
     return "available", files

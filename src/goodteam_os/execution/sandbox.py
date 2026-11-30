@@ -9,7 +9,6 @@ from typing import Any
 from goodteam_os.execution.models import (
     ExecutionActor,
     LedgerEventType,
-    LedgerEvent,
 )
 from goodteam_os.execution.ledger import ExecutionLedger
 from goodteam_os.execution.path_claims import path_claims_to_dicts
@@ -404,13 +403,8 @@ class SandboxService:
 
     def _append_event(self, execution_id: str, transition: str, payload: dict[str, Any]) -> None:
         run = self._require_run(execution_id)
-        event_number = len(self.ledger.read_events(execution_id)) + 1
-        event = LedgerEvent(
-            event_id=f"{execution_id}:{event_number:04d}:status_changed:{transition}",
-            execution_id=execution_id,
-            task_id=run.task_id,
-            event_type=LedgerEventType.STATUS_CHANGED,
-            actor=ExecutionActor.SYSTEM,
+        self.ledger.record_event(
+            execution_id, run.task_id, event_type=LedgerEventType.STATUS_CHANGED, actor=ExecutionActor.SYSTEM,
             payload={
                 "transition": transition,
                 "source": "sandbox",
@@ -420,7 +414,6 @@ class SandboxService:
             },
             created_at=self._clock(),
         )
-        self.ledger.append_event(event)
 
     def _require_run(self, execution_id: str) -> Any:
         run = self.ledger.read_run(execution_id)

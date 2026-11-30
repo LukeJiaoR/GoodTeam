@@ -177,7 +177,7 @@ class ExecutionOrchestrator:
             # S5 remains closed; validate and record the blocked attempt before
             # creating a sandbox, probing a CLI, or touching a target checkout.
             result = self.worker_store.run_job(run.worker_job_id)
-            return self._record_worker_failure(run, result)
+            return self._record_worker_result(run, result, succeeded=False)
         started_at = self._clock()
         self._append_event(
             run,
@@ -202,19 +202,15 @@ class ExecutionOrchestrator:
                     run.worker_job_id,
                     sandbox_context=sandbox_context,
                 )
-            if worker_result.get("status") == "completed":
-                retain_sandbox = _should_retain_sandbox_for_pr(sandbox_context)
-                return self._record_worker_success(run, worker_result)
-            return self._record_worker_failure(run, worker_result)
+            succeeded = worker_result.get("status") == "completed"
+            retain_sandbox = succeeded and _should_retain_sandbox_for_pr(sandbox_context)
+            return self._record_worker_result(run, worker_result, succeeded=succeeded)
         except Exception as exc:
-            self._record_worker_exception(run, exc)
+            self._record_terminal_transition(run, failure_class=type(exc).__name__, error=str(exc))
             raise
         finally:
             if sandbox_context is not None:
-                if retain_sandbox:
-                    self._retain_sandbox(run.execution_id)
-                else:
-                    self._destroy_sandbox(run.execution_id)
+                self._finish_sandbox(run.execution_id, retain=retain_sandbox)
 
     def status(self, execution_id: str) -> dict[str, Any]:
         replay = self.ledger.replay(execution_id)
@@ -253,10 +249,10 @@ class ExecutionOrchestrator:
         payload: dict[str, Any],
         created_at: str,
     ) -> None:
-        self.ledger.append_event(self.ledger.numbered_event(
+        self.ledger.record_event(
             run.execution_id, run.task_id, event_type=event_type,
             actor=ExecutionActor.ORCHESTRATOR, payload=payload, created_at=created_at,
-        ))
+        )
 
     def _create_queued_run(
         self,
@@ -384,7 +380,7 @@ class ExecutionOrchestrator:
         )
 
     def _record_terminal_transition(
-        self, run: ExecutionRun, details: Callable[[], dict[str, Any]], *, succeeded: bool = False,
+        self, run: ExecutionRun, *, succeeded: bool = False, **details: Any,
     ) -> ExecutionRun:
         status = ExecutionRunStatus.SUCCEEDED if succeeded else ExecutionRunStatus.FAILED
         terminal = replace(run, status=status, updated_at=self._clock())
@@ -395,45 +391,27 @@ class ExecutionOrchestrator:
                 "transition": "execution_completed" if succeeded else "execution_failed",
                 "worker_job_id": run.worker_job_id,
                 "adapter": run.adapter,
-                **details(),
+                **details,
             },
             created_at=terminal.updated_at,
         )
         return terminal
 
-    def _record_worker_exception(self, run: ExecutionRun, exc: Exception) -> ExecutionRun:
-        return self._record_terminal_transition(run, lambda: {
-            "failure_class": exc.__class__.__name__, "error": str(exc),
-        })
-
     def _record_sandbox_create_failure(self, run: ExecutionRun, sandbox_result: dict[str, Any]) -> ExecutionRun:
-        def details():
-            reason = str(sandbox_result.get("reason", "sandbox_create_failed"))
-            error = str(sandbox_result.get("error", ""))
-            summary = f"Sandbox creation failed: {reason}"
-            if error:
-                summary = f"{summary}: {error}"
-            return {"worker_status": "not_started", "summary": summary,
-                    "failure_class": "sandbox_create_failed", "sandbox_reason": reason, "sandbox_error": error}
+        reason = str(sandbox_result.get("reason", "sandbox_create_failed"))
+        error = str(sandbox_result.get("error", ""))
+        summary = f"Sandbox creation failed: {reason}"
+        return self._record_terminal_transition(
+            run, worker_status="not_started", summary=f"{summary}: {error}" if error else summary,
+            failure_class="sandbox_create_failed", sandbox_reason=reason, sandbox_error=error,
+        )
 
-        return self._record_terminal_transition(run, details)
-
-    def _record_worker_success(self, run: ExecutionRun, worker_result: dict[str, Any]) -> ExecutionRun:
-        return self._record_worker_result(run, worker_result, succeeded=True)
-
-    def _record_worker_failure(self, run: ExecutionRun, worker_result: dict[str, Any]) -> ExecutionRun:
-        return self._record_worker_result(run, worker_result, succeeded=False)
-
-    def _record_worker_result(self, run, worker_result, *, succeeded):
-        def details():
-            return {
-                "worker_status": worker_result.get("status"),
-                "summary": worker_result.get("summary", ""),
-                **({"result_path": worker_result.get("result_path", "")} if succeeded
-                   else {"failure_class": worker_result.get("failure_class", "worker_failed")}),
-            }
-
-        return self._record_terminal_transition(run, details, succeeded=succeeded)
+    def _record_worker_result(self, run: ExecutionRun, result: dict[str, Any], *, succeeded: bool) -> ExecutionRun:
+        details = ({"result_path": result.get("result_path", "")} if succeeded
+                   else {"failure_class": result.get("failure_class", "worker_failed")})
+        return self._record_terminal_transition(
+            run, succeeded=succeeded, worker_status=result.get("status"), summary=result.get("summary", ""), **details,
+        )
 
     def _create_sandbox_context(self, run: ExecutionRun) -> dict[str, Any]:
         inference = _sandbox_claim_inference(run, self.project_root, self.worker_store)
@@ -444,12 +422,6 @@ class ExecutionOrchestrator:
             path_claim_warnings=inference.warnings,
             mode=self._sandbox_mode_for_execution(),
         )
-
-    def _destroy_sandbox(self, execution_id: str) -> None:
-        self._finish_sandbox(execution_id, retain=False)
-
-    def _retain_sandbox(self, execution_id: str) -> None:
-        self._finish_sandbox(execution_id, retain=True)
 
     def _finish_sandbox(self, execution_id: str, *, retain: bool) -> None:
         try:

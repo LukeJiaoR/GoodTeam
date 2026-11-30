@@ -32,6 +32,9 @@ flowchart TB
     Pool -->|按原作业编号保存| MemoryReceipts["普通 Worker 的记忆收据"]
     Pool -->|作业结果与候选| Delivery["候选质量、评审与 Git 交付"]
     CLI["本地 CLI"] -->|配置候选检查与评审| Delivery
+    HTTP -.->|查询历史 Issue 执行| Workbench["Review Workbench"]
+    Workbench -->|回放 CI、PR 与评审观察| ExecLedger["Issue 执行账本"]
+    Workbench -->|读取补丁与已存摘要| Patch["PR 差异文件"]
     Delivery -->|已验证交付| Continuation
 ```
 
@@ -46,6 +49,8 @@ Knowledge 页优先展示当前项目就绪记录里的仓库概况。若记录�
 在 Team 编辑角色的自定义 Skill 时，编辑器等当前请求读到可用版本后才允许保存。请求携带打开草稿时的团队和绑定版本，显式刷新可更新这两个版本。需要捕获 Skill 的派工轨道会在任务启动时固定角色配置、Skill 版本和包摘要。Worker 快照引用这把任务锁，使用原方法重试时仍读取同一份配置。[角色编辑器](../frontend/src/features/team/RoleSkillsDialog.jsx) · [派工方法选择](../src/goodteam_os/dispatch_methods.py) · [任务锁与作业快照](../src/goodteam_os/skills/task_locks.py)
 
 禁用角色会把该角色下活跃的 Worker 转为停用。角色事件记录发起人，每个成员的停用事件记录 `actor=system`、`cause=cascade`，沿用原决策编号与来源。旧项目首次迁移时，初始化事件共享迁移时间，每条事件有自己的编号。[Team 命令与审计](../src/goodteam_os/team_control_plane.py)
+
+历史 Issue 执行按执行编号记录 CI、PR 和评审事件。文件存储和 PostgreSQL 均在同一把执行锁下查重、编号、追加。Review Workbench 读取 PR 差异时核对新记录里的 SHA-256，旧记录仍可读取。补丁丢失时，只有拿到与原摘要一致的内容才能恢复。项目迭代的派工和交付继续由上图中的 Task Assistant 批次记录。[执行账本](../src/goodteam_os/execution/ledger.py) · [补丁发布与恢复](../src/goodteam_os/execution/pr_diff.py) · [审核读取](../src/goodteam_os/execution/review_workbench_diff.py)
 
 工作台从项目快照读取 Worker 状态，按需加载更早的 Goal 记录。侧栏标签切换只更新页面显示。[工作台侧栏](../frontend/src/features/runs/workspace/TeamWorkspace.jsx) · [项目快照与历史查询](../frontend/src/features/runs/runApi.js)
 

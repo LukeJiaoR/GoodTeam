@@ -91,6 +91,8 @@ def warnings_surface(
                 "message": "Persisted pr-diff.patch could not be parsed as unified diff.",
             }
         )
+    elif diff.get("patch_state") == "digest_mismatch":
+        warnings.append({"code": "patch_digest_mismatch", "message": "The stored patch differs from the recorded PR diff."})
     if not rationale.get("available"):
         warnings.append(
             {

@@ -31,9 +31,9 @@ test_dispatch_shared_capacity.py: 验证共享容量、Worker 原子发布和进
 test_execution_authority.py: Semantic authority checks use isolated storage and no provider execution.
 test_execution_cli.py: 验证历史执行只读回放、旧写命令退役及当前批次验收入口。
 test_execution_idempotency.py: 验证 execution idempotency 的行为。
-test_execution_ledger.py: 验证 execution ledger 的行为。
+test_execution_ledger.py: 验证账本回放，以及文件和 PostgreSQL 下并发 CI 回调的去重与编号。
 test_execution_path_claims.py: 验证 execution path claims 的行为。
-test_execution_review_surfaces.py: 验证 CLI/HTTP 证据查询与记忆归档回放一致。
+test_execution_review_surfaces.py: 验证证据查询、记忆归档回放、PR 补丁中断恢复及旧记录回读。
 test_execution_sandbox_integration.py: 验证 execution sandbox integration 的行为。
 test_feedback_recovery_handoff.py: Explicit recovery rejoins released feedback ownership; execution is a fixture.
 test_full_smoke_preflight.py: 验证 full smoke preflight 的行为。

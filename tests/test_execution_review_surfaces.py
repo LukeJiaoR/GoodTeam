@@ -13,7 +13,10 @@ from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
 
+import pytest
+
 from goodteam_os import cli, web
+from goodteam_os.execution import pr_diff
 from goodteam_os.execution.evidence import ExecutionEvidenceService
 from goodteam_os.execution.ledger import ExecutionLedger
 from tests.review_workbench_helpers import (
@@ -25,6 +28,46 @@ from tests.review_workbench_helpers import (
 class FakeRequest:
     def makefile(self, *args, **kwargs):
         return BytesIO()
+
+
+def test_diff_publication_recovers_matching_patch_and_rejects_changed_bytes(tmp_path, monkeypatch):
+    api, execution_id = _full_lifecycle(tmp_path)
+    metadata = pr_diff.artifact_json_path(tmp_path, execution_id)
+    patch = pr_diff.artifact_patch_path(tmp_path, execution_id)
+    publish = pr_diff.replace_file
+
+    def interrupt(fd, name, data):
+        if name == metadata.name:
+            raise OSError("interrupted publication")
+        publish(fd, name, data)
+
+    with monkeypatch.context() as attempt:
+        attempt.setattr(pr_diff, "replace_file", interrupt)
+        with pytest.raises((ValueError, OSError)):
+            api.persist_pr_diff(execution_id)
+    assert patch.is_file() and not metadata.exists()
+    first = api.persist_pr_diff(execution_id)
+    retained = patch.read_bytes()
+    patch.unlink()
+    replay = api.persist_pr_diff(execution_id)
+    assert (first["status"], replay["status"]) == ("persisted", "deduped")
+    assert first["event"] == replay["event"] and patch.read_bytes() == retained
+
+    patch.write_bytes(retained.replace(b"return True", b"return None"))
+    review = api.get_review_workbench(execution_id)
+    assert review["diff"]["patch_state"] == "digest_mismatch"
+    assert "patch_digest_mismatch" in {warning["code"] for warning in review["warnings"]}
+    assert api.persist_pr_diff(execution_id)["reason"] == "diff_artifact_changed"
+
+    # Historical metadata still works with its original bytes. A missing
+    # legacy patch has no saved hash against which to authenticate a repair.
+    legacy = json.loads(metadata.read_text())
+    del legacy["patch_sha256"]
+    metadata.write_text(json.dumps(legacy))
+    patch.write_bytes(retained)
+    assert api.persist_pr_diff(execution_id)["status"] == "deduped"
+    patch.unlink()
+    assert api.persist_pr_diff(execution_id)["reason"] == "diff_patch_unavailable"
 
 
 def test_cli_review_is_read_only_for_ledger_and_memory(tmp_path, capsys):

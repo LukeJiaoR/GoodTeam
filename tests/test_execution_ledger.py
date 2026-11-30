@@ -1,12 +1,19 @@
 from __future__ import annotations
 
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
 from goodteam_os.execution.idempotency import execution_id_from_task
 from goodteam_os.execution import ExecutionLedger
-from goodteam_os.execution.models import ExecutionRun, ExecutionTask, LedgerEvent
+from goodteam_os.execution.ci import CIStatusService
+from goodteam_os.execution.github import GitHubExecutionBindingStore
+from goodteam_os.execution.models import ExecutionRun, ExecutionTask, GitHubBinding, LedgerEvent
 
 
 def _task(task_id: str = "task_123") -> ExecutionTask:
@@ -125,6 +132,34 @@ def test_partial_execution_replay_allows_missing_task_or_run(tmp_path):
         "run": None,
         "events": [event],
     }
+
+
+@pytest.mark.parametrize("storage", ["file", "postgres"])
+def test_concurrent_ci_observations_keep_one_number_per_distinct_result(tmp_path, monkeypatch, storage):
+    if storage == "postgres":
+        url = os.environ.get("GOODTEAM_TEST_DATABASE_URL")
+        if not url:
+            pytest.skip("A disposable PostgreSQL database is required.")
+        monkeypatch.setenv("GOODTEAM_DATABASE_URL", url)
+        monkeypatch.setenv("GOODTEAM_DATABASE_SCHEMA", "gt_events_" + uuid4().hex)
+    execution_id = "exec_ci_history"
+    GitHubExecutionBindingStore(tmp_path).write_binding(GitHubBinding("org/repo", 1, 2, "work", execution_id))
+    conclusions = ["success", "failure", "success", "failure"]
+    observers = Barrier(len(conclusions))
+
+    def observe(conclusion):
+        def fetch_checks(repo, ref):
+            observers.wait(timeout=5)
+            return {"check_runs": [{"name": "unit", "status": "completed", "conclusion": conclusion}]}
+        return CIStatusService(tmp_path, SimpleNamespace(fetch_checks=fetch_checks)).observe_execution_checks(execution_id)
+
+    with ThreadPoolExecutor(len(conclusions)) as pool:
+        list(pool.map(observe, conclusions))
+    events = ExecutionLedger(tmp_path).read_events(execution_id)
+    assert [event.event_id for event in events] == [
+        f"{execution_id}:0001:status_changed:ci_observed", f"{execution_id}:0002:status_changed:ci_observed",
+    ]
+    assert {event.payload["state"] for event in events} == {"success", "failure"}
 
 
 def test_malformed_event_file_fails_with_path_and_line_number(tmp_path):
