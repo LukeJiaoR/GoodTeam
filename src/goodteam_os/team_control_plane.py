@@ -126,6 +126,16 @@ TEAM_ROLE_EVENT_PREFIX = "team_role"
 WORKER_EVENT_PREFIX = "worker"
 MANAGER_EVENT_PREFIX = "manager"
 
+# Deletion is a tombstone, never a physical erase of historical identity.
+# Each entry is (permitted predecessors, destination, audit suffix, extra timestamp).
+_WORKER_LIFECYCLE_COMMANDS = {
+    "activate_worker": (("inactive",), "active", "activated", ""),
+    "inactivate_worker": (("active",), "inactive", "inactivated", ""),
+    "release_worker": (("active", "inactive"), "released", "released", "released_at"),
+    "delete_worker": (("active", "inactive", "released"), "deleted", "deleted", "deleted_at"),
+    "restore_worker": (("released", "deleted"), "inactive", "restored", ""),
+}
+
 # Reserved key attached to a parsed project target by `attach_team_control_plane`.
 TEAM_STATE_TARGET_KEY = "team_control_plane"
 
@@ -941,27 +951,21 @@ def _apply_command(
     binding_resolver=None,
 ) -> list[dict[str, object]]:
     kind = str(command.get("kind", "")).strip()
+    context = dict(actor=actor, surface=surface, decision_id=decision_id, source_ref=source_ref, reason=reason)
     if kind == "set_role_skills":
-        return _cmd_set_role_skills(
-            state,
-            command,
-            actor=actor,
-            surface=surface,
-            decision_id=decision_id,
-            source_ref=source_ref,
-            reason=reason,
-            binding_resolver=binding_resolver,
+        return _cmd_set_role_skills(state, command, **context, binding_resolver=binding_resolver)
+    transition = _WORKER_LIFECYCLE_COMMANDS.get(kind)
+    if transition is not None:
+        allowed_from, to_lifecycle, suffix, timestamp_field = transition
+        return _lifecycle_transition(
+            state, command, **context, allowed_from=allowed_from, to_lifecycle=to_lifecycle,
+            event_name=f"{WORKER_EVENT_PREFIX}.{suffix}", timestamp_field=timestamp_field,
         )
     handlers = {
         "enable_role": _cmd_enable_role,
         "set_role_runtime_source": _cmd_set_role_runtime_source,
         "disable_role": _cmd_disable_role,
         "initialize_worker": _cmd_initialize_worker,
-        "activate_worker": _cmd_activate_worker,
-        "inactivate_worker": _cmd_inactivate_worker,
-        "release_worker": _cmd_release_worker,
-        "delete_worker": _cmd_delete_worker,
-        "restore_worker": _cmd_restore_worker,
         "change_worker_runtime": _cmd_change_worker_runtime,
         "change_worker_role": _cmd_change_worker_role,
         "rename_worker": _cmd_rename_worker,
@@ -970,15 +974,7 @@ def _apply_command(
     handler = handlers.get(kind)
     if handler is None:
         raise TeamControlPlaneError(f"Unknown team command: {kind}")
-    return handler(
-        state,
-        command,
-        actor=actor,
-        surface=surface,
-        decision_id=decision_id,
-        source_ref=source_ref,
-        reason=reason,
-    )
+    return handler(state, command, **context)
 
 
 def _event(
@@ -1344,65 +1340,6 @@ def _lifecycle_transition(
             cause="user_command",
         )
     ]
-
-
-def _cmd_activate_worker(state, command, **context):
-    return _lifecycle_transition(
-        state,
-        command,
-        **context,
-        allowed_from=("inactive",),
-        to_lifecycle="active",
-        event_name=f"{WORKER_EVENT_PREFIX}.activated",
-    )
-
-
-def _cmd_inactivate_worker(state, command, **context):
-    return _lifecycle_transition(
-        state,
-        command,
-        **context,
-        allowed_from=("active",),
-        to_lifecycle="inactive",
-        event_name=f"{WORKER_EVENT_PREFIX}.inactivated",
-    )
-
-
-def _cmd_release_worker(state, command, **context):
-    return _lifecycle_transition(
-        state,
-        command,
-        **context,
-        allowed_from=("active", "inactive"),
-        to_lifecycle="released",
-        event_name=f"{WORKER_EVENT_PREFIX}.released",
-        timestamp_field="released_at",
-    )
-
-
-def _cmd_delete_worker(state, command, **context):
-    # Delete is a tombstone: visibility/lifecycle change only, never a
-    # physical erase. Historical identity remains resolvable.
-    return _lifecycle_transition(
-        state,
-        command,
-        **context,
-        allowed_from=("active", "inactive", "released"),
-        to_lifecycle="deleted",
-        event_name=f"{WORKER_EVENT_PREFIX}.deleted",
-        timestamp_field="deleted_at",
-    )
-
-
-def _cmd_restore_worker(state, command, **context):
-    return _lifecycle_transition(
-        state,
-        command,
-        **context,
-        allowed_from=("released", "deleted"),
-        to_lifecycle="inactive",
-        event_name=f"{WORKER_EVENT_PREFIX}.restored",
-    )
 
 
 def _cmd_change_worker_runtime(state, command, *, actor, surface, decision_id, source_ref, reason):
