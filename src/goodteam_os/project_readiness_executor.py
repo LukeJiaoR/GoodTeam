@@ -114,6 +114,21 @@ def _start_step(step: dict[str, object], execution_id: str, attempt: int, timest
     )
 
 
+def _running_attempt(execution_id: str, attempt: int, step_id: str, timestamp: str) -> dict[str, object]:
+    return {
+        "id": execution_id,
+        "status": "running",
+        "attempt": attempt,
+        "started_at": timestamp,
+        "completed_at": None,
+        "updated_at": timestamp,
+        "current_step_id": step_id,
+        "owner_pid": os.getpid(),
+        "owner_token": _PROCESS_TOKEN,
+        "cancel_requested": False,
+    }
+
+
 def _reserve_runner(workspace: Path, key: str) -> tuple[str, str]:
     runner_key = (str(workspace), key)
     with _RUNNERS_GUARD:
@@ -372,23 +387,11 @@ class ProjectReadinessExecutor:
             attempt = int(execution.get("attempt", 0) if isinstance(execution, dict) else 0) + 1
             execution_id = uuid4().hex
             timestamp = _now()
+            first_step = "repository_understanding" if mode == "existing_project" else "new_project_init"
             state["execution"] = {
-                "id": execution_id,
-                "status": "running",
                 "project_key": key,
                 "canonical_root": canonical_root(root),
-                "attempt": attempt,
-                "started_at": timestamp,
-                "completed_at": None,
-                "updated_at": timestamp,
-                "current_step_id": (
-                    "repository_understanding"
-                    if mode == "existing_project"
-                    else "new_project_init"
-                ),
-                "owner_pid": os.getpid(),
-                "owner_token": _PROCESS_TOKEN,
-                "cancel_requested": False,
+                **_running_attempt(execution_id, attempt, first_step, timestamp),
             }
             for mode_step_id in MODE_STEPS[mode]:
                 mode_step = _find_step(state, mode_step_id)
@@ -400,10 +403,7 @@ class ProjectReadinessExecutor:
             if idempotency_key:
                 idempotency[idempotency_key] = {"digest": digest, "execution_id": execution_id}
                 state["idempotency"] = idempotency
-            current_step = _find_step(
-                state,
-                "repository_understanding" if mode == "existing_project" else "new_project_init",
-            )
+            current_step = _find_step(state, first_step)
             _start_step(current_step, execution_id, attempt, timestamp)
             current_step["input_requirements"] = None
             if mode == "new_project" and not self._valid_new_inputs(submitted):
@@ -632,20 +632,7 @@ class ProjectReadinessExecutor:
             if step.get("status") != "failed":
                 return state
             timestamp = _now()
-            current_execution.update(
-                {
-                    "id": execution_id,
-                    "status": "running",
-                    "attempt": attempt,
-                    "started_at": timestamp,
-                    "completed_at": None,
-                    "updated_at": timestamp,
-                    "current_step_id": retry_step,
-                    "owner_pid": os.getpid(),
-                    "owner_token": _PROCESS_TOKEN,
-                    "cancel_requested": False,
-                }
-            )
+            current_execution.update(_running_attempt(execution_id, attempt, retry_step, timestamp))
             _start_step(step, execution_id, attempt, timestamp)
             state["lifecycle"] = "preparing"
             transitioned = True
