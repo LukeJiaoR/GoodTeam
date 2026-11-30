@@ -1367,6 +1367,27 @@ def create_local_project_config(
     }
 
 
+def _create_project_config_from_request(workspace: Path, request: dict[str, object]) -> dict[str, object]:
+    text_fields = (
+        "project_root", "docs_path", "backend_path", "frontend_path", "worker_backend_mode",
+        "plane_api_host_url", "plane_workspace_slug", "plane_project_id", "plane_api_key_env", "plane_mcp_server",
+        "deployment_backend_mode", "staging_ssh_target", "staging_remote_dir", "staging_git_ref",
+        "staging_public_url", "staging_deploy_command", "staging_healthcheck_command", "staging_smoke_command",
+        "delivery_contract_minimum_evidence", "delivery_contract_fatal_patterns", "delivery_contract_acceptance",
+        "model_profile", "delivery_mode", "delivery_standards",
+    )
+    return create_local_project_config(
+        workspace=workspace, project_name=str(request.get("project_name", "")), project_key=str(request.get("project_key", "")),
+        **{field: str(request[field]) for field in text_fields if field in request},
+        task_sync=[str(value) for value in request.get("task_sync", [])],
+        workers=dict(request.get("workers", {})), role_model_overrides=dict(request.get("role_model_overrides", {})),
+        worker_type_settings=dict(request.get("worker_type_settings", {})),
+        delivery_contract_required=_request_bool(request.get("delivery_contract_required")),
+        init_git=_request_bool(request.get("init_git"), True), initial_files=request.get("initial_files"),
+        create_remote=_request_bool(request.get("create_remote")), remote_private=_request_bool(request.get("remote_private"), True),
+    )
+
+
 def _delivery_contract_lines(
     *,
     required: bool,
@@ -3859,47 +3880,8 @@ def serve(
                         request=request,
                     )
                 elif normalized_path == "/project-config":
-                    result = create_local_project_config(
-                        workspace=workspace,
-                        project_name=str(request.get("project_name", "")),
-                        project_key=str(request.get("project_key", "")),
-                        project_root=str(request.get("project_root", "")),
-                        docs_path=str(request.get("docs_path", "")),
-                        backend_path=str(request.get("backend_path", "")),
-                        frontend_path=str(request.get("frontend_path", "")),
-                        task_sync=[str(value) for value in request.get("task_sync", [])],
-                        plane_api_host_url=str(request.get("plane_api_host_url", "")),
-                        plane_workspace_slug=str(request.get("plane_workspace_slug", "")),
-                        plane_project_id=str(request.get("plane_project_id", "")),
-                        plane_api_key_env=str(request.get("plane_api_key_env", "")),
-                        plane_mcp_server=str(request.get("plane_mcp_server", "")),
-                        worker_backend_mode=str(request.get("worker_backend_mode", "codex")),
-                        workers=dict(request.get("workers", {})),
-                        deployment_backend_mode=str(request.get("deployment_backend_mode", "")),
-                        staging_ssh_target=str(request.get("staging_ssh_target", "")),
-                        staging_remote_dir=str(request.get("staging_remote_dir", "")),
-                        staging_git_ref=str(request.get("staging_git_ref", "")),
-                        staging_public_url=str(request.get("staging_public_url", "")),
-                        staging_deploy_command=str(request.get("staging_deploy_command", "")),
-                        staging_healthcheck_command=str(request.get("staging_healthcheck_command", "")),
-                        staging_smoke_command=str(request.get("staging_smoke_command", "")),
-                        delivery_contract_required=bool(request.get("delivery_contract_required", False)),
-                        delivery_contract_minimum_evidence=str(request.get("delivery_contract_minimum_evidence", "infrastructure")),
-                        delivery_contract_fatal_patterns=str(request.get("delivery_contract_fatal_patterns", "")),
-                        delivery_contract_acceptance=str(request.get("delivery_contract_acceptance", "")),
-                        model_profile=str(request.get("model_profile", "balanced")),
-                        delivery_mode=str(request.get("delivery_mode", "init_project")),
-                        delivery_standards=str(request.get("delivery_standards", "")),
-                        role_model_overrides=dict(request.get("role_model_overrides", {})),
-                        worker_type_settings=dict(request.get("worker_type_settings", {})),
-                        init_git=_request_bool(request.get("init_git"), True),
-                        initial_files=_initial_git_files(request.get("initial_files")),
-                        create_remote=_request_bool(request.get("create_remote"), False),
-                        remote_private=_request_bool(request.get("remote_private"), True),
-                    )
+                    result = _create_project_config_from_request(workspace, request)
                 self._send_json(200, result)
-            except PermissionError as exc:
-                self._send_api_error(exc)
             except Exception as exc:
                 self._send_api_error(exc)
 
