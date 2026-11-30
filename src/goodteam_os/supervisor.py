@@ -1,5 +1,5 @@
 """[INPUT]: Web 服务工作区、监听地址和前端构建目录。
-[OUTPUT]: 监督已配置的子进程及其心跳。
+[OUTPUT]: 监督子进程和心跳，使用共享的服务启动状态和 JSON 写入。
 [POS]: 本地服务进程监督。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from goodteam_os.service import starting_supervisor_state, write_service_json
 from goodteam_os.service_timeouts import COMPONENT_STOP_TIMEOUT_SECONDS, WEB_STOP_TIMEOUT_SECONDS
 
 
@@ -62,9 +63,7 @@ class ComponentHeartbeat:
             "details": dict(details or {}),
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-        temporary.replace(self.path)
+        write_service_json(self.path, payload, indent=None)
 
 
 def run_supervisor(
@@ -98,20 +97,8 @@ def run_supervisor(
     )
     state_path = state_dir / "server.json"
     log_path = state_dir / "server.log"
-    state = {
-        "schema_version": 2,
-        "pid": os.getpid(),
-        "identity": identity,
-        "host": host,
-        "port": port,
-        "workspace": str(workspace),
-        "frontend_dist": str(frontend_dist),
-        "log": str(log_path),
-        "started_at": time.time(),
-        "desired_state": "running",
-        "supervisor": {"status": "starting", "ready": False, "last_heartbeat": time.time()},
-        "components": {},
-    }
+    state = starting_supervisor_state(os.getpid(), identity, host, port, workspace, frontend_dist, log_path)
+    state["supervisor"]["last_heartbeat"] = time.time()
     try:
         for component in components:
             _start_component(component, state_dir=state_dir)
@@ -400,9 +387,7 @@ def _write_projection(
         }
         for component in components
     }
-    temporary = state_path.with_name(f"{state_path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
-    temporary.replace(state_path)
+    write_service_json(state_path, state)
 
 
 def _write_ready(path: Path, token: str) -> None:
