@@ -41,12 +41,20 @@ def read_context_entry(root: Path) -> dict[str, object] | None:
     index = _read_text_if_present(context_dir / INDEX_FILE)
     manifest = _read_source_manifest(context_dir / SOURCES_FILE)
     sources = manifest.get("sources")
+    legacy = "source_count" not in manifest and "index_sha256" not in manifest
+    if legacy and sources == "" and index == _deterministic_index([]):
+        sources = manifest["sources"] = []  # The original writer emitted a bare sources: for an empty list.
     if (manifest.get("schema_version") != SOURCES_SCHEMA
             or manifest.get("understanding_sha256") != _digest(understanding)
-            or ("index_sha256" in manifest and manifest["index_sha256"] != _digest(index))
             or not isinstance(sources, list)
-            or ("source_count" in manifest and manifest["source_count"] != str(len(sources)))
             or not _sources_current(sources, root)):
+        return None
+    if legacy:
+        # The old index has one bullet per source. Either a topic or a path
+        # can contain a newline, so count markers in its original rendering.
+        if not index.startswith("# Context Index\n") or index.count("\n- ") != _deterministic_index(sources).count("\n- "):
+            return None
+    elif manifest.get("source_count") != str(len(sources)) or manifest.get("index_sha256") != _digest(index):
         return None
     return {
         "understanding": understanding,

@@ -68,9 +68,17 @@ def test_source_manifest_round_trips_legacy_paths_and_rejects_incomplete_lists(t
     ]
     manifest.write_text(header + "".join(old_rows))
     assert read_context_entry(tmp_path)["source"] == "l1_cache"
+    manifest.write_text(header + old_rows[0])
+    files[1].write_text("second source changed after its row was lost")
+    assert read_context_entry(tmp_path) is None
     manifest.write_text(header)
     files[0].write_text("changed after truncation")
     assert read_context_entry(tmp_path) is None
+
+    generate_context_entry(root=tmp_path, sources=[])
+    empty = read_context_entry(tmp_path)["sources"]
+    manifest.write_text(f"schema_version: {empty['schema_version']}\nunderstanding_sha256: {empty['understanding_sha256']}\nsources:\n")
+    assert read_context_entry(tmp_path)["sources"]["sources"] == []
 
 
 def test_repository_context_reads_shallow_docs_and_prunes_dependency_trees(tmp_path, monkeypatch):
