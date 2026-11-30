@@ -830,26 +830,10 @@ class ProjectReadinessExecutor:
             timestamp = _now()
 
             def update(state, execution, timestamp):
-                artifact_ref = self._put_artifact(
-                    state,
-                    key,
-                    root,
-                    execution_id,
-                    attempt,
-                    "repository_understanding",
-                    overview,
-                    timestamp,
+                repository = self._attach_step_artifact(
+                    state, key, root, execution_id, attempt, "repository_understanding", overview, timestamp,
                 )
-                repository = _find_step(state, "repository_understanding")
-                repository.update(
-                    {
-                        "status": "complete",
-                        "execution_id": execution_id,
-                        "attempt": attempt,
-                        "completed_at": timestamp,
-                        "artifact_refs": [artifact_ref],
-                    }
-                )
+                repository.update(status="complete", completed_at=timestamp)
                 scan = dict(overview.get("scan", {}) or {})
                 if scan.get("complete") is not True:
                     repository.update({
@@ -927,17 +911,9 @@ class ProjectReadinessExecutor:
             timestamp = _now()
 
             def update(state, execution, timestamp):
-                artifact_ref = self._put_artifact(
-                    state,
-                    key,
-                    root,
-                    execution_id,
-                    attempt,
-                    "worker_preflight",
-                    report,
-                    timestamp,
+                worker = self._attach_step_artifact(
+                    state, key, root, execution_id, attempt, "worker_preflight", report, timestamp,
                 )
-                worker = _find_step(state, "worker_preflight")
                 report_status = str(report.get("status", "fail"))
                 if report_status == "warn":
                     status = "needs_input"
@@ -963,13 +939,7 @@ class ProjectReadinessExecutor:
                     worker["recovery"] = ["configure_worker", "retry_readiness"]
 
                 completed_at = None if status == "needs_input" else timestamp
-                worker.update(
-                    status=status,
-                    completed_at=completed_at,
-                    execution_id=execution_id,
-                    attempt=attempt,
-                    artifact_refs=[artifact_ref],
-                )
+                worker.update(status=status, completed_at=completed_at)
                 execution.update(status=status, completed_at=completed_at, updated_at=timestamp)
                 state["lifecycle"] = "ready" if status == "complete" else "attention_required"
 
@@ -996,32 +966,22 @@ class ProjectReadinessExecutor:
         }
         key = str(state.get("project_key", ""))
         root = Path(str(state.get("canonical_root", "")))
-        init_ref = self._put_artifact(
-            state, key, root, execution_id, attempt, "new_project_init", content, timestamp
-        )
-        brief_ref = self._put_artifact(
-            state, key, root, execution_id, attempt, "project_brief", content, timestamp
-        )
-        for step_id, artifact_ref in (
-            ("new_project_init", init_ref),
-            ("project_brief", brief_ref),
-        ):
-            step = _find_step(state, step_id)
+        for step_id in ("new_project_init", "project_brief"):
+            step = self._attach_step_artifact(
+                state, key, root, execution_id, attempt, step_id, content, timestamp,
+            )
             step.update(
                 {
                     "status": "complete",
-                    "attempt": attempt,
-                    "execution_id": execution_id,
                     "started_at": step.get("started_at") or timestamp,
                     "completed_at": timestamp,
-                    "artifact_refs": [artifact_ref],
                     "input_requirements": None,
                     "error": None,
                     "recovery": [],
                 }
             )
 
-    def _put_artifact(
+    def _attach_step_artifact(
         self,
         state: dict[str, object],
         key: str,
@@ -1031,7 +991,7 @@ class ProjectReadinessExecutor:
         step_id: str,
         content: dict[str, object],
         timestamp: str,
-    ) -> str:
+    ) -> dict[str, object]:
         artifact_ref = f"readiness://{execution_id}/{attempt}/{step_id}"
         artifacts = dict(state.get("artifacts", {}) or {})
         artifacts[artifact_ref] = {
@@ -1045,7 +1005,9 @@ class ProjectReadinessExecutor:
             "content": content,
         }
         state["artifacts"] = artifacts
-        return artifact_ref
+        step = _find_step(state, step_id)
+        step.update(execution_id=execution_id, attempt=attempt, artifact_refs=[artifact_ref])
+        return step
 
     def _mark_failed(
         self,

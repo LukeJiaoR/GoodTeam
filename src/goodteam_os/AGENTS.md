@@ -94,7 +94,7 @@ project_observation_runtime.py: 为项目续跑读取带原生回执的 Manager 
 project_outcome_discovery.py: 冻结交付证据与 Work 反馈，按授权范围推进 Manager 的有效决定。
 project_parallel_dispatch.py: Views over the original task/batch ledgers, not another execution queue.
 project_readiness.py: 项目模式、就绪状态与能力评估。
-project_readiness_executor.py: 在隔离目录执行项目扫描；启动与重试共用尝试字段，进度更新绑定原执行编号和版本。
+project_readiness_executor.py: 在隔离目录执行项目扫描；启动与重试共用尝试字段，进度更新与步骤产物绑定原执行编号和尝试次数。
 project_runtime.py: 解析项目运行根目录、项目身份和配置目录搜索顺序。
 project_terminal.py: 在 macOS 沙箱内运行当前项目或隔离 Worker 的终端命令。
 project_registry.py: 项目配置注册表、发现范围与可恢复的移除记录。
