@@ -96,7 +96,7 @@ test_project_observation_judgment.py: Offline judgment contract; no live Manager
 test_project_observation_runtime.py: Native observation integration with local event files and a simulated Manager.
 test_project_outcome_discovery.py: 验证交付驱动续跑、批次回执绑定和新 Work 反馈对候选判断的影响。
 test_project_question_board.py: One lifecycle through real file stores/locks, with explicit Manager packets.
-test_project_readiness_web.py: 验证项目就绪 API、模式确认失败后的回滚与重试。
+test_project_readiness_web.py: 验证项目列表的移除状态、就绪 API 与模式确认的回滚重试。
 test_project_running_observation.py: Observation input contract, not autonomous model/provider acceptance.
 test_project_worker_follow_up.py: Manager decision -> durable original Pi queue; no external model requests.
 test_providers.py: 隔离 PostgreSQL 中的共用 Provider，以及原派工的 QA Skill 和重试凭据。
