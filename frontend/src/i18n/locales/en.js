@@ -562,6 +562,7 @@ export const en = {
   'projects.errors.path_conflict': 'A file or directory already exists at this path.',
   'projects.errors.permission_denied': 'GoodTeam does not have permission to access this path or operation.',
   'projects.errors.invalid_readiness_step_id': 'This readiness step is not valid.',
+  'projects.errors.project_registry_unavailable': 'GoodTeam could not read the project registry. Retry after the registry is available.',
   'projects.errors.project_not_found': 'GoodTeam cannot find this project.',
   'projects.errors.project_root_not_found': 'GoodTeam cannot find this directory.',
   'projects.errors.project_root_not_directory': 'This path is not a directory.',

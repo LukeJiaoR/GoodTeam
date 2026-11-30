@@ -233,23 +233,36 @@ def test_project_config_key_change_between_lookup_and_load_fails_closed(
     root = tmp_path / "repo"
     root.mkdir()
     key = import_project(workspace, str(root))["project"]["project_key"]
-    real_load = web.load_project_target
-    calls = 0
+    original_lookup = web._project_config_for_key
 
-    def changing_load(config_path: Path) -> dict[str, object]:
-        nonlocal calls
-        calls += 1
-        target = dict(real_load(config_path))
-        if calls >= 2:
-            target["key"] = "OTHER"
-        return target
+    def change_key_after_lookup(workspace, key):
+        path = original_lookup(workspace, key)
+        path.write_text("key: OTHER\n", encoding="utf-8")
+        return path
 
-    monkeypatch.setattr(web, "load_project_target", changing_load)
+    monkeypatch.setattr(web, "_project_config_for_key", change_key_after_lookup)
 
     with pytest.raises(web.ProjectApiError) as captured:
         web._project_target_and_root(workspace, key)
 
     assert captured.value.code == "project_config_changed"
+
+
+def test_project_list_preserves_removal_while_registry_is_unreadable(tmp_path):
+    from goodteam_os.project_registry import ProjectRegistry
+
+    config = tmp_path / "projects" / "removed.local.yaml"
+    config.parent.mkdir()
+    config.write_text("key: REMOVED\n")
+    registry = ProjectRegistry()
+    registry.set_configs_removed([config], removed=True)
+    saved = registry.registry_path.read_bytes()
+    registry.registry_path.write_bytes(b"{")
+    with pytest.raises(web.ProjectApiError) as error:
+        web.handle_project_api_get(tmp_path, "/api/projects")
+    assert (error.value.status, error.value.code) == (503, "project_registry_unavailable")
+    registry.registry_path.write_bytes(saved)
+    assert web.handle_project_api_get(tmp_path, "/api/projects") == (200, {"projects": []})
 
 
 def test_invalid_artifact_step_segment_uses_stable_error() -> None:

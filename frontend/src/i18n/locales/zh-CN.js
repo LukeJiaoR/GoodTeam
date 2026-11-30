@@ -562,6 +562,7 @@ export const zhCN = {
   'projects.errors.path_conflict': '该路径下已存在文件或目录。',
   'projects.errors.permission_denied': 'GoodTeam 无权访问该路径或操作。',
   'projects.errors.invalid_readiness_step_id': '该就绪步骤无效。',
+  'projects.errors.project_registry_unavailable': '项目注册表暂时无法读取，请在恢复后重试。',
   'projects.errors.project_not_found': 'GoodTeam 找不到该项目。',
   'projects.errors.project_root_not_found': 'GoodTeam 找不到该目录。',
   'projects.errors.project_root_not_directory': '该路径不是目录。',

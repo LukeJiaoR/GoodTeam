@@ -20,7 +20,7 @@ from goodteam_os._project_files import (
     open_directory_at,
     unlink_if_descriptor,
 )
-from goodteam_os.project_runtime import normalize_project_key
+from goodteam_os.project_runtime import distinct_project_directories, normalize_project_key
 from goodteam_os import state_documents
 from goodteam_os.database import database_configured
 
@@ -368,11 +368,7 @@ class ProjectReadinessStore:
         return primary
 
     def _candidate_state_dirs(self, key: str, *, registry_entry=None) -> list[Path]:
-        candidates: list[Path] = []
-        try:
-            candidates.append(self.workspace.parent / "state" / "projects" / key)
-        except Exception:
-            pass
+        candidates = [self.workspace.parent / "state" / "projects" / key]
         goodteam_home = os.getenv("GOODTEAM_HOME")
         if goodteam_home:
             candidates.append(Path(goodteam_home).expanduser() / "state" / "projects" / key)
@@ -393,18 +389,7 @@ class ProjectReadinessStore:
                     candidates.append(config_parent.parent / "state" / "projects" / key)
         except Exception:
             pass
-        unique: list[Path] = []
-        seen: set[Path] = set()
-        for candidate in candidates:
-            try:
-                resolved = candidate.resolve()
-            except OSError:
-                continue
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            unique.append(candidate)
-        return unique
+        return distinct_project_directories(candidates)
 
     def _write(self, project_key: str, readiness: dict[str, object]) -> None:
         if database_configured():

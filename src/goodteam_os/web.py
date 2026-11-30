@@ -44,19 +44,19 @@ from goodteam_os.team_control_plane import (
     TeamControlPlaneStore,
     execute_team_commands,
 )
-from goodteam_os.models import list_model_profiles
+from goodteam_os.models import _parse_simple_yaml, list_model_profiles
 from goodteam_os.native_picker import choose_native_path
 from goodteam_os.projects import (
     DELIVERY_MODES, check_project_target, load_project_target, update_worker_backend_config, worker_type_settings_lines,
 )
-from goodteam_os.project_runtime import resolve_project_runtime_root
+from goodteam_os.project_runtime import distinct_project_directories, resolve_project_runtime_root
 from goodteam_os.project_import import (
     ProjectImportError,
     confirm_project_mode,
     import_project,
     read_bound_project_readiness,
 )
-from goodteam_os.project_registry import ProjectRegistry
+from goodteam_os.project_registry import ProjectRegistry, ProjectRegistryReadError
 from goodteam_os.project_readiness import IGNORED_NAMES, ProjectReadinessStore, build_capabilities  # noqa: F401
 from goodteam_os.project_readiness_executor import (
     ProjectReadinessExecutor,
@@ -1554,9 +1554,8 @@ def remove_project(workspace: Path, key: str, root: object) -> dict[str, object]
         raise ProjectApiError("invalid_request", "The displayed project root is required.", 400)
     matches = []
     active_configs, removed_configs = _partition_project_configs(workspace)
-    for config in active_configs + removed_configs:
-        target = load_project_target(config)
-        if normalize_project_key(str(target.get("key", config.stem))) != key:
+    for config, configured_key, target in _project_config_entries(active_configs + removed_configs):
+        if configured_key != key:
             continue
         current_root = resolve_project_runtime_root(dict(target.get("repos", {})))
         if str(current_root or "") == root:
@@ -1678,7 +1677,6 @@ def read_workspace_product_settings(workspace: Path) -> dict[str, str]:
 
 def build_workspace_product_settings(workspace: Path) -> dict[str, object]:
     defaults = read_workspace_product_settings(workspace)
-    overview = build_project_overview_items(workspace)
     return {
         "defaults": defaults,
         "options": {
@@ -1688,7 +1686,7 @@ def build_workspace_product_settings(workspace: Path) -> dict[str, object]:
         "diagnostics": {
             "workspace": str(workspace.expanduser().resolve()),
             "settings_path": str(_workspace_product_settings_path(workspace)),
-            "project_count": len(overview),
+            "project_count": len(discover_project_configs(workspace)),
         },
     }
 
@@ -1739,15 +1737,12 @@ def save_workspace_product_settings(
 
 
 def _partition_project_configs(workspace: Path) -> tuple[list[Path], list[Path]]:
-    local_configs: list[Path] = []
-    for project_dir in _project_config_dirs(workspace):
-        if project_dir.is_dir():
-            local_configs.extend(project_dir.glob("*.local.yaml"))
+    configs = (path for directory in _project_config_dirs(workspace) for path in directory.glob("*.local.yaml"))
     try:
-        active, removed = ProjectRegistry().partition_configs(local_configs)
-    except Exception:
-        active = list(dict.fromkeys(path.resolve() for path in local_configs if path.is_file()))
-        removed = []
+        active, removed = ProjectRegistry().partition_configs(configs)
+    except ProjectRegistryReadError as exc:
+        raise ProjectApiError("project_registry_unavailable", "The project registry could not be read.", 503,
+                              recovery=["retry_request"]) from exc
     return sorted(active, key=lambda path: path.name.lower()), sorted(removed, key=lambda path: path.name.lower())
 
 
@@ -1766,27 +1761,13 @@ def _project_config_dirs(workspace: Path) -> list[Path]:
         candidates.append(Path(goodteam_home).expanduser() / "projects")
     else:
         candidates.append(Path.home() / ".goodteam" / "projects")
-    unique: list[Path] = []
-    seen: set[Path] = set()
-    for candidate in candidates:
-        try:
-            resolved = candidate.resolve()
-        except OSError:
-            continue
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        unique.append(candidate)
-    return unique
+    return distinct_project_directories(candidates)
 
 
-def build_project_overview_items(workspace: Path) -> list[dict[str, str]]:
-    items = []
-    for config_path in discover_project_configs(workspace):
-        target = load_project_target(config_path)
-        project_key = normalize_project_key(str(target.get("key", config_path.stem)))
-        items.append({"project_key": project_key, "project_config": str(config_path)})
-    return items
+def _project_config_entries(paths):
+    for path in paths:
+        config = _parse_simple_yaml(path)
+        yield path, normalize_project_key(str(config.get("key", path.stem))), config
 
 
 def _project_config_for_key(workspace: Path, project_key: str) -> Path:
@@ -1796,18 +1777,17 @@ def _project_config_for_key(workspace: Path, project_key: str) -> Path:
     if paths is not None and cache_key in paths:
         return paths[cache_key]
     configs = discover_project_configs(workspace)
-    for config_path in configs:
-        target = load_project_target(config_path)
-        if normalize_project_key(str(target.get("key", config_path.stem))) == key:
-            if paths is not None:
-                paths[cache_key] = config_path
-            return config_path
-    fallback = workspace / "projects" / f"{key.lower()}.local.yaml"
-    if fallback.resolve() in configs:
-        if paths is not None:
-            paths[cache_key] = fallback
-        return fallback
-    raise ProjectConfigNotFoundError(f"No local project config found for project: {key}")
+    for path, configured_key, _config in _project_config_entries(configs):
+        if configured_key == key:
+            break
+    else:
+        path = workspace / "projects" / f"{key.lower()}.local.yaml"
+        if path.resolve() not in configs:
+            raise ProjectConfigNotFoundError(f"No local project config found for project: {key}")
+    if paths is not None:
+        paths[cache_key] = path
+    return path
+
 
 
 def _project_target_and_root(
@@ -1967,20 +1947,8 @@ def _project_attention_snapshot(workspace, key, readiness):
 
 
 def build_project_list(workspace: Path) -> dict[str, object]:
-    # Reuse project binding lookups across the overview's approval projections.
-    # Only paths are cached, and only for this read, including its error paths.
-    token = _project_config_paths_in_work_state.set({})
-    try:
-        return _build_project_list(workspace)
-    finally:
-        _project_config_paths_in_work_state.reset(token)
-
-
-def _build_project_list(workspace: Path) -> dict[str, object]:
     projects: list[dict[str, object]] = []
-    for config_path in discover_project_configs(workspace):
-        target = load_project_target(config_path)
-        key = normalize_project_key(str(target.get("key", config_path.stem)))
+    for _config_path, key, target in _project_config_entries(discover_project_configs(workspace)):
         root = resolve_project_runtime_root(dict(target.get("repos", {})))
         readiness = None
         if root is not None:
@@ -2078,12 +2046,10 @@ def handle_project_api_get(
     team_events_match = re.fullmatch(r"/api/projects/([^/]+)/team/events", path)
     if team_events_match:
         key = _decode_project_api_key(team_events_match.group(1))
-        _project_config_for_key(workspace, key)
         return 200, build_team_events_payload(workspace, key)
     team_match = re.fullmatch(r"/api/projects/([^/]+)/team", path)
     if team_match:
         key = _decode_project_api_key(team_match.group(1))
-        _project_config_for_key(workspace, key)
         return 200, build_team_view_payload(workspace, key)
     if path.startswith("/api/projects/") and path.endswith("/home"):
         encoded_key = path.removeprefix("/api/projects/").removesuffix("/home")
