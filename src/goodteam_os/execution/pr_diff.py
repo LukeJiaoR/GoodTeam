@@ -118,9 +118,9 @@ class PullRequestDiffArtifactService:
         existing = _persisted_event(self.ledger, run.execution_id, artifact_path)
         if existing is not None:
             return existing
-        event = _ledger_event(
-            self.ledger,
-            run,
+        event = self.ledger.numbered_event(
+            run.execution_id, run.task_id,
+            event_type=LedgerEventType.STATUS_CHANGED, actor=ExecutionActor.SYSTEM,
             payload={
                 "transition": DIFF_ARTIFACT_TRANSITION,
                 "execution_id": run.execution_id,
@@ -240,28 +240,6 @@ def _persisted_event(
         if event.payload.get("artifact_path") == str(artifact_path):
             return event
     return None
-
-
-def _ledger_event(
-    ledger: ExecutionLedger,
-    run: ExecutionRun,
-    *,
-    payload: dict[str, Any],
-    created_at: str,
-) -> LedgerEvent:
-    event_number = len(ledger.read_events(run.execution_id)) + 1
-    return LedgerEvent(
-        event_id=(
-            f"{run.execution_id}:{event_number:04d}:"
-            f"{LedgerEventType.STATUS_CHANGED.value}:{DIFF_ARTIFACT_TRANSITION}"
-        ),
-        execution_id=run.execution_id,
-        task_id=run.task_id,
-        event_type=LedgerEventType.STATUS_CHANGED,
-        actor=ExecutionActor.SYSTEM,
-        payload=payload,
-        created_at=created_at,
-    )
 
 
 def _persisted_result(

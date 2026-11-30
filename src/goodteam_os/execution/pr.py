@@ -1,6 +1,6 @@
 """[INPUT]: 执行账本、Worker 结果、GitHub 客户端及 PR 绑定存储。
 [OUTPUT]: PullRequestBindingService 创建或复用 PR，并同步评审和合并事件。
-[POS]: 将已完成的执行记录绑定到 GitHub PR。
+[POS]: 将已完成的执行记录绑定到 GitHub PR，复用账本事件编号。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 
@@ -20,7 +20,6 @@ from goodteam_os.execution.models import (
     ExecutionRun,
     ExecutionRunStatus,
     GitHubBinding,
-    LedgerEvent,
     LedgerEventType,
 )
 from goodteam_os.workers import WorkerJobStore
@@ -135,9 +134,8 @@ class PullRequestBindingService:
             replace(run, pr_number=binding.pr_number, branch_name=binding.branch_name)
         )
         self.ledger.append_event(
-            _ledger_event(
-                self.ledger,
-                run,
+            self.ledger.numbered_event(
+                run.execution_id, run.task_id,
                 event_type=LedgerEventType.COMPLETED,
                 actor=ExecutionActor.GITHUB,
                 payload=payload,
@@ -264,9 +262,8 @@ class PullRequestBindingService:
             payload["commit_sha"] = commit_sha
 
         self.ledger.append_event(
-            _ledger_event(
-                self.ledger,
-                run,
+            self.ledger.numbered_event(
+                run.execution_id, run.task_id,
                 event_type=LedgerEventType.PR_OPENED,
                 actor=ExecutionActor.GITHUB,
                 payload=payload,
@@ -301,9 +298,8 @@ class PullRequestBindingService:
 
         payload = _review_payload(run, binding, item, source=source, github_id=github_id)
         self.ledger.append_event(
-            _ledger_event(
-                self.ledger,
-                run,
+            self.ledger.numbered_event(
+                run.execution_id, run.task_id,
                 event_type=LedgerEventType.REVIEW_RECORDED,
                 actor=ExecutionActor.GITHUB,
                 payload=payload,
@@ -318,28 +314,6 @@ class PullRequestBindingService:
             and event.payload.get("github_id") == key
             for event in self.ledger.read_events(execution_id)
         )
-
-
-def _ledger_event(
-    ledger: ExecutionLedger,
-    run: ExecutionRun,
-    *,
-    event_type: LedgerEventType,
-    actor: ExecutionActor,
-    payload: dict[str, Any],
-    created_at: str,
-) -> LedgerEvent:
-    event_number = len(ledger.read_events(run.execution_id)) + 1
-    transition = str(payload.get("transition", event_type.value))
-    return LedgerEvent(
-        event_id=f"{run.execution_id}:{event_number:04d}:{event_type.value}:{transition}",
-        execution_id=run.execution_id,
-        task_id=run.task_id,
-        event_type=event_type,
-        actor=actor,
-        payload=payload,
-        created_at=created_at,
-    )
 
 
 def _summary_path(execution_id: str) -> str:

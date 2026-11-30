@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from goodteam_os.execution.idempotency import execution_id_from_task
-from goodteam_os.execution.models import ExecutionRun, ExecutionTask, LedgerEvent
+from goodteam_os.execution.models import ExecutionActor, ExecutionRun, ExecutionTask, LedgerEvent, LedgerEventType
 from goodteam_os import state_documents
 from goodteam_os.database import database_configured
 
@@ -30,6 +30,17 @@ class ExecutionLedger:
         path = self._execution_dir(run.execution_id) / "run.json"
         self._write_json(path, run.to_json())
         return path
+
+    def numbered_event(
+        self, execution_id: str, task_id: str, *,
+        event_type: LedgerEventType, actor: ExecutionActor, payload: dict[str, Any], created_at: str,
+    ) -> LedgerEvent:
+        """Construct the next legacy GitHub observation event without writing it."""
+        number = len(self.read_events(execution_id)) + 1
+        transition = str(payload.get("transition", event_type.value))
+        return LedgerEvent(event_id=f"{execution_id}:{number:04d}:{event_type.value}:{transition}",
+            execution_id=execution_id, task_id=task_id, event_type=event_type, actor=actor,
+            payload=payload, created_at=created_at)
 
     def append_event(self, event: LedgerEvent) -> Path:
         path = self._execution_dir(event.execution_id) / "events.jsonl"
