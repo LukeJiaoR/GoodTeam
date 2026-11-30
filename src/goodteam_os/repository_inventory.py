@@ -198,28 +198,21 @@ def _scan_repository(
             if name in ENTRY_NAMES:
                 entrypoints.append(entry.path)
             parent = PurePosixPath(entry.path).parent.as_posix()
-            if name in DOCUMENT_NAMES or (
+            is_document = name in DOCUMENT_NAMES or (
                 parent == "docs" and suffix in {".md", ".rst", ".txt"}
-            ):
+            )
+            is_manifest = name in MANIFEST_TECH or name in {"Makefile", "justfile"}
+            if is_document:
                 documents.append(entry.path)
-                content = _read_inventory_text(
-                    repository,
-                    snapshot,
-                    path_manifest,
-                    entry,
-                    max_read_bytes=max_read_bytes,
-                )
-                if content is not None:
+            if not (is_document or is_manifest):
+                continue
+            content = _read_inventory_text(
+                repository, snapshot, path_manifest, entry, max_read_bytes=max_read_bytes,
+            )
+            if content is not None:
+                if is_document:
                     document_contents[entry.path] = content
-            if name in MANIFEST_TECH or name in {"Makefile", "justfile"}:
-                content = _read_inventory_text(
-                    repository,
-                    snapshot,
-                    path_manifest,
-                    entry,
-                    max_read_bytes=max_read_bytes,
-                )
-                if content is not None:
+                if is_manifest:
                     manifests[entry.path] = content
 
     stack = sorted(
@@ -345,7 +338,6 @@ def _extract_constraints(
     document_contents: dict[str, str],
 ) -> tuple[list[str], list[dict[str, str]]]:
     constraint_names = {"AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md"}
-    constraints: list[str] = []
     candidates: list[dict[str, str]] = []
     for path, content in sorted(document_contents.items()):
         if PurePosixPath(path).name not in constraint_names:
@@ -358,15 +350,10 @@ def _extract_constraints(
             excerpts.append(line[:240])
             if len(excerpts) >= 12:
                 break
-        if not excerpts:
-            text = "review this project constraint document"
-            constraints.append(f"{path}: {text}")
+        for text in excerpts or ["review this project constraint document"]:
             candidates.append(_constraint_candidate(path, text))
-        else:
-            for text in excerpts:
-                constraints.append(f"{path}: {text}")
-                candidates.append(_constraint_candidate(path, text))
-    return constraints[:80], candidates[:80]
+    candidates = candidates[:80]
+    return [f"{item['path']}: {item['text']}" for item in candidates], candidates
 
 
 def _constraint_candidate(path: str, text: str) -> dict[str, str]:
