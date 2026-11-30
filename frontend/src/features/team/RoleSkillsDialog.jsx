@@ -1,14 +1,14 @@
 /**
  * [INPUT]: 团队角色与绑定视图。
  * [OUTPUT]: 展示角色基线，提交未来任务的 Skill 绑定。
- * [POS]: 团队设置页面的角色配置。
+ * [POS]: 团队设置页面的角色配置，复用 Team 对话框外框。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { AlertTriangle, RefreshCw, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import Button from '../../components/ui/Button';
 import ProductError from '../../components/ui/ProductError';
-import useTeamDialog from './useTeamDialog';
+import TeamDialogFrame from './TeamDialogFrame';
 
 const EMPTY_SKILLS = [];
 
@@ -46,9 +46,6 @@ export default function RoleSkillsDialog({
   saving,
   t,
 }) {
-  const titleId = useId();
-  const dialogRef = useRef(null);
-  const closeRef = useRef(null);
   const [openedBindingRevision] = useState(() => role.skillBinding.bindingRevision);
   // Polling may update the displayed truth, but must not rebase this draft or
   // change the semantic payload of an uncertain-result retry.
@@ -62,9 +59,6 @@ export default function RoleSkillsDialog({
   const [libraryResult, setLibraryResult] = useState(null);
   const [refreshError, setRefreshError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
-  const handleKeyDown = useTeamDialog(dialogRef, closeRef, () => {
-    if (!saving && !refreshing) onClose();
-  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -193,243 +187,213 @@ export default function RoleSkillsDialog({
   };
 
   return (
-    <div
-      className="team-dialog-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !saving && !refreshing) onClose();
-      }}
-    >
-      <form
-        ref={dialogRef}
-        className="team-dialog team-skills-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onKeyDown={handleKeyDown}
-        onSubmit={submit}
-      >
-        <header className="team-dialog__header">
-          <div>
-            <p className="team-dialog__eyebrow">{t('team.roleSkills.eyebrow')}</p>
-            <h2 id={titleId}>{t('team.roleSkills.title', { role: role.label })}</h2>
-            <p>{t('team.roleSkills.description')}</p>
+    <TeamDialogFrame as="form" className="team-dialog team-skills-dialog" onSubmit={submit} onClose={onClose}
+      title={t('team.roleSkills.title', { role: role.label })} eyebrow={t('team.roleSkills.eyebrow')}
+      description={t('team.roleSkills.description')} closeLabel={t('team.roleSkills.close')}
+      closeDisabled={saving || refreshing} dismissLocked={saving || refreshing}>
+      <div className="team-skills-dialog__body">
+        {error ? <ProductError error={error} t={t} /> : null}
+        {refreshError ? <ProductError error={refreshError} t={t} /> : null}
+
+        <div className="team-skills-dialog__status">
+          <span>{t('team.roleSkills.project', { project: projectKey || role.skillBinding.projectKey || '—' })}</span>
+          <span>{t(`team.roleSkills.status.${role.skillBinding.status}`)}</span>
+          <code>r{role.skillBinding.bindingRevision}</code>
+          <span>{t('team.roleSkills.futureOnly')}</span>
+        </div>
+
+        {staleBaseline ? (
+          <div className="team-skills-dialog__stale" role="status">
+            <AlertTriangle aria-hidden="true" size={16} />
+            <div>
+              <span>{t('team.roleSkills.changedWhileEditing')}</span>
+              <p>{t(`team.roleSkills.status.${role.skillBinding.status}`)} · r{role.skillBinding.bindingRevision}</p>
+              <ul>
+                {(role.skillBinding.items || []).map((item) => (
+                  <li key={item.skill_id}>
+                    {installedById.get(item.skill_id)?.name || item.skill_id}
+                    {' · '}<code>{item.version_id}</code>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
-          <button
-            ref={closeRef}
-            className="team-icon-button"
-            type="button"
-            disabled={saving || refreshing}
-            onClick={onClose}
-            aria-label={t('team.roleSkills.close')}
-          >
-            <X aria-hidden="true" size={18} />
-          </button>
-        </header>
+        ) : null}
 
-        <div className="team-skills-dialog__body">
-          {error ? <ProductError error={error} t={t} /> : null}
-          {refreshError ? <ProductError error={refreshError} t={t} /> : null}
+        <fieldset className="team-skills-dialog__modes">
+          <legend>{t('team.roleSkills.methodMode')}</legend>
+          <label>
+            <input
+              type="radio"
+              name="role-skill-mode"
+              value="default"
+              checked={mode === 'default'}
+              onChange={() => setMode('default')}
+              disabled={saving}
+            />
+            <span>
+              <strong>{t('team.roleSkills.defaultMode')}</strong>
+              <small>{role.skillBinding.defaultPackages?.join(' · ') || t('team.roleSkills.defaultModeHint')}</small>
+            </span>
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="role-skill-mode"
+              value="custom"
+              checked={mode === 'custom'}
+              onChange={() => setMode('custom')}
+              disabled={saving}
+            />
+            <span>
+              <strong>{t('team.roleSkills.customMode')}</strong>
+              <small>{t('team.roleSkills.customModeHint')}</small>
+            </span>
+          </label>
+        </fieldset>
 
-          <div className="team-skills-dialog__status">
-            <span>{t('team.roleSkills.project', { project: projectKey || role.skillBinding.projectKey || '—' })}</span>
-            <span>{t(`team.roleSkills.status.${role.skillBinding.status}`)}</span>
-            <code>r{role.skillBinding.bindingRevision}</code>
-            <span>{t('team.roleSkills.futureOnly')}</span>
-          </div>
-
-          {staleBaseline ? (
-            <div className="team-skills-dialog__stale" role="status">
-              <AlertTriangle aria-hidden="true" size={16} />
+        {mode === 'custom' ? (
+          <section className="team-skills-dialog__library" aria-labelledby="role-skills-library-title">
+            <div className="team-skills-dialog__section-heading">
               <div>
-                <span>{t('team.roleSkills.changedWhileEditing')}</span>
-                <p>{t(`team.roleSkills.status.${role.skillBinding.status}`)} · r{role.skillBinding.bindingRevision}</p>
+                <h3 id="role-skills-library-title">{t('team.roleSkills.library')}</h3>
+                <p>{t('team.roleSkills.libraryHint')}</p>
+              </div>
+            </div>
+
+            {loading ? <p role="status">{t('team.roleSkills.libraryLoading')}</p> : null}
+            {loadError ? (
+              <div>
+                <ProductError
+                  error={loadError.code === 'invalid_response'
+                    ? { ...loadError, message: t('team.roleSkills.invalidLibrary') } : loadError}
+                  t={t}
+                />
+                <p>{t('team.roleSkills.libraryUnavailable')}</p>
+                <Button
+                  variant="secondary"
+                  disabled={saving || refreshing}
+                  onClick={() => setLibraryAttempt((attempt) => attempt + 1)}
+                >
+                  <RefreshCw aria-hidden="true" size={14} />
+                  {t('team.roleSkills.retryLibrary')}
+                </Button>
+              </div>
+            ) : null}
+            {libraryReady && !librarySkills.length ? <p>{t('team.roleSkills.noInstalled')}</p> : null}
+
+            {missingSelections.length ? (
+              <div className="team-skills-dialog__missing" role="alert">
+                <div className="team-skills-dialog__stale">
+                  <AlertTriangle aria-hidden="true" size={16} />
+                  <span>{t('team.roleSkills.missingVersion')}</span>
+                </div>
                 <ul>
-                  {(role.skillBinding.items || []).map((item) => (
-                    <li key={item.skill_id}>
-                      {installedById.get(item.skill_id)?.name || item.skill_id}
-                      {' · '}<code>{item.version_id}</code>
+                  {missingSelections.map((item) => (
+                    <li key={item.skillId}>
+                      <code>{item.skillId}</code>
+                      <button
+                        type="button"
+                        className="team-text-button"
+                        onClick={() => setSelections((current) => {
+                          const next = { ...current };
+                          delete next[item.skillId];
+                          return next;
+                        })}
+                        disabled={saving}
+                      >
+                        {t('team.roleSkills.remove')}
+                      </button>
                     </li>
                   ))}
                 </ul>
               </div>
-            </div>
-          ) : null}
+            ) : null}
 
-          <fieldset className="team-skills-dialog__modes">
-            <legend>{t('team.roleSkills.methodMode')}</legend>
-            <label>
-              <input
-                type="radio"
-                name="role-skill-mode"
-                value="default"
-                checked={mode === 'default'}
-                onChange={() => setMode('default')}
-                disabled={saving}
-              />
-              <span>
-                <strong>{t('team.roleSkills.defaultMode')}</strong>
-                <small>{role.skillBinding.defaultPackages?.join(' · ') || t('team.roleSkills.defaultModeHint')}</small>
-              </span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="role-skill-mode"
-                value="custom"
-                checked={mode === 'custom'}
-                onChange={() => setMode('custom')}
-                disabled={saving}
-              />
-              <span>
-                <strong>{t('team.roleSkills.customMode')}</strong>
-                <small>{t('team.roleSkills.customModeHint')}</small>
-              </span>
-            </label>
-          </fieldset>
+            <ul className="team-skills-dialog__list">
+              {librarySkills.map((skill) => {
+                const selected = selections[skill.skill_id];
+                const version = selected ? findVersion(skill, selected.versionId) : latestVersion(skill);
+                return (
+                  <li key={skill.skill_id} data-selected={selectedIds.has(skill.skill_id)}>
+                    <label className="team-skills-dialog__select">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selected)}
+                        onChange={(event) => toggleSkill(skill, event.target.checked)}
+                        disabled={saving || !(skill.versions || []).length}
+                      />
+                      <span>
+                        <strong>{skill.name}</strong>
+                        <small>{version?.metadata?.description || ''}</small>
+                        <em>{skill.source?.label || skill.source?.kind}</em>
+                      </span>
+                    </label>
+                    {selected ? (
+                      <div className="team-skills-dialog__options">
+                        <label>
+                          <span>{t('team.roleSkills.version')}</span>
+                          <select
+                            value={selected.versionId}
+                            onChange={(event) => updateSelection(skill.skill_id, { versionId: event.target.value })}
+                            disabled={saving}
+                          >
+                            {(skill.versions || []).map((item) => (
+                              <option key={item.version_id} value={item.version_id}>
+                                {item.version_id.slice(0, 20)}…
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          <span>{t('team.roleSkills.activation')}</span>
+                          <select
+                            value={selected.activation}
+                            onChange={(event) => updateSelection(skill.skill_id, { activation: event.target.value })}
+                            disabled={saving}
+                          >
+                            <option value="required">{t('team.roleSkills.required')}</option>
+                            <option value="on_demand">{t('team.roleSkills.onDemand')}</option>
+                          </select>
+                        </label>
+                        {version?.diagnostics?.length ? (
+                          <ul className="team-skills-dialog__diagnostics">
+                            {version.diagnostics.map((item, index) => (
+                              <li key={`${item.code}-${index}`}>{item.message}</li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
 
-          {mode === 'custom' ? (
-            <section className="team-skills-dialog__library" aria-labelledby="role-skills-library-title">
-              <div className="team-skills-dialog__section-heading">
-                <div>
-                  <h3 id="role-skills-library-title">{t('team.roleSkills.library')}</h3>
-                  <p>{t('team.roleSkills.libraryHint')}</p>
-                </div>
-              </div>
+            {libraryReady && !Object.keys(selections).length ? (
+              <p className="team-skills-dialog__empty-warning">{t('team.roleSkills.emptyCustom')}</p>
+            ) : null}
+          </section>
+        ) : null}
 
-              {loading ? <p role="status">{t('team.roleSkills.libraryLoading')}</p> : null}
-              {loadError ? (
-                <div>
-                  <ProductError
-                    error={loadError.code === 'invalid_response'
-                      ? { ...loadError, message: t('team.roleSkills.invalidLibrary') } : loadError}
-                    t={t}
-                  />
-                  <p>{t('team.roleSkills.libraryUnavailable')}</p>
-                  <Button
-                    variant="secondary"
-                    disabled={saving || refreshing}
-                    onClick={() => setLibraryAttempt((attempt) => attempt + 1)}
-                  >
-                    <RefreshCw aria-hidden="true" size={14} />
-                    {t('team.roleSkills.retryLibrary')}
-                  </Button>
-                </div>
-              ) : null}
-              {libraryReady && !librarySkills.length ? <p>{t('team.roleSkills.noInstalled')}</p> : null}
-
-              {missingSelections.length ? (
-                <div className="team-skills-dialog__missing" role="alert">
-                  <div className="team-skills-dialog__stale">
-                    <AlertTriangle aria-hidden="true" size={16} />
-                    <span>{t('team.roleSkills.missingVersion')}</span>
-                  </div>
-                  <ul>
-                    {missingSelections.map((item) => (
-                      <li key={item.skillId}>
-                        <code>{item.skillId}</code>
-                        <button
-                          type="button"
-                          className="team-text-button"
-                          onClick={() => setSelections((current) => {
-                            const next = { ...current };
-                            delete next[item.skillId];
-                            return next;
-                          })}
-                          disabled={saving}
-                        >
-                          {t('team.roleSkills.remove')}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-
-              <ul className="team-skills-dialog__list">
-                {librarySkills.map((skill) => {
-                  const selected = selections[skill.skill_id];
-                  const version = selected ? findVersion(skill, selected.versionId) : latestVersion(skill);
-                  return (
-                    <li key={skill.skill_id} data-selected={selectedIds.has(skill.skill_id)}>
-                      <label className="team-skills-dialog__select">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(selected)}
-                          onChange={(event) => toggleSkill(skill, event.target.checked)}
-                          disabled={saving || !(skill.versions || []).length}
-                        />
-                        <span>
-                          <strong>{skill.name}</strong>
-                          <small>{version?.metadata?.description || ''}</small>
-                          <em>{skill.source?.label || skill.source?.kind}</em>
-                        </span>
-                      </label>
-                      {selected ? (
-                        <div className="team-skills-dialog__options">
-                          <label>
-                            <span>{t('team.roleSkills.version')}</span>
-                            <select
-                              value={selected.versionId}
-                              onChange={(event) => updateSelection(skill.skill_id, { versionId: event.target.value })}
-                              disabled={saving}
-                            >
-                              {(skill.versions || []).map((item) => (
-                                <option key={item.version_id} value={item.version_id}>
-                                  {item.version_id.slice(0, 20)}…
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label>
-                            <span>{t('team.roleSkills.activation')}</span>
-                            <select
-                              value={selected.activation}
-                              onChange={(event) => updateSelection(skill.skill_id, { activation: event.target.value })}
-                              disabled={saving}
-                            >
-                              <option value="required">{t('team.roleSkills.required')}</option>
-                              <option value="on_demand">{t('team.roleSkills.onDemand')}</option>
-                            </select>
-                          </label>
-                          {version?.diagnostics?.length ? (
-                            <ul className="team-skills-dialog__diagnostics">
-                              {version.diagnostics.map((item, index) => (
-                                <li key={`${item.code}-${index}`}>{item.message}</li>
-                              ))}
-                            </ul>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-
-              {libraryReady && !Object.keys(selections).length ? (
-                <p className="team-skills-dialog__empty-warning">{t('team.roleSkills.emptyCustom')}</p>
-              ) : null}
-            </section>
-          ) : null}
-
-          <div className="team-skills-dialog__execution">
-            <AlertTriangle aria-hidden="true" size={16} />
-            <span>{t('team.roleSkills.executionNotConnected')}</span>
-          </div>
+        <div className="team-skills-dialog__execution">
+          <AlertTriangle aria-hidden="true" size={16} />
+          <span>{t('team.roleSkills.executionNotConnected')}</span>
         </div>
+      </div>
 
-        <footer className="team-dialog__footer">
-          <Button variant="secondary" type="button" disabled={saving || refreshing} onClick={refreshCurrent}>
-            <RefreshCw aria-hidden="true" size={14} />
-            {t('team.roleSkills.refresh')}
-          </Button>
-          <Button variant="secondary" type="button" disabled={saving || refreshing} onClick={onClose}>
-            {t('team.dialog.cancel')}
-          </Button>
-          <Button type="submit" disabled={submitBlocked} busy={saving}>
-            {mode === 'default' ? t('team.roleSkills.restoreDefault') : t('team.roleSkills.save')}
-          </Button>
-        </footer>
-      </form>
-    </div>
+      <footer className="team-dialog__footer">
+        <Button variant="secondary" type="button" disabled={saving || refreshing} onClick={refreshCurrent}>
+          <RefreshCw aria-hidden="true" size={14} />
+          {t('team.roleSkills.refresh')}
+        </Button>
+        <Button variant="secondary" type="button" disabled={saving || refreshing} onClick={onClose}>
+          {t('team.dialog.cancel')}
+        </Button>
+        <Button type="submit" disabled={submitBlocked} busy={saving}>
+          {mode === 'default' ? t('team.roleSkills.restoreDefault') : t('team.roleSkills.save')}
+        </Button>
+      </footer>
+    </TeamDialogFrame>
   );
 }

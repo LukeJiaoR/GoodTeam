@@ -10,6 +10,8 @@ ResponsibilityGroup.jsx: 展开职责组并提供角色数量与可选的组配�
 RoleSkillsDialog.jsx: 为项目角色选择并保存 Skill 绑定。
 RuntimeFields.jsx: 根据目录和运行规则显示模型与推理深度字段。
 SkillLibraryPanel.jsx: 查询 Skill 库并导入本地 Skill。
+TeamDialogFrame.jsx: 共用 Team 对话框外框、标题及关闭按钮，由调用方决定忙碌时能否关闭。
+TeamDialogFrame.test.jsx: 核对外框焦点、关闭策略和表单提交。
 TeamPage.jsx: 按职责配置角色。独立视图提供 Worker 管理。
 WorkerDialog.jsx: 创建 Worker 或编辑 Worker 与任务助手的运行配置。
 batchWorkerPlan.vitest.js: 验证角色配置命令的目标范围与字段。
