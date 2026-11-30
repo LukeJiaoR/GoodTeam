@@ -1,5 +1,5 @@
 """[INPUT]: 原批次、终止凭据和 Manager 或用户的恢复决定。
-[OUTPUT]: 原任务卡的恢复校验、重试派工报告和放弃记录。
+[OUTPUT]: 共用已确认批次身份读取、恢复校验、重试派工报告和放弃记录。
 [POS]: 复用原派工批次，仅为已终止的失败任务启动新尝试。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -22,13 +22,13 @@ from goodteam_os.tasks import LocalTaskStore, project_task_intent
 from goodteam_os.project_batch_lock import project_batch_guard
 
 
-def _batch(workspace, project_key, root, run_id):
+def read_confirmed_project_batch(workspace, project_key, root, run_id, *, identity_error=ValueError):
     if not isinstance(run_id, str) or re.fullmatch(r"task-batch-[a-f0-9]{64}", run_id) is None:
-        raise ValueError("An existing project batch identity is required.")
+        raise identity_error("An existing project batch identity is required.")
     store = TaskAssistantSessionStore(workspace, project_key)
     batch = store.read().get("project_task_batches", {}).get(run_id)
     if not batch or not batch.get("confirmed") or batch.get("project_root") != str(Path(root).resolve()):
-        raise ValueError("The original confirmed project batch is unavailable.")
+        raise identity_error("The original confirmed project batch is unavailable.")
     return store, batch
 
 
@@ -132,7 +132,7 @@ def _continuation_pending_for_recovery(current, batch, report_digest):
 
 def project_batch_recovery_evidence(*, workspace, project_key, root, run_id):
     """Read-only eligibility and exact version, including live/unpublished runs."""
-    store, batch = _batch(workspace, project_key, root, run_id)
+    store, batch = read_confirmed_project_batch(workspace, project_key, root, run_id)
     dispatch_id = effective_dispatch_id(batch)
     command = batch.get("recovery_commands", {}).get(batch.get("current_recovery_attempt"), {})
     attempt_id = command.get("attempt_id", "")
@@ -217,9 +217,9 @@ def retire_project_batch_worker(*, workspace, project_key, root, run_id, job_id,
     if confirmed_processes_stopped is not True:
         raise ValueError("Confirm the original Worker and all related processes have stopped after local inspection.")
     _identifier(job_id)
-    store, _saved = _batch(workspace, project_key, root, run_id)
+    store, _saved = read_confirmed_project_batch(workspace, project_key, root, run_id)
     with goal_guard(workspace, project_key), project_batch_guard(workspace, project_key), conversation_lock(store):
-        _store, batch = _batch(workspace, project_key, root, run_id)
+        _store, batch = read_confirmed_project_batch(workspace, project_key, root, run_id)
         dispatch_id = effective_dispatch_id(batch)
         with dispatch_workspace_lock(Path(root), dispatch_id):
             report = json.loads(read_bytes(dispatch_artifact_root(root, dispatch_id) / "report.json"))
@@ -366,7 +366,7 @@ def _recover_project_batch(*, workspace, project_key, root, request, manager_pen
         raise ValueError("Explicitly choose whether to resume the same blocked continuation.")
     if retry and manager_pending is None and request.get("billing_acknowledged") is not True:
         raise ValueError("Confirm the additional failed-task Worker charges.")
-    store, batch = _batch(workspace, project_key, root, request.get("run_id"))
+    store, batch = read_confirmed_project_batch(workspace, project_key, root, request.get("run_id"))
     command_id = sha256(key.encode()).hexdigest()
     # Replaying repairs only this command's incomplete projection/launch. The
     # continuation consent is never applied again, including after owner Stop.
@@ -380,7 +380,7 @@ def _recover_project_batch(*, workspace, project_key, root, request, manager_pen
         return _response(workspace, project_key, root, store.read()["project_task_batches"][batch["run_id"]], previous)
     guard = goal_guard(workspace, project_key) if manager_pending is None else nullcontext()
     with guard, project_batch_guard(workspace, project_key), conversation_lock(store):
-        _store, batch = _batch(workspace, project_key, root, batch["run_id"])
+        _store, batch = read_confirmed_project_batch(workspace, project_key, root, batch["run_id"])
         previous = batch.get("recovery_commands", {}).get(command_id)
         if previous:
             if previous["request"] != request:
