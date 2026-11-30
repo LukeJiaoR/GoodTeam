@@ -1,4 +1,5 @@
 import json
+import re
 from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
@@ -88,18 +89,48 @@ def _project_role_overrides(value: object) -> list[str]:
     return []
 
 
-YamlLine = tuple[int, str, str]
-
-
 def _parse_simple_yaml(path: Path) -> dict[str, object]:
     return _parse_yaml_source(path.read_text(encoding="utf-8"))
 
 
 def _parse_yaml_source(source: str) -> dict[str, object]:
-    lines = _yaml_source_lines(source)
+    # Keep historical unquoted paths, prompts and shell commands literal.
+    lines = [(len(raw) - len(raw.lstrip(" ")), raw.strip(), raw) for raw in source.splitlines()
+             if raw.strip() and not raw.lstrip().startswith("#")]
     if not lines:
         return {}
-    parsed, index = _parse_yaml_block(lines, 0)
+
+    def read_block(index):
+        indent, first, _ = lines[index]
+        sequence = first.startswith("- ")
+        result = [] if sequence else {}
+        while index < len(lines):
+            column, line, raw = lines[index]
+            if column < indent:
+                break
+            if column != indent or sequence != line.startswith("- "):
+                raise ValueError(f"Unsupported YAML line: {raw}")
+            if sequence:
+                value = line[2:].strip()
+            else:
+                key, colon, value = line.partition(":")
+                if not colon or not key.strip():
+                    raise ValueError(f"Unsupported YAML line: {raw}")
+                value = value.strip()
+            index += 1
+            if value:
+                item = _parse_yaml_scalar(value)
+            elif index < len(lines) and lines[index][0] > indent:
+                item, index = read_block(index)
+            else:
+                item = "" if sequence else {}
+            if sequence:
+                result.append(item)
+            else:
+                result[key.strip()] = item
+        return result, index
+
+    parsed, index = read_block(0)
     if index != len(lines):
         raise ValueError(f"Unsupported YAML line: {lines[index][2]}")
     if not isinstance(parsed, dict):
@@ -107,77 +138,19 @@ def _parse_yaml_source(source: str) -> dict[str, object]:
     return parsed
 
 
-def _yaml_source_lines(source: str) -> list[YamlLine]:
-    lines: list[YamlLine] = []
-    for raw_line in source.splitlines():
-        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
-            continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        lines.append((indent, raw_line.strip(), raw_line))
-    return lines
-
-
-def _parse_yaml_block(lines: list[YamlLine], index: int) -> tuple[object, int]:
-    indent, stripped, _raw_line = lines[index]
-    if stripped.startswith("- "):
-        return _parse_yaml_list(lines, index, indent)
-    return _parse_yaml_mapping(lines, index, indent)
-
-
-def _parse_yaml_mapping(lines: list[YamlLine], index: int, indent: int) -> tuple[dict[str, object], int]:
-    parsed: dict[str, object] = {}
-    while index < len(lines):
-        line_indent, stripped, raw_line = lines[index]
-        if line_indent < indent:
-            break
-        if line_indent > indent or stripped.startswith("- "):
-            raise ValueError(f"Unsupported YAML line: {raw_line}")
-        if ":" not in stripped:
-            raise ValueError(f"Unsupported YAML line: {raw_line}")
-        key, value = stripped.split(":", 1)
-        key = key.strip()
-        value = value.strip()
-        if not key:
-            raise ValueError(f"Unsupported YAML line: {raw_line}")
-        index += 1
-        if value:
-            parsed[key] = _parse_yaml_scalar(value)
-            continue
-        if index < len(lines) and lines[index][0] > line_indent:
-            parsed[key], index = _parse_yaml_block(lines, index)
-        else:
-            parsed[key] = {}
-    return parsed, index
-
-
-def _parse_yaml_list(lines: list[YamlLine], index: int, indent: int) -> tuple[list[object], int]:
-    parsed: list[object] = []
-    while index < len(lines):
-        line_indent, stripped, raw_line = lines[index]
-        if line_indent < indent:
-            break
-        if line_indent > indent or not stripped.startswith("- "):
-            raise ValueError(f"Unsupported YAML line: {raw_line}")
-        value = stripped[2:].strip()
-        index += 1
-        if value:
-            parsed.append(_parse_yaml_scalar(value))
-        elif index < len(lines) and lines[index][0] > line_indent:
-            child, index = _parse_yaml_block(lines, index)
-            parsed.append(child)
-        else:
-            parsed.append("")
-    return parsed, index
+# Only a complete quoted item can contain commas. Other items retain their
+# literal spelling, including shell characters, just like mapping values.
+_FLAT_LIST_ITEM = re.compile(r"""
+    (?:^|,) \s*
+    ( "(?:\\.|[^"\\])*" (?=\s*(?:,|$))
+    | '(?:''|[^'])*'    (?=\s*(?:,|$))
+    | [^,]* )
+""", re.VERBOSE)
 
 
 def _parse_yaml_scalar(value: str) -> object:
-    if value == "[]":
-        return []
     if value.startswith("[") and value.endswith("]"):
-        inner = value[1:-1].strip()
-        if not inner:
-            return []
-        return [_unquote(part.strip()) for part in inner.split(",") if part.strip()]
+        return [_unquote(item.strip()) for item in _FLAT_LIST_ITEM.findall(value[1:-1]) if item.strip()]
     return _unquote(value)
 
 

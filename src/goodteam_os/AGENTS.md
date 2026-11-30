@@ -59,7 +59,7 @@ memory_handoff.py: Internal ordinary-worker memory handoff observations, never d
 memory_storage.py: Bounded POSIX file-store primitives; no memory/retrieval policy lives here.
 memory_writeback.py: Private observations of the legacy Worker memory write-back boundary.
 model_discovery.py: Process-local bounded discovery, without caching authentication or failures.
-models.py: 模型配置、角色覆盖与路由解析。
+models.py: 读取项目配置的映射与标量列表，解析模型档位与角色覆盖。
 native_picker.py: 本机可执行文件与运行路径选择。
 native_worker_events.py: Live observations and owned-process cancellation for native Codex Workers.
 operator_github.py: 校验仓库身份并读取 Issue 快照。

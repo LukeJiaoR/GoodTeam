@@ -5,18 +5,20 @@
 #
 #   goodteam-os init --key MYAPP --name "My App" --repo /path/to/repo
 #
-# The parser is a small indentation-based YAML subset: every non-comment line
-# is `key: value` or a `key:` that opens a nested block. No list syntax.
+# Comments go on their own lines. In a plain scalar, a # is literal text.
 
 name: Example App
 key: EXAMPLE
-model_profile: balanced          # see profiles in models.yaml
-delivery_mode: custom            # mvp | init_project | multi_service | static_site | cli_tool | library | data_pipeline | mobile_app | feature_increment | custom
+# Choose a profile from models.yaml.
+model_profile: balanced
+# mvp | init_project | multi_service | static_site | cli_tool | library | data_pipeline | mobile_app | feature_increment | custom
+delivery_mode: custom
 delivery_standards:
   standard_0001: Deliver a locally runnable first slice with documented setup and verification commands.
   standard_0002: Preserve the host project's existing contracts and include focused regression tests.
   standard_0003: Record rollout, rollback, and follow-up risks in the handoff.
-source_type: existing_project    # new_project | existing_project
+# new_project | existing_project
+source_type: existing_project
 
 # Repos GoodTeam may read/write. New projects may use a single root entry;
 # existing projects may keep docs/backend/frontend or one entry per service.
@@ -36,7 +38,7 @@ required_checks:
 # `codex` (drives the `codex` CLI). With `anthropic`, pick model_profile:
 # anthropic above so the role models match the backend.
 worker_backend:
-  mode: fake                     # fake | anthropic | codex | noop (global default)
+  mode: fake
 
 # Per-role backend overrides. Each role picks its own CLI; anything omitted
 # falls back to worker_backend.mode. e.g. run implementation on claude and QA on
