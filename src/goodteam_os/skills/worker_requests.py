@@ -16,7 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 from .availability import SkillAvailabilityStore
-from .filesystem import directory, exclusive_file_lock, regular_file, subdirectory, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, replace_file, subdirectory, write_new
 from .library import LOCAL_SCOPE_OWNER, SkillLibraryService
 from .pi_methods import METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, READONLY_CODEX_METHODS, RoleMethodInput
 from .models import SkillConflict, SkillError, SkillScope, canonical_json, content_digest, decode_stored_object
@@ -249,17 +249,10 @@ def _read_publication(fd: int, job_id: str, expected: dict[str, Any]) -> bool:
 
 
 def _publish_receipt(fd: int, job_id: str, expected: dict[str, Any]) -> None:
-    if not _read_publication(fd, job_id, expected):
-        name = ".publish-" + uuid4().hex
-        try:
-            write_new(fd, name, _publication_bytes(job_id, expected))
-            os.rename(name, job_id + ".published.json", src_dir_fd=fd, dst_dir_fd=fd)
-        finally:
-            try:
-                os.unlink(name, dir_fd=fd)
-            except FileNotFoundError:
-                pass
-    os.fsync(fd)
+    if _read_publication(fd, job_id, expected):
+        os.fsync(fd)
+    else:
+        replace_file(fd, job_id + ".published.json", _publication_bytes(job_id, expected))
 
 
 def _publish_job(root: Path, job_id: str, expected: dict[str, Any], snapshot: dict[str, Any],
@@ -435,16 +428,7 @@ def original_worker_request(store, *, command_key: str, context: dict[str, Any])
 
 
 def _write_status(fd: int, payload: dict[str, Any]) -> None:
-    name = ".skill-status-" + uuid4().hex
-    try:
-        write_new(fd, name, canonical_json(payload).encode("utf-8"))
-        os.replace(name, "status.json", src_dir_fd=fd, dst_dir_fd=fd)
-        os.fsync(fd)
-    finally:
-        try:
-            os.unlink(name, dir_fd=fd)
-        except FileNotFoundError:
-            pass
+    replace_file(fd, "status.json", canonical_json(payload).encode("utf-8"))
 
 
 def run_skill_worker_job(store, job_id: str, *, sandbox_context=None) -> dict[str, Any]:

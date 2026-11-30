@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .filesystem import directory, exclusive_file_lock, regular_file, subdirectory, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, replace_file, subdirectory, write_new
 from .models import SkillConflict, SkillError, SkillScope, bounded_text, canonical_json, content_digest, decode_stored_object, identifier
 from .store import SkillStore
 
@@ -179,16 +179,7 @@ class SkillAvailabilityStore:
         if len(data) > MAX_AVAILABILITY_BYTES:
             raise SkillError("availability_limit", "Current Skill availability metadata limit reached; no change committed.")
         with subdirectory(fd, "registry") as registry_fd:
-            temporary = ".index-" + uuid4().hex
-            try:
-                write_new(registry_fd, temporary, data)
-                os.replace(temporary, "index.json", src_dir_fd=registry_fd, dst_dir_fd=registry_fd)
-                os.fsync(registry_fd)
-            finally:
-                try:
-                    os.unlink(temporary, dir_fd=registry_fd)
-                except FileNotFoundError:
-                    pass
+            replace_file(registry_fd, "index.json", data)
 
     def current_status(self, scope: SkillScope, skill_id: str, version_id: str) -> dict[str, Any]:
         """Concrete TaskSkillLockStore availability reader; no cached allow state."""

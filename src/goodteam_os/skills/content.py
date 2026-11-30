@@ -10,9 +10,8 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 import os
 from typing import Any, Protocol
-from uuid import uuid4
 
-from .filesystem import directory, exclusive_file_lock, regular_file, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, replace_file
 from .models import SkillConflict, SkillError, bounded_text, canonical_json, content_digest, decode_stored_object, identifier, resource_path
 from .task_locks import TaskSkillIdentity
 from . import worker_requests as requests
@@ -92,18 +91,10 @@ def _publish_immutable(fd, name, data, *, code):
     try:
         previous = regular_file(fd, name, maximum=MAX_CONTEXT_BYTES)[0]
     except FileNotFoundError:
-        temporary = ".stage-content-" + uuid4().hex
-        try:
-            write_new(fd, temporary, data)
-            os.rename(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
-        finally:
-            try:
-                os.unlink(temporary, dir_fd=fd)
-            except FileNotFoundError:
-                pass
-    else:
-        if previous != data:
-            raise SkillConflict(code, "This content operation already has different immutable inputs.")
+        replace_file(fd, name, data)
+        return
+    if previous != data:
+        raise SkillConflict(code, "This content operation already has different immutable inputs.")
     os.fsync(fd)
 
 
