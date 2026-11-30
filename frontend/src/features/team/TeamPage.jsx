@@ -1,12 +1,12 @@
 /**
  * [INPUT]: 项目团队快照、运行配置目录与团队命令 API。
  * [OUTPUT]: 按职责显示角色配置，提供独立的 Worker 管理入口。
- * [POS]: 连接角色、任务助手和 Worker 的配置对话框。
+ * [POS]: 连接角色、任务助手和 Worker 的配置对话框，并为历史复用统一外框。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import useAgentCatalog from './useAgentCatalog';
-import { AlertTriangle, Bot, ChevronDown, History, PackageOpen, Pause, Pencil, Play, Plus, Settings2, Trash2, UserRoundCog, X } from 'lucide-react';
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Bot, ChevronDown, History, PackageOpen, Pause, Pencil, Play, Plus, Settings2, Trash2, UserRoundCog } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useOutletContext, useParams } from 'react-router-dom';
 import CollectionToolbar from '../../components/ui/CollectionToolbar';
 import Button from '../../components/ui/Button';
@@ -22,7 +22,7 @@ import { saveAssistantRuntime } from './saveAssistantRuntime';
 import ResponsibilityGroup from './ResponsibilityGroup';
 import RoleSkillsDialog from './RoleSkillsDialog';
 import SkillLibraryPanel from './SkillLibraryPanel';
-import useTeamDialog from './useTeamDialog';
+import TeamDialogFrame from './TeamDialogFrame';
 import { buildTeamModel, capabilityCounts, groupTeamRoles } from './teamModel';
 
 function newCommandKey() {
@@ -90,10 +90,6 @@ function WorkerRosterRole({ role, saving, openDialog, runCommands, t }) {
 }
 
 function HistoryPanel({ onClose, events, t }) {
-  const titleId = useId();
-  const dialogRef = useRef(null);
-  const closeRef = useRef(null);
-  const handleKeyDown = useTeamDialog(dialogRef, closeRef, onClose);
   const actorLabels = {
     user: t('team.actor.user'),
     manager: t('team.actor.manager'),
@@ -117,54 +113,37 @@ function HistoryPanel({ onClose, events, t }) {
   }, [events]);
 
   return (
-    <div className="team-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section
-        ref={dialogRef}
-        className="team-dialog team-history"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onKeyDown={handleKeyDown}
-      >
-        <header className="team-dialog__header">
-          <div>
-            <p className="team-dialog__eyebrow">{t('team.history.eyebrow')}</p>
-            <h2 id={titleId}>{t('team.history.title')}</h2>
-            <p>{t('team.history.description')}</p>
-          </div>
-          <button ref={closeRef} className="team-icon-button" type="button" onClick={onClose} aria-label={t('team.history.close')}>
-            <X aria-hidden="true" size={18} />
-          </button>
-        </header>
-        <div className="team-history__list">
-          {decisions.length === 0 ? <p className="team-history__empty">{t('team.history.empty')}</p> : null}
-          {decisions.map((group) => (
-            <article className="team-history__decision" key={group[0].decision_id || group[0].id}>
-              <header>
-                <code>{group[0].decision_id}</code>
-                <time>{group[0].timestamp}</time>
-              </header>
-              <ul>
-                {group.map((event) => (
-                  <li key={event.id}>
-                    <strong>{event.event}</strong>
-                    <span>{event.target?.id ? ` · ${event.target.id}` : ''}</span>
-                    <em>
-                      {actorLabels[event.actor] || event.actor} · {surfaceLabels[event.surface] || event.surface}
-                      {event.cause === 'cascade' ? ` · ${t('team.history.cascade')}` : ''}
-                    </em>
-                    {event.reason ? <p>{event.reason}</p> : null}
-                  </li>
-                ))}
-              </ul>
-            </article>
-          ))}
-        </div>
-        <footer className="team-dialog__footer">
-          <Button variant="secondary" onClick={onClose}>{t('team.history.close')}</Button>
-        </footer>
-      </section>
-    </div>
+    <TeamDialogFrame className="team-dialog team-history" onClose={onClose}
+      title={t('team.history.title')} eyebrow={t('team.history.eyebrow')} description={t('team.history.description')}
+      closeLabel={t('team.history.close')}>
+      <div className="team-history__list">
+        {decisions.length === 0 ? <p className="team-history__empty">{t('team.history.empty')}</p> : null}
+        {decisions.map((group) => (
+          <article className="team-history__decision" key={group[0].decision_id || group[0].id}>
+            <header>
+              <code>{group[0].decision_id}</code>
+              <time>{group[0].timestamp}</time>
+            </header>
+            <ul>
+              {group.map((event) => (
+                <li key={event.id}>
+                  <strong>{event.event}</strong>
+                  <span>{event.target?.id ? ` · ${event.target.id}` : ''}</span>
+                  <em>
+                    {actorLabels[event.actor] || event.actor} · {surfaceLabels[event.surface] || event.surface}
+                    {event.cause === 'cascade' ? ` · ${t('team.history.cascade')}` : ''}
+                  </em>
+                  {event.reason ? <p>{event.reason}</p> : null}
+                </li>
+              ))}
+            </ul>
+          </article>
+        ))}
+      </div>
+      <footer className="team-dialog__footer">
+        <Button variant="secondary" onClick={onClose}>{t('team.history.close')}</Button>
+      </footer>
+    </TeamDialogFrame>
   );
 }
 

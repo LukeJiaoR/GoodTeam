@@ -1,16 +1,16 @@
 /**
  * [INPUT]: 角色范围、现有运行设置与可用模型目录。
  * [OUTPUT]: 提交指定角色的运行配置命令。
- * [POS]: 单角色、职责组和批量配置共用此表单。
+ * [POS]: 单角色、职责组和批量配置共用此表单及 Team 对话框外框。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { ChevronDown, X } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import Button from '../../components/ui/Button';
 import ProductError from '../../components/ui/ProductError';
 import RuntimeFields from './RuntimeFields';
 import { batchWorkerPlan, groupTeamRoles, initialWorkerRuntime } from './teamModel';
-import useTeamDialog from './useTeamDialog';
+import TeamDialogFrame from './TeamDialogFrame';
 
 function ResponsibilitySelection({ group, selected, setSelected, t }) {
   const [expanded, setExpanded] = useState(false);
@@ -45,11 +45,7 @@ function ResponsibilitySelection({ group, selected, setSelected, t }) {
 }
 
 export default function BatchWorkerDialog({ roles, roleLabel, defaultProvider, agents, backendOptions, loadCatalog, saving, error, onClose, onSubmit, t }) {
-  const titleId = useId();
-  const dialogRef = useRef(null);
-  const closeRef = useRef(null);
   const submitting = useRef(false);
-  const handleKeyDown = useTeamDialog(dialogRef, closeRef, onClose);
   const eligible = roles.filter((role) => role.state === 'enabled');
   const [selected, setSelected] = useState(() => eligible.map((role) => role.role));
   const [draft, setDraft] = useState(() => initialWorkerRuntime(roles, defaultProvider));
@@ -68,43 +64,37 @@ export default function BatchWorkerDialog({ roles, roleLabel, defaultProvider, a
   };
 
   return (
-    <div className="team-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <form className={roleLabel ? 'team-dialog' : 'team-dialog team-bulk-dialog'} ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={handleKeyDown} onSubmit={submit}>
-        <header className="team-dialog__header">
-          <div>
-            <h2 id={titleId}>{roleLabel ? t('team.roleRuntime.title', { name: roleLabel }) : t('team.bulk.title')}</h2>
-            {mixedRuntime ? <p>{t('team.roleRuntime.mixed')}</p> : null}
+    <TeamDialogFrame as="form" className={roleLabel ? 'team-dialog' : 'team-dialog team-bulk-dialog'}
+      onSubmit={submit} onClose={onClose} closeDisabled={saving} closeLabel={t('team.dialog.close')}
+      title={roleLabel ? t('team.roleRuntime.title', { name: roleLabel }) : t('team.bulk.title')}
+      description={mixedRuntime ? t('team.roleRuntime.mixed') : null}>
+      <fieldset disabled={saving} className={roleLabel ? 'team-bulk-body team-bulk-body--single' : 'team-bulk-body'}>
+        {!roleLabel ? <section className="team-bulk-roles" aria-label={t('team.bulk.roles')}>
+          <div className="team-bulk-roles__heading">
+            <h3>{t('team.bulk.roles')}</h3>
+            <button type="button" className="team-text-button" onClick={() => setSelected(selectedCount === eligible.length ? [] : eligible.map((role) => role.role))}>
+              {t(selectedCount === eligible.length ? 'team.bulk.clearSelection' : 'team.bulk.selectAll')}
+            </button>
           </div>
-          <button ref={closeRef} className="team-icon-button" type="button" disabled={saving} onClick={onClose} aria-label={t('team.dialog.close')}><X aria-hidden="true" size={18} /></button>
-        </header>
-        <fieldset disabled={saving} className={roleLabel ? 'team-bulk-body team-bulk-body--single' : 'team-bulk-body'}>
-          {!roleLabel ? <section className="team-bulk-roles" aria-label={t('team.bulk.roles')}>
-            <div className="team-bulk-roles__heading">
-              <h3>{t('team.bulk.roles')}</h3>
-              <button type="button" className="team-text-button" onClick={() => setSelected(selectedCount === eligible.length ? [] : eligible.map((role) => role.role))}>
-                {t(selectedCount === eligible.length ? 'team.bulk.clearSelection' : 'team.bulk.selectAll')}
-              </button>
-            </div>
-            <p>{t('team.bulk.scopeHint')}</p>
-            <div className="team-bulk-roles__list">
-              {groupTeamRoles(eligible).map((group) => <ResponsibilitySelection key={group.key} group={group} selected={selected} setSelected={setSelected} t={t} />)}
-            </div>
+          <p>{t('team.bulk.scopeHint')}</p>
+          <div className="team-bulk-roles__list">
+            {groupTeamRoles(eligible).map((group) => <ResponsibilitySelection key={group.key} group={group} selected={selected} setSelected={setSelected} t={t} />)}
+          </div>
+        </section> : null}
+        <div className="team-bulk-settings">
+          <RuntimeFields draft={draft} setDraft={setDraft} backendOptions={backendOptions} agents={agents} defaultProvider={defaultProvider} loadCatalog={loadCatalog} prompt={false} t={t} />
+          {hasLinkedRuntime ? <p className="team-runtime-fields__note">{t('team.roleRuntime.linked')}</p> : null}
+          {!roleLabel ? <section className="team-bulk-preview" aria-label={t('team.bulk.preview')} aria-live="polite">
+            <p>{t('team.bulk.selectedCount', { count: selectedCount })}</p>
+            {!selectedCount ? <p>{t('team.bulk.chooseRoles')}</p> : !commands.length ? <p>{t('team.bulk.unchanged')}</p> : null}
           </section> : null}
-          <div className="team-bulk-settings">
-            <RuntimeFields draft={draft} setDraft={setDraft} backendOptions={backendOptions} agents={agents} defaultProvider={defaultProvider} loadCatalog={loadCatalog} prompt={false} t={t} />
-            {hasLinkedRuntime ? <p className="team-runtime-fields__note">{t('team.roleRuntime.linked')}</p> : null}
-            {!roleLabel ? <section className="team-bulk-preview" aria-label={t('team.bulk.preview')} aria-live="polite">
-              <p>{t('team.bulk.selectedCount', { count: selectedCount })}</p>
-              {!selectedCount ? <p>{t('team.bulk.chooseRoles')}</p> : !commands.length ? <p>{t('team.bulk.unchanged')}</p> : null}
-            </section> : null}
-          </div>
-        </fieldset>
-        {error ? <div className="team-dialog__error"><ProductError error={error} t={t} /></div> : null}
-        <footer className="team-dialog__footer">
-          <Button variant="secondary" disabled={saving} onClick={onClose}>{t('team.dialog.cancel')}</Button>
-          <Button type="submit" busy={saving} disabled={!commands.length}>{t('team.bulk.save')}</Button>
-        </footer>
-      </form>
-    </div>
+        </div>
+      </fieldset>
+      {error ? <div className="team-dialog__error"><ProductError error={error} t={t} /></div> : null}
+      <footer className="team-dialog__footer">
+        <Button variant="secondary" disabled={saving} onClick={onClose}>{t('team.dialog.cancel')}</Button>
+        <Button type="submit" busy={saving} disabled={!commands.length}>{t('team.bulk.save')}</Button>
+      </footer>
+    </TeamDialogFrame>
   );
 }
