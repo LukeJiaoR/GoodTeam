@@ -19,6 +19,7 @@ import StatusBadge from '../../components/ui/StatusBadge';
 import { translate } from '../../i18n';
 import { routes } from '../../lib/routing/routes';
 import LoadProjectPanel from './LoadProjectPanel';
+import { projectErrorMessage } from './projectPresentation';
 import { projectApi } from './projectApi';
 import useProjectsSnapshot, { notifyProjectsChanged } from './useProjectsSnapshot';
 import ProjectAttentionOverview from './ProjectAttentionOverview';
@@ -45,7 +46,7 @@ export default function ProjectsPage({ api: apiOverride, navigate: navigateOverr
   const navigate = navigateOverride || routerNavigate;
   const language = languageOverride || outletContext?.language || 'en';
   const t = (key, params) => translate(language, key, params);
-  const { projects, status, refresh } = useProjectsSnapshot(api);
+  const { projects, status, error, refresh } = useProjectsSnapshot(api);
   const hasProjects = ['ready', 'refreshing', 'stale'].includes(status);
   const [importOpen, setImportOpen] = useState(false);
   const [projectToRemove, setProjectToRemove] = useState(null);
@@ -133,10 +134,10 @@ export default function ProjectsPage({ api: apiOverride, navigate: navigateOverr
             <div className="collection-empty"><p>{t('collection.noResults')}</p><Button variant="secondary" onClick={() => { updateBrowse({ q: '', filter: 'all' }); }}>{t('collection.reset')}</Button></div>
           ) : null}
           {status === 'loading' ? <ProjectsSkeleton title={t('projects.list.loading')} /> : null}
-          {status === 'error' ? (
+          {(status === 'error' || (status === 'stale' && error?.code === 'project_registry_unavailable')) ? (
             <PageState
               kind="error"
-              title={t('product.errors.generic')}
+              title={projectErrorMessage(error?.code, t)}
               action={(
                 <Button variant="secondary" onClick={refresh}>
                   {t('projects.recovery.retry')}
