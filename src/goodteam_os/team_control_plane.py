@@ -1223,18 +1223,22 @@ def _lifecycle_transition(
     ]
 
 
-def _cmd_change_worker_runtime(state, command, make_event, reason):
-    worker = _find_worker(state, command.get("worker_id"))
-    runtime = dict(worker["runtime"])
-    before = dict(runtime)
-    if "provider" in command:
-        runtime["provider"] = validate_provider(command.get("provider"))
+def _apply_runtime_fields(runtime, command):
     if "model" in command:
         runtime["model"] = str(command.get("model", "") or "").strip()
     if "reasoning_depth" in command:
         runtime["reasoning_depth"] = validate_reasoning_depth(command.get("reasoning_depth"))
     if "additional_prompt" in command:
         runtime["additional_prompt"] = str(command.get("additional_prompt", "") or "").strip()[:ADDITIONAL_PROMPT_MAX_CHARS]
+
+
+def _cmd_change_worker_runtime(state, command, make_event, reason):
+    worker = _find_worker(state, command.get("worker_id"))
+    runtime = dict(worker["runtime"])
+    before = dict(runtime)
+    if "provider" in command:
+        runtime["provider"] = validate_provider(command.get("provider"))
+    _apply_runtime_fields(runtime, command)
     if runtime == before:
         return []
     worker["runtime"] = runtime
@@ -1309,12 +1313,7 @@ def _cmd_change_manager_runtime(state, command, make_event, reason):
         if provider != runtime["provider"]:
             runtime.update(model="", reasoning_depth="default")
         runtime["provider"] = provider
-    if "model" in command:
-        runtime["model"] = str(command.get("model", "") or "").strip()
-    if "reasoning_depth" in command:
-        runtime["reasoning_depth"] = validate_reasoning_depth(command.get("reasoning_depth"))
-    if "additional_prompt" in command:
-        runtime["additional_prompt"] = str(command.get("additional_prompt", "") or "").strip()[:ADDITIONAL_PROMPT_MAX_CHARS]
+    _apply_runtime_fields(runtime, command)
     if runtime == before:
         return []
     manager["runtime"] = runtime
@@ -1619,38 +1618,37 @@ def _pi_level_for(adapter: str, reasoning_depth: str) -> str:
     return reasoning_depth if adapter in SESSION_BACKENDS and reasoning_depth != "default" else ""
 
 
+def _runtime_resolution_fields(runtime: dict[str, object]) -> dict[str, str]:
+    return {
+        "adapter": normalize_provider(runtime.get("provider", "")),
+        "model": str(runtime.get("model", "") or ""),
+        "reasoning_depth": str(runtime.get("reasoning_depth", "default") or "default"),
+        "additional_prompt": str(runtime.get("additional_prompt", "") or ""),
+    }
+
+
 def _worker_resolution(worker: dict[str, object], *, desired_instances: int = 1) -> dict[str, object]:
-    runtime = dict(worker["runtime"])
-    adapter = normalize_provider(runtime.get("provider", ""))
-    reasoning_depth = str(runtime.get("reasoning_depth", "default") or "default")
+    fields = _runtime_resolution_fields(dict(worker["runtime"]))
     return {
         "worker_id": str(worker["id"]),
         "worker_name": str(worker["name"]),
         "role": str(worker["role"]),
-        "adapter": adapter,
-        "model": str(runtime.get("model", "") or ""),
-        "reasoning_depth": reasoning_depth,
-        "additional_prompt": str(runtime.get("additional_prompt", "") or ""),
-        "pi_thinking_level": _pi_level_for(adapter, reasoning_depth),
+        **fields,
+        "pi_thinking_level": _pi_level_for(fields["adapter"], fields["reasoning_depth"]),
         "desired_instances": desired_instances,
     }
 
 
 def _manager_resolution(state: dict[str, object]) -> dict[str, object]:
     manager = dict(state["manager"])  # type: ignore[arg-type]
-    runtime = manager_runtime(manager.get("runtime", {}))
-    adapter = normalize_provider(runtime.get("provider", ""))
-    reasoning_depth = str(runtime.get("reasoning_depth", "default") or "default")
+    fields = _runtime_resolution_fields(manager_runtime(manager.get("runtime", {})))
     return {
         "worker_id": MANAGER_ROLE,
         "worker_name": "Task Assistant",
         "role": MANAGER_ROLE,
-        "adapter": adapter,
-        "model": str(runtime.get("model", "") or ""),
-        "reasoning_depth": reasoning_depth,
-        "additional_prompt": str(runtime.get("additional_prompt", "") or ""),
+        **fields,
         "pi_thinking_level": "",
-        "runtime_kind": _manager_runtime_kind(adapter),
+        "runtime_kind": _manager_runtime_kind(fields["adapter"]),
     }
 
 
