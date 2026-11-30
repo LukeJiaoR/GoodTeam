@@ -1,11 +1,8 @@
 from pathlib import Path
 from shutil import which
-from typing import Callable
 
 from goodteam_os.models import _parse_simple_yaml
 
-
-StagingCommandRunner = Callable[[list[str]], dict[str, object]]
 
 DEPLOYMENT_REQUIRED_FIELDS = [
     "staging_ssh_target",
@@ -14,12 +11,8 @@ DEPLOYMENT_REQUIRED_FIELDS = [
     "staging_healthcheck_command",
 ]
 
-STEP_TIMEOUTS = {
-    "deploy": 1800,
-    "healthcheck": 300,
-    "smoke": 300,
-    "acceptance": 600,
-}
+DEPLOYMENT_PUBLIC_FIELDS = ("staging_ssh_target", "staging_remote_dir", "staging_git_ref", "staging_public_url")
+DEPLOYMENT_COMMAND_FIELDS = ("staging_deploy_command", "staging_healthcheck_command", "staging_smoke_command")
 
 EVIDENCE_ORDER = {
     "none": 0,
@@ -31,39 +24,36 @@ EVIDENCE_ORDER = {
 def deployment_backend_config(project_config: Path) -> dict[str, object]:
     if not project_config.is_file():
         return {"mode": ""}
-    target = _parse_simple_yaml(project_config)
-    backend = dict(target.get("deployment_backend", {})) if isinstance(target.get("deployment_backend", {}), dict) else {}
-    contract = delivery_contract_config(target)
+    return deployment_backend_from_target(_parse_simple_yaml(project_config))
+
+
+def _deployment_fields(target: dict[str, object], fields: tuple[str, ...]) -> dict[str, str]:
+    backend = target.get("deployment_backend")
+    backend = backend if isinstance(backend, dict) else {}
+    return {field: str(backend.get(field) or "") for field in fields}
+
+
+def deployment_backend_from_target(target: dict[str, object]) -> dict[str, object]:
     return {
-        "mode": str(backend.get("mode", "") or ""),
-        "staging_ssh_target": str(backend.get("staging_ssh_target", "") or ""),
-        "staging_remote_dir": str(backend.get("staging_remote_dir", "") or ""),
-        "staging_git_ref": str(backend.get("staging_git_ref", "") or ""),
-        "staging_public_url": str(backend.get("staging_public_url", "") or ""),
-        "staging_deploy_command": str(backend.get("staging_deploy_command", "") or ""),
-        "staging_healthcheck_command": str(backend.get("staging_healthcheck_command", "") or ""),
-        "staging_smoke_command": str(backend.get("staging_smoke_command", "") or ""),
-        "delivery_contract": contract,
+        **_deployment_fields(target, ("mode", *DEPLOYMENT_PUBLIC_FIELDS, *DEPLOYMENT_COMMAND_FIELDS)),
+        "delivery_contract": delivery_contract_config(target),
     }
 
 
 def deployment_backend_report(target: dict[str, object], *, ssh_available: bool | None = None) -> dict[str, object]:
-    backend = dict(target.get("deployment_backend", {})) if isinstance(target.get("deployment_backend", {}), dict) else {}
-    mode = str(backend.get("mode", "") or "")
+    fields = _deployment_fields(target, ("mode", *DEPLOYMENT_PUBLIC_FIELDS, *DEPLOYMENT_COMMAND_FIELDS))
+    mode = fields["mode"]
     resolved_ssh = bool(which("ssh")) if ssh_available is None else ssh_available
     if not mode:
         return {"mode": "", "configured": False, "missing_fields": [], "ssh_available": resolved_ssh}
 
-    missing_fields = [field for field in DEPLOYMENT_REQUIRED_FIELDS if not str(backend.get(field, "") or "").strip()]
+    missing_fields = [field for field in DEPLOYMENT_REQUIRED_FIELDS if not fields[field].strip()]
     return {
         "mode": mode,
         "configured": mode == "ssh_compose" and not missing_fields,
         "missing_fields": missing_fields,
         "ssh_available": resolved_ssh,
-        "staging_ssh_target": str(backend.get("staging_ssh_target", "") or ""),
-        "staging_remote_dir": str(backend.get("staging_remote_dir", "") or ""),
-        "staging_git_ref": str(backend.get("staging_git_ref", "") or ""),
-        "staging_public_url": str(backend.get("staging_public_url", "") or ""),
+        **{key: fields[key] for key in DEPLOYMENT_PUBLIC_FIELDS},
     }
 
 
@@ -106,44 +96,25 @@ def delivery_contract_report(target: dict[str, object]) -> dict[str, object]:
 
 def _normalize_acceptance_checks(value: object) -> list[dict[str, str]]:
     if isinstance(value, list):
-        checks: list[dict[str, str]] = []
-        for item in value:
-            if not isinstance(item, dict):
-                continue
-            command = str(item.get("command", "") or "").strip()
-            if not command:
-                continue
-            check_id = str(item.get("id", "") or f"acceptance-{len(checks) + 1}")
-            check_type = str(item.get("type", "ssh_command") or "ssh_command")
-            if check_type not in {"ssh_command", "local_command"}:
-                check_type = "ssh_command"
-            checks.append(
-                {
-                    "id": check_id,
-                    "type": check_type,
-                    "command": command,
-                }
-            )
-        return checks
-    if not isinstance(value, dict):
+        entries = enumerate(value)
+    elif isinstance(value, dict):
+        entries = value.items()
+    else:
         return []
     checks: list[dict[str, str]] = []
-    for check_id, raw_check in value.items():
-        if not isinstance(raw_check, dict):
+    for key, item in entries:
+        if not isinstance(item, dict):
             continue
-        command = str(raw_check.get("command", "") or "").strip()
+        command = str(item.get("command") or "").strip()
         if not command:
             continue
-        check_type = str(raw_check.get("type", "ssh_command") or "ssh_command")
-        if check_type not in {"ssh_command", "local_command"}:
-            check_type = "ssh_command"
-        checks.append(
-            {
-                "id": str(raw_check.get("id", "") or check_id),
-                "type": check_type,
-                "command": command,
-            }
-        )
+        fallback_id = f"acceptance-{len(checks) + 1}" if isinstance(value, list) else key
+        check_type = str(item.get("type") or "ssh_command")
+        checks.append({
+            "id": str(item.get("id") or fallback_id),
+            "type": check_type if check_type in {"ssh_command", "local_command"} else "ssh_command",
+            "command": command,
+        })
     return checks
 
 

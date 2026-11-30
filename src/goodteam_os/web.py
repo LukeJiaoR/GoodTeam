@@ -74,7 +74,7 @@ from goodteam_os.skills.library import SkillLibraryService
 from goodteam_os.skills.models import SkillConflict, SkillError
 from goodteam_os.memory import RoleMemoryStore
 from goodteam_os.staging import (
-    deployment_backend_config,
+    deployment_backend_from_target,
     delivery_contract_report,
 )
 from goodteam_os.project_runtime import normalize_project_key
@@ -1333,17 +1333,8 @@ def create_local_project_config(
     }
     if deployment_backend["mode"]:
         lines.extend(["deployment_backend:", f"  mode: {_config_scalar('Deployment backend mode', deployment_backend['mode'])}"])
-        for config_key in [
-            "staging_ssh_target",
-            "staging_remote_dir",
-            "staging_git_ref",
-            "staging_public_url",
-            "staging_deploy_command",
-            "staging_healthcheck_command",
-            "staging_smoke_command",
-        ]:
-            value = deployment_backend[config_key]
-            if value:
+        for config_key, value in deployment_backend.items():
+            if config_key != "mode" and value:
                 lines.append(f"  {config_key}: {_config_scalar(config_key, value)}")
     delivery_contract_lines = _delivery_contract_lines(
         required=delivery_contract_required,
@@ -1613,13 +1604,12 @@ def build_start_console_context(
     project_base = Path.home() if project_base is None else project_base
     resolved_model_config = resolve_runtime_model_config(model_config)
     profiles = list_model_profiles(resolved_model_config) if resolved_model_config.is_file() else ["balanced"]
-    project_report: dict[str, object] = {}
-    if project_config is not None and project_config.is_file():
-        project_report = check_project_target(load_project_target(project_config))
+    has_config = project_config is not None and project_config.is_file()
+    target = load_project_target(project_config) if has_config else {}
+    project_report = check_project_target(target) if has_config else {}
     project = dict(project_report.get("project", {}))
-    target = load_project_target(project_config) if project_config is not None and project_config.is_file() else {}
-    deployment_backend = deployment_backend_config(project_config) if project_config is not None and project_config.is_file() else {"mode": ""}
-    delivery_contract = delivery_contract_report(target) if target else delivery_contract_report({})
+    deployment_backend = deployment_backend_from_target(target) if has_config else {"mode": ""}
+    delivery_contract = project_report["delivery_contract"] if has_config else delivery_contract_report({})
     directory_base = _project_directory_base(dict(target.get("repos", {})), project_base)
     return {
         "workspace": str(workspace),
