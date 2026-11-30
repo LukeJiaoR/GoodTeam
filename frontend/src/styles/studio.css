@@ -216,7 +216,6 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace:not(.team-workspace--composing) .conversation-entry-context { min-height: 1.5rem; max-height: 8rem; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-actor-list { padding: 10px 14px 14px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-actor-list > li { background: var(--product-bg); border: 0; border-radius: 18px; padding: 12px; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-outcome-list > li { background: var(--product-bg); border: 0; border-radius: 15px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-pane--outcomes .team-pane__header { padding: 16px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-pane__eyebrow { font-size: var(--studio-text-small); }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-pane--outcomes[hidden] { display: none; }

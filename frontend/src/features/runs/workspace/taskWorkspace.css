@@ -132,15 +132,7 @@
 .work-workspace-shell[data-workspace] .team-execution-disclosure[open] .team-execution-heading__status > svg { transform: rotate(90deg); }
 .work-workspace-shell[data-workspace] .team-actor-list { overflow: visible; padding: .7rem; gap: .5rem; }
 .work-workspace-shell[data-workspace] .team-actor-list li { padding: .65rem; border: 1px solid var(--work-border); border-radius: 10px; box-shadow: none; }
-.work-workspace-shell[data-workspace] .team-actor-list__copy strong { font-size: 13px; }
 .work-workspace-shell[data-workspace] .team-manager-controls { margin: 0; padding: .35rem .85rem .55rem; }
-.work-workspace-shell[data-workspace] .team-outcome-list { padding: .75rem; gap: .5rem; }
-.work-workspace-shell[data-workspace] .team-outcome-list > li { border: 1px solid var(--work-border); border-radius: 10px; box-shadow: none; }
-.work-workspace-shell[data-workspace] .team-outcome-card__toggle { padding: .75rem; }
-.work-workspace-shell[data-workspace] .team-outcome-card__heading { gap: .5rem; }
-.work-workspace-shell[data-workspace] .team-outcome-card__index { width: 1.6rem; height: 1.6rem; border: 1px solid var(--work-border); font-size: 12px; }
-.work-workspace-shell[data-workspace] .team-outcome-list__title strong { font-size: 13px; }
-.work-workspace-shell[data-workspace] .team-outcome-card__owner { margin-top: .5rem; }
 .work-workspace-shell[data-workspace] .product-button { border-radius: 10px; }
 .work-workspace-shell[data-workspace] .product-button--secondary { border-color: var(--work-border); box-shadow: none; }
 .work-workspace-shell[data-workspace] .team-workspace.team-workspace--composing { grid-template-areas: 'tasks center'; grid-template-columns: minmax(11rem, .72fr) minmax(22rem, 2.8fr); }
@@ -183,8 +175,6 @@
 .work-workspace-shell[data-workspace] .project-task-navigation { border-bottom: 1px solid var(--work-border); }
 
 .work-workspace-shell[data-workspace] .team-actor-list li { margin: 0; min-width: 0; }
-.work-workspace-shell[data-workspace] .team-actor-list__identity { flex-wrap: wrap; gap: .3rem; }
-.work-workspace-shell[data-workspace] .team-actor-list__summary { align-items: flex-start; }
 .work-workspace-shell[data-workspace] .team-pane--execution { overflow-wrap: anywhere; }
 .work-workspace-shell[data-workspace] .team-pane--outcomes > .team-pane__header { flex-wrap: wrap; }
 .work-workspace-shell[data-workspace] .team-pane--outcomes > .team-pane__header > div { min-width: 0; }

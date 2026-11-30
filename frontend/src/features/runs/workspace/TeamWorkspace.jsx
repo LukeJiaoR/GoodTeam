@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 接收项目对话、Worker 状态、交付记录与顶栏挂载点。
  * [OUTPUT]: 提供项目工作台、可折叠的执行与交付侧栏和任务详情入口。
- * [POS]: 组织工作台视图，将顶部工具区接入流式顶栏，并把 Worker 详情绑定到对应成员行。
+ * [POS]: 组织工作台视图。Worker 状态与历史交付共用侧栏切换入口，Worker 详情绑定到成员行。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import ProjectConversation from './ProjectConversation';
@@ -49,25 +49,32 @@ function executionStatusReason(actor, t) {
   return reason ? translated(t, `work.team.reasons.${reason}`, reason) : '';
 }
 
+function SidePaneHeader({ activeTab, workerCount, onSwitch, onClose, t, children }) {
+  const closeLabel = t('work.navigation.closePanel');
+  return <header className="team-pane__header">
+    {onSwitch ? <div className="team-right-panel-tabs" role="tablist">
+      {['execution', 'outcomes'].map(tab => {
+        const selected = tab === activeTab;
+        return <button key={tab} type="button" role="tab" aria-selected={selected}
+          className={selected ? 'team-right-panel-tab is-active' : 'team-right-panel-tab'}
+          onClick={selected ? undefined : onSwitch}>
+          {tab === 'execution'
+            ? <>{t('work.team.workerStatus')} {workerCount ? `(${workerCount})` : ''}</>
+            : t('work.team.historyDelivery')}
+        </button>;
+      })}
+    </div> : children}
+    {onClose ? <button type="button" className="team-panel-close" aria-label={closeLabel} title={closeLabel} onClick={onClose}><X size={15} /></button> : null}
+  </header>;
+}
+
 function ExecutionPane({ actors, onClose, onSwitchToOutcomes, reducedMotion, sectionProps, t }) {
   const [selectedId, setSelectedId] = useState('');
   const workerListId = useId();
   return <section className="team-pane team-pane--execution" aria-label={t('work.team.workerStatus')} {...sectionProps}>
-    <header className="team-pane__header">
-      {onSwitchToOutcomes ? (
-        <div className="team-right-panel-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected="true" className="team-right-panel-tab is-active">
-            {t('work.team.workerStatus')} {actors.length ? `(${actors.length})` : ''}
-          </button>
-          <button type="button" role="tab" aria-selected="false" className="team-right-panel-tab" onClick={onSwitchToOutcomes}>
-            {t('work.team.historyDelivery')}
-          </button>
-        </div>
-      ) : (
-        <div className="team-execution-heading"><strong id="team-execution-title">{t('work.team.workerStatus')}</strong><span className="team-pane__eyebrow">{t('work.team.workerCount', { count: actors.length })}</span></div>
-      )}
-      {onClose ? <button type="button" className="team-panel-close" aria-label={t('work.navigation.closePanel')} title={t('work.navigation.closePanel')} onClick={onClose}><X size={15} /></button> : null}
-    </header>
+    <SidePaneHeader activeTab="execution" workerCount={actors.length} onSwitch={onSwitchToOutcomes} onClose={onClose} t={t}>
+      <div className="team-execution-heading"><strong id="team-execution-title">{t('work.team.workerStatus')}</strong><span className="team-pane__eyebrow">{t('work.team.workerCount', { count: actors.length })}</span></div>
+    </SidePaneHeader>
     {actors.length ? <ol className="team-actor-list">{actors.map((actor, index) => {
       const role = translated(t, `work.plan.role.${actor.role}`, actor.role);
       const reason = executionStatusReason(actor, t);
@@ -113,24 +120,12 @@ function ExecutionPane({ actors, onClose, onSwitchToOutcomes, reducedMotion, sec
 function OutcomesPane({ navigation, onClose, onSwitchToExecution, actorsCount, historyContext, sectionProps, t }) {
   return (
     <section className="team-pane team-pane--outcomes" aria-label={t('work.team.outcomes')} {...sectionProps}>
-      <header className="team-pane__header">
-        {onSwitchToExecution ? (
-          <div className="team-right-panel-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected="false" className="team-right-panel-tab" onClick={onSwitchToExecution}>
-              {t('work.team.workerStatus')} {actorsCount ? `(${actorsCount})` : ''}
-            </button>
-            <button type="button" role="tab" aria-selected="true" className="team-right-panel-tab is-active">
-              {t('work.team.historyDelivery')}
-            </button>
-          </div>
-        ) : (
-          <div>
-            <h2 id="team-outcomes-title">{t('work.team.historyDelivery')}</h2>
-            <span className="team-pane__eyebrow">{t('work.team.resultsHelp')}</span>
-          </div>
-        )}
-        {onClose ? <button type="button" className="team-panel-close" aria-label={t('work.navigation.closePanel')} title={t('work.navigation.closePanel')} onClick={onClose}><X size={15} /></button> : null}
-      </header>
+      <SidePaneHeader activeTab="outcomes" workerCount={actorsCount} onSwitch={onSwitchToExecution} onClose={onClose} t={t}>
+        <div>
+          <h2 id="team-outcomes-title">{t('work.team.historyDelivery')}</h2>
+          <span className="team-pane__eyebrow">{t('work.team.resultsHelp')}</span>
+        </div>
+      </SidePaneHeader>
       <div className="team-outcomes-scroll">
       {navigation}
       {historyContext}
@@ -183,12 +178,17 @@ function TeamWorkspace({
     return () => observer.disconnect();
   }, []);
   const workspace = data.team_workspace;
+  const actors = (workspace.execution_actors || []).filter(actor => actor.role !== 'orchestrator');
   const mission = workspace.mission;
   const assistant = projectAssistant || workspace;
   const attention = workspace.attention_request;
   const evidenceContext = `${projectKey}:${mission?.run_id || mission?.id || ''}:${attention?.target_id || ''}`;
   const evidenceOpen = evidenceVisibility?.context === evidenceContext && evidenceVisibility.open;
   const evidenceHidden = !mobileWorkspace && (asideCollapsed || !evidenceOpen);
+  const showEvidence = (open) => {
+    setAsideCollapsed(false);
+    setEvidenceVisibility({ context: evidenceContext, open });
+  };
   const closeMobileDrawer = useCallback((restoreFocus = true) => {
     const activeTab = mobileTab;
     setMobileTab('manager');
@@ -254,10 +254,7 @@ function TeamWorkspace({
           aria-controls="team-panel-outcomes"
           aria-expanded={!evidenceHidden}
           data-active={!evidenceHidden ? 'true' : undefined}
-          onClick={() => {
-            setAsideCollapsed(false);
-            setEvidenceVisibility({ context: evidenceContext, open: evidenceHidden });
-          }}
+          onClick={() => showEvidence(evidenceHidden)}
         >
           {evidenceHidden ? <PanelRightOpen size={16} aria-hidden="true" /> : <PanelRightClose size={16} aria-hidden="true" />}
           {t(evidenceHidden ? 'product.studio.showEvidence' : 'product.studio.hideEvidence')}
@@ -270,10 +267,7 @@ function TeamWorkspace({
             aria-expanded={false}
             aria-label={t('work.team.workerStatus')}
             title={t('work.team.workerStatus')}
-            onClick={() => {
-              setAsideCollapsed(false);
-              setEvidenceVisibility({ context: evidenceContext, open: false });
-            }}
+            onClick={() => showEvidence(false)}
           >
             <PanelRightOpen size={16} aria-hidden="true" />
             <span>{t('work.team.workerStatus')}</span>
@@ -332,8 +326,14 @@ function TeamWorkspace({
         <div className="team-workspace-center">
         <ProjectConversation
           canManageTasks={true}
-          taskManagementOpen={navigationInSidebar ? taskManagementOpen : mobileWorkspace ? taskManagementOpen : !evidenceHidden}
-          onManageTasks={() => { if (navigationInSidebar) { onManageTasks?.(); return; } setAsideCollapsed(false); setEvidenceVisibility({ context: evidenceContext, open: true }); if (mobileWorkspace) { setMobileTab('outcomes'); onManageTasks?.(); } }}
+          taskManagementOpen={navigationInSidebar || mobileWorkspace ? taskManagementOpen : !evidenceHidden}
+          onManageTasks={() => {
+            if (!navigationInSidebar) {
+              showEvidence(true);
+              if (mobileWorkspace) setMobileTab('outcomes');
+            }
+            if (navigationInSidebar || mobileWorkspace) onManageTasks?.();
+          }}
           onConfigureRuntime={onConfigureRuntime}
           acceptedMessage={conversationDelivery && conversationDelivery.projectKey === projectKey && !conversationDelivery.intentId
             && (conversationDelivery.contextKey || '').startsWith('message:')
@@ -379,16 +379,16 @@ function TeamWorkspace({
         ) : null}
         <ExecutionPane
           onClose={() => (mobileWorkspace ? closeMobileDrawer() : setAsideCollapsed(true))}
-          onSwitchToOutcomes={!mobileWorkspace ? () => { setAsideCollapsed(false); setEvidenceVisibility({ context: evidenceContext, open: true }); } : undefined}
-          actors={(workspace.execution_actors || []).filter((actor) => actor.role !== 'orchestrator')}
+          onSwitchToOutcomes={!mobileWorkspace ? () => showEvidence(true) : undefined}
+          actors={actors}
           reducedMotion={reducedMotion}
           sectionProps={sectionProps('execution')}
           t={t}
         />
         <OutcomesPane
           onClose={() => { setEvidenceVisibility({ context: evidenceContext, open: false }); if (mobileWorkspace) closeMobileDrawer(); }}
-          onSwitchToExecution={!mobileWorkspace ? () => { setAsideCollapsed(false); setEvidenceVisibility({ context: evidenceContext, open: false }); } : undefined}
-          actorsCount={(workspace.execution_actors || []).filter((actor) => actor.role !== 'orchestrator').length}
+          onSwitchToExecution={!mobileWorkspace ? () => showEvidence(false) : undefined}
+          actorsCount={actors.length}
           navigation={taskNavigation}
           historyContext={historyContext}
           sectionProps={sectionProps('outcomes')}

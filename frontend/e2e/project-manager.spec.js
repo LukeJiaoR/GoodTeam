@@ -112,6 +112,11 @@ test('the workbench keeps worker detail next to its owner at desktop and phone w
   await composer.fill('');
   await outcomesToggle.click();
   await expect(page.locator('#team-panel-outcomes')).toBeHidden();
+  await page.locator('#team-panel-execution').getByRole('tab', { name: 'History & delivery', selected: false }).click();
+  const outcomes = page.locator('#team-panel-outcomes');
+  await expect(outcomes.getByRole('tab', { name: 'History & delivery', selected: true })).toBeVisible();
+  await outcomes.getByRole('tab', { name: 'Worker status (2)', selected: false }).click();
+  await expect(outcomes).toBeHidden();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#team-tab-execution').focus();
