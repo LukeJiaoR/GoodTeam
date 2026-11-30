@@ -22,6 +22,8 @@ saveAssistantRuntime.js: 保存任务助手配置并汇报连接验证结果。
 team.css: 定义角色配置、Worker 管理和共享对话框样式。
 teamModel.js: 将 Team API 快照投影为名册、Skill 绑定与编辑命令。
 useAgentCatalog.js: 按当前执行器加载模型目录，在页面内复用响应。
+useSkillLibrary.js: 供 Skill 库和角色绑定读取、刷新和丢弃过期响应。
+useSkillLibrary.test.jsx: 验证刷新失败后保留旧列表，切换来源后忽略旧响应。
 useTeamDialog.js: 维护对话框的键盘操作与焦点。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md
