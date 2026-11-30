@@ -22,8 +22,10 @@ import shutil
 from pathlib import Path
 import threading
 from typing import Any
+from uuid import uuid4
 
 from goodteam_os.codex_app_server import CodexAppServer, CodexAppServerRejected
+from goodteam_os.codex_permissions import read_only_config
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 
 
@@ -565,7 +567,9 @@ class ManagerAppServer:
                                 client, thread_id = self._open_codebuddy(command[0], public, instructions, tools, resume, timeout)
                             else:
                                 client = self.client
-                                params = {"cwd": str(self.root), "sandbox": "read-only", "approvalPolicy": "never",
+                                permission_config = read_only_config(uuid4().hex)
+                                params = {"cwd": str(self.root), "permissions": permission_config["default_permissions"],
+                                          "config": permission_config, "approvalPolicy": "never",
                                           "developerInstructions": instructions}
                                 if public["model"]:
                                     params["model"] = public["model"]
@@ -637,7 +641,7 @@ class ManagerAppServer:
                         "turn_id": turn.turn_id, "logical_id": logical_id, "status": "completed",
                         "model": public["model"], "reasoning_depth": public["reasoning_depth"],
                         "execution_policy": "read_only",
-                        "runtime_sandbox_mode": "mcp-only" if turn.adapter == "codebuddy-acp" else "read-only",
+                        "runtime_sandbox_mode": "mcp-and-web-fetch" if turn.adapter == "codebuddy-acp" else "read-only",
                         "runtime_approval_policy": "never", "runtime_unsafe_mode": False,
                         "runtime_policy_warning": False,
                     }}

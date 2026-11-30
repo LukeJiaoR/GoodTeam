@@ -101,9 +101,8 @@ def _check_container(info, *, spec, stage, seccomp_bytes):
             or host.get("PidMode", "") or host.get("IpcMode") != "private"
             or host.get("Devices") or host.get("DeviceRequests") or host.get("PortBindings")
             or host.get("PublishAllPorts")
-            or host.get("Dns") != ["127.0.0.1"] or host.get("DnsSearch") != ["."]
             or host.get("ExtraHosts") != [urlsplit(spec.provider_url).hostname + ":" + spec.provider_ipv4]
-            or host.get("Sysctls") != {"net.ipv6.conf.all.disable_ipv6": "1"}
+            or host.get("Sysctls")
             or host.get("LogConfig") != {"Type": "none", "Config": {}}
             or host.get("RestartPolicy", {}).get("Name") != "no"
             or host.get("UsernsMode", "") or host.get("VolumesFrom") or host.get("Links")
@@ -161,22 +160,20 @@ class CodexContainer:
                 or any(e.split("=", 1)[0] not in {"PATH", "LANG", "LC_ALL"}
                        for e in image.get("Config", {}).get("Env") or ())):
             raise SkillError("codex_image_mismatch", "The exact image must be Linux ARM64 with no implicit volume mounts.")
-        if (network.get("Id") != spec.network_id or network.get("Internal") is not True
-                or network.get("Driver") != "bridge" or network.get("EnableIPv6") is not False):
-            raise SkillError("codex_network_unverified", "The admitted provider route needs a dedicated internal IPv4 bridge.")
+        if (network.get("Id") != spec.network_id or network.get("Driver") != "bridge"
+                or not isinstance(network.get("Internal"), bool)):
+            raise SkillError("codex_network_unverified", "The admitted provider bridge identity changed.")
         peers = network.get("Containers", {})
-        if (not isinstance(peers, dict) or set(peers) != {spec.provider_container_id}
-                or not isinstance(peers.get(spec.provider_container_id), dict)
+        if (not isinstance(peers, dict) or not isinstance(peers.get(spec.provider_container_id), dict)
                 or peers[spec.provider_container_id].get("IPv4Address", "").split("/")[0] != spec.provider_ipv4):
-            raise SkillError("codex_network_unverified", "The dedicated bridge must contain only the admitted provider endpoint.")
+            raise SkillError("codex_network_unverified", "The admitted provider endpoint is missing from its bridge.")
         name = record["name"]
         command = ["create", "--name", name, "--label", OWNER_LABEL + "=" + context_id,
             "--platform", PLATFORM, "--pull", "never", "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges=true", "--security-opt", "seccomp=" + str(seccomp),
             "--user", "65534:65534", "--pids-limit", "64", "--memory", "768m", "--memory-swap", "768m", "--cpus", "1",
-            "--dns", "127.0.0.1", "--dns-search", ".",
             "--add-host", urlsplit(spec.provider_url).hostname + ":" + spec.provider_ipv4,
-            "--sysctl", "net.ipv6.conf.all.disable_ipv6=1", "--no-healthcheck", "--log-driver", "none", "--restart", "no",
+            "--no-healthcheck", "--log-driver", "none", "--restart", "no",
             "--network", spec.network_id, "--ipc", "private", "--workdir", WORKDIR,
             "--mount", "type=bind,src=" + str(stage) + ",dst=" + WORKDIR + ",readonly,bind-propagation=rprivate",
             "--interactive", "--entrypoint", "/usr/bin/env"]
@@ -202,6 +199,9 @@ class CodexContainer:
             if (actual.get("State", {}).get("Running") is not False
                     or actual.get("State", {}).get("Pid") != 0):
                 raise SkillError("review_termination_unknown", "The created Reviewer was already started outside its parent.")
+            if network["Internal"]:
+                # Existing provider routes can live on an internal-only bridge.
+                engine.call(control, "network", "connect", "bridge", container_id)
             with directory(control) as fd:
                 # Reject policy-file replacement during daemon operations.
                 if regular_file(fd, "seccomp.json", maximum=1024 * 1024)[0] != seccomp_bytes:

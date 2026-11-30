@@ -7,13 +7,17 @@ Both providers are offline protocol fixtures, proving routing, not model quality
 """
 import json
 import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
+from threading import Thread
 import time
 
 import pytest
 
 from goodteam_os.project_import import import_project
+from goodteam_os.project_terminal import run_terminal, terminal_available
 from goodteam_os.project_iteration_execution import iteration_batch_report
 from goodteam_os.project_registry import ProjectRegistry
 from goodteam_os.task_assistant import TaskAssistantService
@@ -22,6 +26,26 @@ from goodteam_os.tasks import LocalTaskStore
 from goodteam_os.team_control_plane import ensure_team_state, execute_team_commands, resolve_worker_from_state
 from goodteam_os.workers import WorkerJobStore
 from test_dispatch_isolation import repository
+
+
+@pytest.mark.skipif(not terminal_available(), reason="Requires the native macOS project terminal")
+def test_read_only_terminal_fetches_http_without_project_write_access(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    (tmp_path / "reference.txt").write_text("public reference")
+    handler = partial(SimpleHTTPRequestHandler, directory=tmp_path)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        serving = Thread(target=server.serve_forever)
+        serving.start()
+        try:
+            cmd = (f"curl -qfsS --max-time 5 http://localhost:{server.server_port}/reference.txt"
+                   " && ! touch refused")
+            result = run_terminal(project, {"command": cmd}, writable=False, check_current=lambda: None)
+        finally:
+            server.shutdown()
+            serving.join()
+    assert result["exit_code"] == 0 and result["stdout"] == "public reference", result
+    assert not (project / "refused").exists()
 
 
 MANAGER_PROTOCOL = r'''
@@ -150,7 +174,7 @@ if "--acp" not in sys.argv:
         raise SystemExit
     sys.stdin.read()
     from pathlib import Path
-    assert sys.argv[sys.argv.index("--tools") + 1] == "Read,Glob,Grep"
+    assert sys.argv[sys.argv.index("--tools") + 1] == "Read,Glob,Grep,WebFetch"
     server = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["goodteam"]
     with subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as peer:
@@ -164,7 +188,8 @@ if "--acp" not in sys.argv:
                         "result": "Observed terminal output in the isolated read-only workspace."}]))
     raise SystemExit
 
-assert sys.argv[sys.argv.index("--tools") + 1] == ""
+assert sys.argv[sys.argv.index("--tools") + 1] == "WebFetch"
+assert json.loads(sys.argv[sys.argv.index("--settings") + 1])["permissions"]["allow"] == ["WebFetch"]
 for line in sys.stdin:
     request = json.loads(line)
     method, params = request["method"], request["params"]
@@ -355,7 +380,10 @@ else:
     assert 'Identify the greeting and remaining uncertainty.' in prompt
 assert sys.argv[sys.argv.index('--model') + 1] == 'research-role-fixture'
 assert Path('README.md').read_text() == 'Hello from the project. The intended audience is not specified.\\n'
-assert sys.argv[sys.argv.index('--sandbox') + 1] == 'read-only'
+assert 'sandbox_mode="read-only"' in sys.argv
+profile = next(arg.split('"')[1] for arg in sys.argv if arg.startswith('default_permissions='))
+assert f'permissions.{profile}.extends=":read-only"' in sys.argv
+assert f'permissions.{profile}.network.enabled=true' in sys.argv
 assert not Path('.git').exists() and not Path('.env').exists()
 assert '"source_git_state": "non_git"' in prompt
 print(json.dumps({'type': 'item.completed', 'item': {'id': 'progress', 'type': 'agent_message',

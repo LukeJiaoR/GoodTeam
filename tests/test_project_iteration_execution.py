@@ -199,7 +199,7 @@ if "--version" in sys.argv:
 assert "--model" not in sys.argv
 assert sys.argv[sys.argv.index("--output-format") + 1] == "json"
 assert sys.argv[sys.argv.index("--permission-mode") + 1] == "dontAsk"
-assert sys.argv[sys.argv.index("--tools") + 1] == "Read,Glob,Grep,Edit,Write"
+assert sys.argv[sys.argv.index("--tools") + 1] == "Read,Glob,Grep,WebFetch,Edit,Write"
 assert Path(os.environ["CODEBUDDY_CONFIG_DIR"]).parent != Path.cwd()
 assert "OPENAI_API_KEY" not in os.environ
 assert not Path("node_modules").exists()

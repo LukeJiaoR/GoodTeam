@@ -6,11 +6,13 @@ pinned Provider reference/revision, model, request count and timeout. Missing
 policy grants nothing. The policy is validated in the original task ledger,
 project batch track adapter, immutable Worker request and existing JobWebSearch.
 Changing a read-only search task to an unsupported Role is rejected, without
-changing the saved task. No default network, provider or billing authority added.
+changing the saved task. Hosted search uses the provider and request limit specified by that policy.
 
-The read-only tool contract adds goodteam_web_search only when the original job
-carries that explicit policy. The extension requires all five original tools and
-permits only that one optional tool; its exact registry and active set are
+New read-only Pi sessions can fetch a supplied HTTP or HTTPS URL with
+`goodteam_read_url`. It returns the final URL, status and up to 64 KiB of text.
+Restored sessions keep their recorded tools. The hosted `goodteam_web_search`
+tool is available when the original job carries its search allowance.
+The exact registry and active set are
 witnessed before prompts. Manager and strict contracts do not acquire Search.
 Original policy/identity/method availability checks, per-job budget, unknown
 request states, same-query cached evidence, Stop and revocation remain owned by
@@ -19,8 +21,8 @@ revocation or Stop prevents new consumption. Search query input is not implicitl
 filled with private task Context. Source/result attribution stays on the same job.
 Runtime environment composition now retains the tool-policy nonce together with
 Search and Skill channel credentials. Restores still require the exact saved
-tool contract and fresh startup witness. No shell/file writer/session-switch or
-other read-only capability is added. This remains tool-level restriction, not
+tool contract and fresh startup witness. File writers and session switching stay
+outside this tool contract. This remains tool-level restriction, not
 OS confinement, network sandboxing or confidential-path isolation.
 
 Evidence:

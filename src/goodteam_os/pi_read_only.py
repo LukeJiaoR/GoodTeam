@@ -14,19 +14,25 @@ class PiReadOnlyPolicyError(RuntimeError):
 
 
 class PiReadOnlyTools:
-    version = 'pi-read-only-tools.v1'
+    version = 'pi-read-only-tools.v2'
+    legacy_version = 'pi-read-only-tools.v1'
     # No shell, file writers, codemode, tool discovery, MCP or arbitrary extension.
     read_tools = ('read', 'grep', 'find', 'ls')
     rpc_commands = frozenset({'get_state', 'get_messages', 'get_session_stats',
         'get_last_assistant_text', 'get_available_models', 'get_commands',
         'prompt', 'steer', 'follow_up', 'abort', 'clear_queue', 'get_entries', 'set_thinking_level'})
 
-    def __init__(self, *, methods: bool, authorized_search: bool = False):
+    def __init__(self, *, methods: bool, authorized_search: bool = False, legacy: bool = False):
         if methods is not True or type(authorized_search) is not bool:
             raise PiReadOnlyPolicyError('Read-only methods require bound Skills and an explicit search capability choice.')
-        self.tools = tuple(sorted((*self.read_tools,
-            *(('goodteam_skill_resource',) if methods else ()),
-            *(('goodteam_web_search',) if authorized_search else ()))))
+        tools = [*self.read_tools, 'goodteam_skill_resource']
+        if legacy:
+            self.version = self.legacy_version
+        else:
+            tools.append('goodteam_read_url')
+        if authorized_search:
+            tools.append('goodteam_web_search')
+        self.tools = tuple(sorted(tools))
         self._lock = threading.Lock()
         self.begin_start()
 
@@ -47,7 +53,7 @@ class PiReadOnlyTools:
         # Fixed nonempty strings override independent SYSTEM/APPEND_SYSTEM lookup.
         return ['--tools', ','.join(self.tools), '--no-mcp', '--no-extensions',
                 '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-themes',
-                '--no-approve', '--offline', '--system-prompt',
+                '--no-approve', '--system-prompt',
                 'Perform the bounded task using only the supplied task context and available tools.',
                 '--append-system-prompt', 'This invocation uses an explicit host-supplied method input.']
 

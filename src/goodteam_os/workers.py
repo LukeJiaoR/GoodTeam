@@ -25,6 +25,7 @@ from typing import Any, TYPE_CHECKING
 from uuid import uuid4
 
 from goodteam_os import codebuddy_worker
+from goodteam_os.codex_permissions import WORKSPACE_WRITE_ARGS, read_only_args
 from goodteam_os.skills.pi_methods import (
     METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, READONLY_CODEX_METHODS, RoleMethodInput,
 )
@@ -389,7 +390,6 @@ def _codex_build_command(binary: str, model: str, project_root: Path, result_pat
         "--skip-git-repo-check",
         "--cd",
         str(project_root),
-        "--sandbox", "workspace-write",
         "-c", 'approval_policy="never"',
         "--output-last-message",
         str(result_path),
@@ -577,6 +577,17 @@ def _command_with_execution_policy(
     adapter: str,
     execution_policy: str,
 ) -> list[str]:
+    if adapter == "codex":
+        mode = os.environ.get("GOODTEAM_CODEX_SANDBOX_MODE") or "workspace-write"
+        if mode not in {"workspace-write", "read-only"}:
+            raise ValueError("GOODTEAM_CODEX_SANDBOX_MODE must be workspace-write or read-only.")
+        read_only = execution_policy == "read_only"
+        arguments = list(read_only_args(uuid4().hex) if read_only or mode == "read-only" else WORKSPACE_WRITE_ARGS)
+        if read_only:
+            arguments.extend(("--ignore-user-config", "--ignore-rules", "--ephemeral"))
+        command = [value for value in command if value != "--dangerously-bypass-approvals-and-sandbox"]
+        index = command.index("-")
+        return [*command[:index], *arguments, *command[index:]]
     if execution_policy != "read_only":
         return list(command)
     normalized_adapter = {
@@ -587,19 +598,11 @@ def _command_with_execution_policy(
         value for value in command
         if value not in {"--dangerously-bypass-approvals-and-sandbox", "--dangerously-skip-permissions"}
     ]
-    if normalized_adapter == "codex":
-        if "--sandbox" in updated:
-            index = updated.index("--sandbox")
-            del updated[index:index + 2]
-        arguments = ["--sandbox", "read-only", "--ignore-user-config", "--ignore-rules", "--ephemeral"]
-        if "-" in updated:
-            prompt_index = updated.index("-")
-            return [*updated[:prompt_index], *arguments, *updated[prompt_index:]]
-        return [*updated, *arguments]
     if normalized_adapter == "claude":
-        return [*updated, "--safe-mode", "--tools", ""]
+        return [*updated, "--safe-mode", "--tools", "WebFetch", "--allowedTools", "WebFetch"]
     if normalized_adapter == "agy":
-        return [*updated, "--mode", "plan", "--sandbox", "--disable-slash-commands"]
+        return [*updated, "--mode", "plan", "--sandbox", "--disable-slash-commands",
+                "--settings", '{"permissions":{"allow":["read_url(*)"]}}']
     if normalized_adapter == "gemini":
         try:
             approval_index = updated.index("--approval-mode")
@@ -2674,17 +2677,6 @@ class WorkerJobStore:
                     catalog_path = str((source_home / catalog).resolve())
                     index = command.index("-")
                     command[index:index] = ["-c", f"model_catalog_json={json.dumps(catalog_path)}"]
-        sandbox_mode = os.environ.get("GOODTEAM_CODEX_SANDBOX_MODE", "")
-        if adapter == "codex" and sandbox_mode:
-            if sandbox_mode not in {"workspace-write", "read-only"}:
-                raise ValueError("GOODTEAM_CODEX_SANDBOX_MODE must be workspace-write or read-only.")
-            if str(job.get("execution_policy", "standard")) != "read_only":
-                command = [value for value in command if value != "--dangerously-bypass-approvals-and-sandbox"]
-                if "--sandbox" in command:
-                    index = command.index("--sandbox")
-                    del command[index:index + 2]
-                prompt_index = command.index("-")
-                command[prompt_index:prompt_index] = ["--sandbox", sandbox_mode, "-c", 'approval_policy="never"']
         runtime_evidence = {
             **({"provider_connection": {key: connection[key] for key in
                 ("id", "revision", "name", "protocol", "base_url")}} if connection else {}),
@@ -3593,7 +3585,7 @@ def _runtime_policy_evidence(command: list[str]) -> dict[str, Any]:
             unsafe=True,
             warning_reason="runtime_policy_unsafe",
         )
-    if _has_flag_value(values, "--sandbox", "read-only"):
+    if _has_flag_value(values, "--sandbox", "read-only") or 'sandbox_mode="read-only"' in values:
         return _runtime_policy(
             sandbox_mode="read-only",
             approval_policy="non-interactive",
@@ -3603,6 +3595,13 @@ def _runtime_policy_evidence(command: list[str]) -> dict[str, Any]:
     if _has_flag_value(values, "--sandbox", "workspace-write"):
         return _runtime_policy(
             sandbox_mode="workspace-write",
+            approval_policy="non-interactive",
+            unsafe=False,
+            warning_reason="",
+        )
+    if "--safe-mode" in values and _has_flag_value(values, "--tools", "webfetch"):
+        return _runtime_policy(
+            sandbox_mode="web-fetch-only",
             approval_policy="non-interactive",
             unsafe=False,
             warning_reason="",
