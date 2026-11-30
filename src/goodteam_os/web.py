@@ -2809,33 +2809,15 @@ CONTEXT_URL_TIMEOUT_SECONDS = 5
 
 
 def context_estimate_for_request(workspace: Path, request: dict[str, object]) -> dict[str, object]:
-    project_key = str(request.get("project", "") or request.get("project_key", "")).strip()
-    if not project_key:
-        raise ValueError("project_key is required")
-    project_config, project_root = _context_project_paths(workspace, project_key)
-    declared_sources = _normalize_context_sources(request.get("sources", []))
-    if declared_sources:
-        _persist_context_sources(project_config, declared_sources)
-        sources = _context_source_packets(project_root, declared_sources)
-        estimate = project_context.estimate_context_tokens(sources)
-        needs_generation = project_context.read_context_entry(project_root) is None
-    else:
-        result = project_context.load_or_generate_context(
-            project_config=project_config,
-            root=project_root,
-            generate=False,
-        )
-        estimate = result.get("estimate") or {"bytes": 0, "est_tokens": 0, "source_count": 0}
-        needs_generation = bool(result.get("needs_generation", result.get("entry") is None))
-    return {
-        "estimate": estimate,
-        "needs_generation": needs_generation,
-        "recommended_model": os.getenv("GOODTEAM_CONTEXT_MODEL", "gpt-5.4-mini"),
-    }
+    return _context_for_request(workspace, request, generate=False)
 
 
 def context_generate_for_request(workspace: Path, request: dict[str, object]) -> dict[str, object]:
-    if request.get("confirm") is not True:
+    return _context_for_request(workspace, request, generate=True)
+
+
+def _context_for_request(workspace: Path, request: dict[str, object], *, generate: bool) -> dict[str, object]:
+    if generate and request.get("confirm") is not True:
         raise ValueError("confirmation required")
     project_key = str(request.get("project", "") or request.get("project_key", "")).strip()
     if not project_key:
@@ -2846,28 +2828,34 @@ def context_generate_for_request(workspace: Path, request: dict[str, object]) ->
         _persist_context_sources(project_config, declared_sources)
         sources = _context_source_packets(project_root, declared_sources)
         estimate = project_context.estimate_context_tokens(sources)
-        generated = project_context.generate_context_entry(
-            sources=sources,
-            root=project_root,
+        if generate:
+            generated = project_context.generate_context_entry(sources=sources, root=project_root)
+            return {
+                "generated": True,
+                "understanding_path": generated["understanding_path"],
+                "index_path": generated["index_path"],
+                "estimate": estimate,
+            }
+        needs_generation = project_context.read_context_entry(project_root) is None
+    else:
+        result = project_context.load_or_generate_context(
+            project_config=project_config, root=project_root, generate=generate,
         )
-        return {
-            "generated": True,
-            "understanding_path": generated["understanding_path"],
-            "index_path": generated["index_path"],
-            "estimate": estimate,
-        }
-    result = project_context.load_or_generate_context(
-        project_config=project_config,
-        root=project_root,
-        generate=True,
-    )
-    entry = result.get("entry") or {}
+        estimate = result.get("estimate") or {"bytes": 0, "est_tokens": 0, "source_count": 0}
+        if generate:
+            entry = result.get("entry") or {}
+            return {
+                "generated": True,
+                "understanding_path": str(project_root / project_context.CONTEXT_DIR_NAME / project_context.UNDERSTANDING_FILE),
+                "index_path": str(project_root / project_context.CONTEXT_DIR_NAME / project_context.INDEX_FILE),
+                "estimate": estimate,
+                "source": entry.get("source", "generated") if isinstance(entry, dict) else "generated",
+            }
+        needs_generation = bool(result.get("needs_generation", result.get("entry") is None))
     return {
-        "generated": True,
-        "understanding_path": str(project_root / project_context.CONTEXT_DIR_NAME / project_context.UNDERSTANDING_FILE),
-        "index_path": str(project_root / project_context.CONTEXT_DIR_NAME / project_context.INDEX_FILE),
-        "estimate": result.get("estimate") or {"bytes": 0, "est_tokens": 0, "source_count": 0},
-        "source": entry.get("source", "generated") if isinstance(entry, dict) else "generated",
+        "estimate": estimate,
+        "needs_generation": needs_generation,
+        "recommended_model": os.getenv("GOODTEAM_CONTEXT_MODEL", "gpt-5.4-mini"),
     }
 
 
