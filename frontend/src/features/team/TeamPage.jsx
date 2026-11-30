@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 项目团队快照、运行配置目录与团队命令 API。
  * [OUTPUT]: 按职责显示角色配置，提供独立的 Worker 管理入口。
- * [POS]: 连接角色、任务助手和 Worker 的配置对话框，共用 Worker 创建/编辑入口，保持各操作的命令对象和理由。
+ * [POS]: 连接角色、任务助手和 Worker 的配置对话框，按项目保留编辑状态和历史读取。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import useAgentCatalog from './useAgentCatalog';
@@ -14,6 +14,7 @@ import ProductError from '../../components/ui/ProductError';
 import PageHeading from '../../components/ui/PageHeading';
 import StatusBadge from '../../components/ui/StatusBadge';
 import useProjectState from '../runs/useProjectState';
+import useApiSnapshot from '../../hooks/useApiSnapshot';
 import { settingsApi } from '../settings/settingsApi';
 import './team.css';
 import BatchWorkerDialog from './BatchWorkerDialog';
@@ -90,7 +91,9 @@ function WorkerRosterRole({ role, saving, openDialog, runCommands, t }) {
   );
 }
 
-function HistoryPanel({ onClose, events, t }) {
+function HistoryPanel({ api, projectKey, onClose, t }) {
+  const readEvents = useCallback((key, signal) => api.getTeamEvents(key, { signal }), [api]);
+  const { data, loading, error, refresh } = useApiSnapshot(projectKey, readEvents);
   const actorLabels = {
     user: t('team.actor.user'),
     manager: t('team.actor.manager'),
@@ -105,20 +108,22 @@ function HistoryPanel({ onClose, events, t }) {
   };
   const decisions = useMemo(() => {
     const grouped = new Map();
-    for (const event of events || []) {
+    for (const event of Array.isArray(data?.events) ? data.events : []) {
       const key = event.decision_id || event.id;
       if (!grouped.has(key)) grouped.set(key, []);
       grouped.get(key).push(event);
     }
     return [...grouped.values()];
-  }, [events]);
+  }, [data]);
 
   return (
     <TeamDialogFrame className="team-dialog team-history" onClose={onClose}
       title={t('team.history.title')} eyebrow={t('team.history.eyebrow')} description={t('team.history.description')}
       closeLabel={t('team.history.close')}>
       <div className="team-history__list">
-        {decisions.length === 0 ? <p className="team-history__empty">{t('team.history.empty')}</p> : null}
+        {loading ? <p role="status">{t('product.states.loading')}</p> : null}
+        {error ? <ProductError error={error} onRetry={refresh} t={t} /> : null}
+        {!loading && !error && decisions.length === 0 ? <p className="team-history__empty">{t('team.history.empty')}</p> : null}
         {decisions.map((group) => (
           <article className="team-history__decision" key={group[0].decision_id || group[0].id}>
             <header>
@@ -150,6 +155,10 @@ function HistoryPanel({ onClose, events, t }) {
 
 export default function TeamPage({ api = settingsApi }) {
   const { projectKey = '' } = useParams();
+  return <ProjectTeam key={projectKey} api={api} projectKey={projectKey} />;
+}
+
+function ProjectTeam({ api, projectKey }) {
   const { t } = useOutletContext();
   const { data, error, refresh, status } = useProjectState(projectKey, { api: { getProjectState: api.getProjectSettings }, poll: true });
   const { agents, error: loadError, failedProvider, loadCatalog } = useAgentCatalog(api);
@@ -158,7 +167,6 @@ export default function TeamPage({ api = settingsApi }) {
   const [savedNotice, setSavedNotice] = useState(false);
   const [dialog, setDialog] = useState(null);
   const [manageWorkers, setManageWorkers] = useState(false);
-  const [events, setEvents] = useState([]);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -213,16 +221,6 @@ export default function TeamPage({ api = settingsApi }) {
     }
   };
 
-  const openHistory = async () => {
-    setMutationError(null);
-    try {
-      const payload = await api.getTeamEvents(projectKey);
-      setEvents(Array.isArray(payload?.events) ? payload.events : []);
-      setDialog({ type: 'history' });
-    } catch (caught) {
-      setMutationError(caught);
-    }
-  };
   const closeDialog = useCallback(() => {
     if (commandPending.current || saving) return;
     setDialog(null);
@@ -284,7 +282,7 @@ export default function TeamPage({ api = settingsApi }) {
               </button>
             ) : (
               <>
-                <button type="button" className="product-button product-button--secondary team-configure-button" onClick={openHistory}>
+                <button type="button" className="product-button product-button--secondary team-configure-button" onClick={() => openDialog({ type: 'history' })}>
                   <History aria-hidden="true" size={16} />
                   {t('team.history.button')}
                 </button>
@@ -420,7 +418,7 @@ export default function TeamPage({ api = settingsApi }) {
           />
         );
       })() : null}
-      {dialog?.type === 'history' ? <HistoryPanel events={events} onClose={closeDialog} t={t} /> : null}
+      {dialog?.type === 'history' ? <HistoryPanel api={api} projectKey={projectKey} onClose={closeDialog} t={t} /> : null}
       {dialog?.type === 'batch' ? (
         <BatchWorkerDialog
           {...runtimeProps}
@@ -446,7 +444,6 @@ export default function TeamPage({ api = settingsApi }) {
       ) : null}
       {dialog?.type === 'manager' ? (
         <WorkerDialog
-          key={projectKey}
           {...runtimeProps}
           manager
           managerRuntime={team.manager}
