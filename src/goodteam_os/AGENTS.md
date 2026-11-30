@@ -19,7 +19,6 @@ assistant_queue.py: 保存待确认任务，按原建议版本生成队列标识
 assistant_requests.py: 会话请求接收、停止与中断恢复。
 assistant_runtime.py: Manager 运行时快照、状态与安全失败信息。
 assistant_workspace.py: 投影项目会话、草稿、队列与 Manager 活动。
-attempt_memory.py: Bounded, read-only ordinary Worker memory observations for one exact attempt.
 cli.py: 启动服务、接收 Issue、管理批次质量并读取历史执行。
 codebuddy_manager.py: 从独立 ACP 会话读取 CodeBuddy 模型与档位。Manager 会话使用该轮 MCP 工具及受限终端。
 codebuddy_worker.py: 在隔离工作区提供 CodeBuddy 文件工具和受限终端，读取 CLI 最终结果。
