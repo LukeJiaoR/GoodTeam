@@ -595,60 +595,12 @@
   padding: clamp(2rem, 5vw, 4.25rem) 0 4rem;
 }
 
-.product-shell .product-page-header {
-  display: flex;
-  gap: 1.5rem;
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: clamp(1.75rem, 4vw, 3rem);
-  padding-bottom: 1.25rem;
-  border-bottom: 1px solid var(--product-border);
-}
-
-.product-shell .product-page-header h1 {
-  margin: 0;
-  font-size: clamp(2rem, 4vw, 3.5rem);
-  font-weight: 660;
-  letter-spacing: -0.052em;
-  line-height: 1;
-}
-
-.product-shell .product-page-header p:not(.product-eyebrow) {
-  max-width: 62ch;
-  margin: 0.65rem 0 0;
-  color: var(--product-text-muted);
-}
-
-.product-shell .product-page-header a {
-  color: var(--product-accent-strong);
-  font-weight: 620;
-  white-space: nowrap;
-}
-
-.product-shell .product-eyebrow {
-  margin: 0 0 0.4rem;
-  color: var(--product-accent-strong);
-  font-family: "Geist Mono Variable", ui-monospace, monospace;
-  font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.035em;
-}
-
-.product-shell .product-page-header__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  align-items: center;
-  justify-content: flex-end;
-}
-
 .product-shell .knowledge-memory button:focus-visible {
   outline: 3px solid var(--product-focus);
   outline-offset: -2px;
 }
 
-.product-shell .product-error-state,
-.product-shell .product-empty-state {
+.product-shell .product-error-state {
   display: flex;
   gap: 1rem;
   align-items: flex-start;
@@ -660,20 +612,9 @@
   border-left: 3px solid var(--product-danger);
   border-radius: var(--product-radius);
 }
-
-.product-shell .product-empty-state { border-left-color: var(--product-accent); }
-.product-shell .product-error-state p,
-.product-shell .product-empty-state p { margin: 0.3rem 0; color: var(--product-text-muted); }
+.product-shell .product-error-state p { margin: 0.3rem 0; color: var(--product-text-muted); }
 .product-shell .product-error-state code { display: block; font-size: 0.76rem; overflow-wrap: anywhere; }
-.product-shell .product-partial-state {
-  margin: 1rem 0;
-  padding: 0.85rem 1rem;
-  border-inline-start: 3px solid var(--product-warning);
-  background: color-mix(in srgb, var(--product-warning) 8%, var(--product-surface));
-}
-.product-shell .product-partial-state p { margin: 0.35rem 0 0; color: var(--product-text-muted); }
 .product-shell .product-empty-copy { padding: 2.5rem 0; color: var(--product-text-muted); }
-.product-shell .product-boundary-note { color: var(--product-text-muted); font-size: 0.82rem; }
 
 .product-shell .product-workspace-skeleton {
   display: grid;
@@ -970,8 +911,6 @@
 
 @media (max-width: 767px) {
   .product-shell .product-page { width: min(100% - 2rem, 42rem); padding: 2rem 0 3rem; }
-  .product-shell .product-page-header { flex-direction: column; }
-  .product-shell .product-page-header__meta { justify-content: flex-start; }
   .product-shell .product-workspace-skeleton,
   .product-shell .knowledge-memory,
   .product-shell .knowledge-confirmed-grid { grid-template-columns: minmax(0, 1fr); }
@@ -982,43 +921,11 @@
 /* ---- Review decision result (track B) ---- */
 
 /* ---- Dirty-state dialog (track A) ---- */
-.product-shell .product-dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: grid;
-  place-items: center;
-  background: rgb(0 0 0 / 0.35);
-  padding: 1rem;
-}
-.product-shell .product-dialog {
-  width: min(100% - 2rem, 26rem);
-  padding: 1.25rem;
-  border: 1px solid var(--product-border);
-  border-radius: 10px;
-  background: var(--product-surface);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
-}
-.product-shell .product-dialog h2 { margin: 0 0 0.5rem; }
-.product-shell .product-dialog p { margin: 0 0 1rem; color: var(--product-text-muted); }
-.product-shell .product-dialog-actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
 
 /* ---- D/E/F track styles ---- */
-.product-shell .product-data-age { margin: 0.3rem 0 0; color: var(--product-text-muted); font-size: 0.8rem; }
 .product-shell .knowledge-scope-hint { margin: 0.4rem 0 0; color: var(--product-warning); font-size: 0.8rem; }
 
 /* ---- Decision Snippets & Keyboard Hints ---- */
-
-.product-shell .product-kbd-hint {
-  display: inline-block;
-  margin-left: 0.4rem;
-  padding: 0.05rem 0.3rem;
-  font-size: 0.72rem;
-  font-family: inherit;
-  opacity: 0.75;
-  border: 1px solid currentColor;
-  border-radius: 3px;
-}
 
 /* Shared project chrome and material: workspaceSurface.css. */
 
