@@ -3,7 +3,7 @@
 This is trusted adapter code, not a Skill hook/runner. It never reads host paths,
 credentials or user configuration; it checks the already isolated container and
 execs only the pinned CLI. It emits no invented native events or PASS record.
-Actual model/egress/discovery conformance remains independently required.
+Actual model and discovery conformance remains independently required.
 """
 import hashlib
 import os

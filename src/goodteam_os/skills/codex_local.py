@@ -23,6 +23,7 @@ import time
 import tomllib
 from urllib.parse import urlsplit
 
+from goodteam_os.codex_permissions import read_only_config
 from .codex_contract import _toml
 from .codex_runtime import CodexReviewAdmission
 from .codex_version import probe_codex_version
@@ -47,11 +48,11 @@ DISABLED_FEATURES = (
     "view_image", "multi_agent", "multi_agent_v2", "agent_message_board", "search_tool",
     "tool_search", "tool_suggest", "skill_search", "skill_mcp_dependency_install", "skill_env_var_dependency_prompt",
     "memories", "external_agent_memory_import", "remote_control", "remote_models",
-    "api_key_model_discovery", "responses_websockets", "responses_websockets_v2", "respect_system_proxy",
-    "system_proxy_fallback", "unbounded_connection_retries", "shell_snapshot", "shell_snapshot_v2",
+    "api_key_model_discovery", "responses_websockets", "responses_websockets_v2",
+    "unbounded_connection_retries", "shell_snapshot", "shell_snapshot_v2",
     "send_async_message", "send_message_to_user_async", "sleep_tool", "goals", "worktrees",
 )
-OPTIONS = {"approval_policy": "never", "sandbox_mode": "read-only", "web_search": "disabled",
+OPTIONS = {"approval_policy": "never",
            "model_reasoning_effort": "low",
            "project_doc_max_bytes": 0, "allow_login_shell": False, "agents.enabled": False,
            "orchestrator.mcp.enabled": False, "cloud.skills.enabled": False,
@@ -124,9 +125,11 @@ def _selection(codex, home, model, *, binary_digest=None):
     selected = {"name": "GoodTeam existing local route", "base_url": provider["base_url"],
                 "wire_api": "responses", "requires_openai_auth": True, "supports_websockets": False,
                 "request_max_retries": 0, "stream_max_retries": 0, "stream_idle_timeout_ms": 30000}
+    config_digest = content_digest(source)
     identity = {"adapter": ADAPTER, "codex": str(codex), "home": str(home), "model": model,
                 "binary_digest": binary_digest or _binary_digest(codex), "provider": selected,
-                "provider_alias": alias, "user_config_digest": content_digest(source), "options": OPTIONS,
+                "provider_alias": alias, "user_config_digest": config_digest,
+                "options": {**OPTIONS, **read_only_config(config_digest.removeprefix("sha256:"))},
                 "exec_options": list(EXEC_OPTIONS)}
     mcp = config.get("mcp_servers", {})
     if not isinstance(mcp, dict) or any(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key) is None for key in mcp):
@@ -137,7 +140,7 @@ def _selection(codex, home, model, *, binary_digest=None):
 
 def _invocation_options(identity):
     alias = identity["provider_alias"]
-    return {**OPTIONS, "model_provider": alias,
+    return {**identity["options"], "model_provider": alias,
             **{"model_providers." + alias + "." + key: value for key, value in identity["provider"].items()},
             **{"mcp_servers." + name + ".enabled": False for name in identity["mcp_server_names"]}}
 

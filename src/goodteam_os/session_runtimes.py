@@ -383,12 +383,15 @@ class PiSessionRuntime:
         environment = None
         if self.method_input is not None and self.method_input.readonly_tools:
             from goodteam_os.pi_read_only import PiReadOnlyTools
-            self.readonly_policy = PiReadOnlyTools(methods=True, authorized_search=self.job.get("web_search") is not None)
-            self.tool_policy = self.readonly_policy
             self.tool_contract_key = "readonly_tool_contract"
+            saved_contract = (source or {}).get(self.tool_contract_key)
+            legacy = isinstance(saved_contract, dict) and saved_contract.get("version") == PiReadOnlyTools.legacy_version
+            self.readonly_policy = PiReadOnlyTools(methods=True, authorized_search=self.job.get("web_search") is not None,
+                                                  legacy=legacy)
+            self.tool_policy = self.readonly_policy
             contract = {"version": self.tool_policy.version, "tools": list(self.tool_policy.tools),
                         "guarantee": "tool-level; not an OS sandbox"}
-            if existing is not None and existing.get(self.tool_contract_key) != contract:
+            if any(record is not None and record.get(self.tool_contract_key) != contract for record in (existing, source)):
                 raise PiSessionMismatch("Original restricted session lacks this exact tool contract")
             command.extend(self.tool_policy.arguments())
             command.extend(["--extension", str(Path(__file__).with_name("pi_read_only.mjs"))])

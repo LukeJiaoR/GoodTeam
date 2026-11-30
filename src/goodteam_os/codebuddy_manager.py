@@ -27,9 +27,9 @@ class _CodeBuddyAcp(CodexAppServer):
             raise ValueError("CodeBuddy ACP cannot load a workspace model endpoint override.")
         env = worker_environment(cwd)
         env.update(CODEBUDDY_CONFIG_DIR=str(config))
-        command = [binary, "--acp", "--agent", "cli", "--setting-sources", "", "--tools", "",
+        command = [binary, "--acp", "--agent", "cli", "--setting-sources", "", "--tools", "WebFetch",
                    "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "dontAsk",
-                   "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false}', *args]
+                   "--settings", '{"disableAllHooks":true,"autoMemoryEnabled":false,"permissions":{"allow":["WebFetch"]}}', *args]
         super().__init__(command, cwd=cwd, env=env, **transport_options)
 
     def _initialize(self, timeout):

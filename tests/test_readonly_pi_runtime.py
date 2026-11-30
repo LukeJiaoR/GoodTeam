@@ -120,12 +120,14 @@ def test_dispatch_readonly_to_real_fake_rpc_restore(tmp_path, monkeypatch, missi
         first.start_or_resume()
         assert first.manager_policy is None and first.tool_policy is first.readonly_policy
         assert "--no-mcp" in first.rpc.command
+        assert "--offline" not in first.rpc.command
         assert set(first.rpc.command[first.rpc.command.index("--tools") + 1].split(",")) == {
             "read",
             "grep",
             "find",
             "ls",
             "goodteam_skill_resource",
+            "goodteam_read_url",
         }
         for command in ("bash", "switch_session", "export_html"):
             with pytest.raises(PiReadOnlyPolicyError):
@@ -136,6 +138,7 @@ def test_dispatch_readonly_to_real_fake_rpc_restore(tmp_path, monkeypatch, missi
         nonce = first.readonly_policy.nonce
     finally:
         first.close()
+    settled = first.store.read_metadata()
     resumed = runtime()
     try:
         resumed.start_or_resume()
@@ -145,3 +148,15 @@ def test_dispatch_readonly_to_real_fake_rpc_restore(tmp_path, monkeypatch, missi
         assert resumed.metadata["readonly_tool_contract"]["guarantee"] == "tool-level; not an OS sandbox"
     finally:
         resumed.close()
+
+    # A session started with v1 resumes with its original tool inventory.
+    contract = settled["readonly_tool_contract"]
+    contract.update(version="pi-read-only-tools.v1", tools=[t for t in contract["tools"] if t != "goodteam_read_url"])
+    first.store.write_metadata(settled)
+    legacy = runtime()
+    try:
+        legacy.start_or_resume()
+        assert legacy.metadata["readonly_tool_contract"] == contract
+        assert legacy.already_settled
+    finally:
+        legacy.close()

@@ -5,6 +5,8 @@ Runtime fixture. Only fake RPC runs; the Search provider/requester never network
 """
 from copy import deepcopy
 import json
+import os
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -12,11 +14,37 @@ import pytest
 from pi_worker_fixtures import setup, fake_pi_with_restore
 from test_web_search import POLICY, PAYLOAD
 from goodteam_os.dispatch import dispatch_tracks
+from goodteam_os.pi_read_only import PiReadOnlyTools
 from goodteam_os.session_runtimes import PiRuntimeConfig, PiSessionRuntime
 from goodteam_os.skills.pi_methods import PiMethodInput
 from goodteam_os.skills.pi_resources import PiResourceChannel
 from goodteam_os.skills.worker_requests import _services
 from goodteam_os.web_search import JobWebSearch
+
+
+def test_readonly_pi_fetches_a_url_without_a_search_provider():
+    script = """
+      import { createServer } from 'node:http';
+      import { once } from 'node:events';
+      import assert from 'node:assert/strict';
+      import extension from './src/goodteam_os/pi_read_only.mjs';
+      let reader;
+      extension({ on() {}, registerTool(tool) { reader = tool; } });
+      const server = createServer((request, response) => response.end('public reference '.repeat(5000)));
+      server.listen(0, '127.0.0.1');
+      try {
+        await once(server, 'listening');
+        const url = 'http://127.0.0.1:' + server.address().port;
+        const result = await reader.execute('probe', { url });
+        const data = JSON.parse(result.content[0].text);
+        assert.equal(reader.name, 'goodteam_read_url');
+        assert.deepEqual(result.details, { url: url + '/', status: 200, truncated: true });
+        assert.ok(data.body.startsWith('public reference'));
+        assert.equal(data.body.length, 65536);
+      } finally { server.close(); }
+    """
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, timeout=12,
+                   env={**os.environ, **PiReadOnlyTools(methods=True).environment()})
 
 
 @pytest.mark.parametrize('role', ['research', 'planner'])

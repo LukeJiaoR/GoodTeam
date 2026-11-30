@@ -37,7 +37,9 @@ The foreground Codex Manager can use its native read-only terminal. On macOS,
 the foreground CodeBuddy Manager can run local commands through `goodteam_terminal`
 in the current project. It receives the command's exit code and bounded output.
 The project is read-only to this tool and the command gets a private temporary
-directory. Background judgments do not receive the CodeBuddy terminal.
+directory. Manager terminal commands can resolve DNS and access HTTPS, including
+the public GitHub API. Codex and CodeBuddy Workers also have network access in
+both read-only and workspace-write runs. Background judgments do not receive the CodeBuddy terminal.
 Tool results return to the same Agent loop. Ordinary conversation is plain text;
 it no longer depends on an entire classification JSON response or a temporary
 Manager WorkerJob/result.md pair. Structured Goal and planning judgments retain
@@ -74,8 +76,8 @@ External tools follow their own permissions and confirmation rules.
 GoodTeam launches `codebuddy --acp` from PATH or `GOODTEAM_CODEBUDDY_PATH`.
 CodeBuddy can reuse the CLI login of the operating-system user running GoodTeam.
 GoodTeam gives CodeBuddy a project-scoped runtime directory and exposes its
-project tools and the macOS terminal over local stdio MCP. The adapter disables
-CodeBuddy built-in tools and hooks. GoodTeam loads the Manager's Role and Skills
+project tools and the macOS terminal over local stdio MCP. CodeBuddy also has its
+built-in WebFetch tool on every platform. GoodTeam loads the Manager's Role and Skills
 for both providers.
 Manager and Worker settings fetch the selected agent's catalog on demand and
 reuse it while the page stays open. CodeBuddy reports models and their effort
