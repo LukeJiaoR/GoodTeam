@@ -23,7 +23,7 @@ codebuddy_manager.py: 从独立 ACP 会话读取 CodeBuddy 模型与档位。Man
 codebuddy_worker.py: 在隔离工作区提供 CodeBuddy 文件工具和受限终端，读取 CLI 最终结果。
 codex_app_server.py: Codex app-server 的 JSONL 双向传输；回调交给 Manager 服务。
 codex_permissions.py: Codex 只读和工作区写入模式的联网配置。
-context.py: 项目上下文条目与代码骨架。
+context.py: 项目上下文条目与代码骨架，核对来源清单的完整性与内容摘要。
 context_continuity.py: Bounded, deterministic context projections, never a second task authority.
 conversation_attachments.py: Project-scoped, immutable reference files for chat; never execution authority.
 conversation_projection.py: 稳定排序并投影项目会话。
