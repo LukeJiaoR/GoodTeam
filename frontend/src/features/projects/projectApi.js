@@ -4,21 +4,16 @@
  * [POS]: 项目目录与项目侧栏共用的登记 API。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { requestJson } from '../../lib/api/client';
+import { postJson } from '../../lib/api/client';
+import { getProjects } from '../../lib/api/globalApi';
 
-export const listProjects = ({ signal } = {}) => requestJson('/api/projects', { signal });
+export const listProjects = getProjects;
 
-export const importProject = ({ root }) => requestJson('/api/projects/import', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ root }),
-});
+export const importProject = ({ root }) => postJson('/api/projects/import', { root });
 
-export const removeProject = ({ project_key, root }) => requestJson(`/api/projects/${encodeURIComponent(project_key)}/remove`, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ root }),
-});
+export const removeProject = ({ project_key, root }) => postJson(
+  `/api/projects/${encodeURIComponent(project_key)}/remove`, { root },
+);
 
 export const projectApi = {
   listProjects,
