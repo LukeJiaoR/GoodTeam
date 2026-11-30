@@ -129,6 +129,6 @@ worker_capabilities.py: 定义 Manager 请求档位、持久化档位与 Worker 
 worker_output_context.py: Bounded, invocation-bound Worker output. Never a control/reply join.
 worker_setup.py: Read optional project setup context for ordinary Planner/Worker tasks.
 worker_routing.py: 绑定已选 Worker 的执行器、模型与作业输入。
-workers.py: Worker 作业、运行时与结果持久化。
+workers.py: Worker 作业、运行时、结果持久化与各后端的本地就绪报告。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

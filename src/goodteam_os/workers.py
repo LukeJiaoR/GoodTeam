@@ -1,5 +1,5 @@
 """[INPUT]: 本地 Worker 作业、隔离工作区、运行配置和任务锁。
-[OUTPUT]: WorkerJobStore、CLI 与会话执行入口，以及已注册后端的模型目录。
+[OUTPUT]: WorkerJobStore、CLI 与会话执行入口，以及已注册后端的模型目录和本地就绪报告。
 [POS]: 列出已发布作业，调用原生运行器，结束心跳后记录终态。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -3757,53 +3757,48 @@ def worker_backend_local_preflight(
     """Inspect CLI readiness without exposing target content or invoking an agent."""
     requested_mode = (mode or "").strip() or "codex"
     canonical_mode = "anthropic" if requested_mode == "claude" else requested_mode
-    if canonical_mode in SESSION_BACKENDS:
-        doctor = worker_backend_doctor(canonical_mode)
-        version = str(doctor.get("version") or "")
-        return {
-            "mode": "pi",
-            "kind": "session",
-            "status": "ready" if doctor.get("ready") else "fail",
-            "local_only": True,
-            "external_invocation": False,
-            "real_run_opt_in": allow_real_worker,
-            "dry_run": dry_run,
-            "checks": {
-                "backend_selected": True,
-                "binary_available": bool(doctor.get("available")),
-                "version_readable": bool(version),
-                "session_directory_writable": bool(doctor.get("session_directory_writable")),
-                "config_ready": bool(doctor.get("ready")),
-            },
-            "version": version,
-            "planned_command": ["pi", "--mode", "rpc", "--session-dir", "<local-session-dir>"],
-            "cwd": "goodteam-runtime-workspace",
-            "sandbox_mode": "goodteam-worktree-boundary",
-            "capabilities": list(capabilities_dict()),
-            "message": str(doctor.get("hint") or ""),
-        }
-    spec = CLI_BACKENDS.get(canonical_mode)
-    if spec is None:
-        return _non_cli_local_preflight(canonical_mode, dry_run, allow_real_worker)
+    is_session = canonical_mode in SESSION_BACKENDS
+    spec = None if is_session else CLI_BACKENDS.get(canonical_mode)
     doctor = worker_backend_doctor(canonical_mode)
-    available = bool(doctor.get("available"))
-    version = _local_cli_version(spec, str(doctor.get("command_path", ""))) if available else None
-    auth_present = bool(doctor.get("auth_present"))
-    auth_safe_to_determine = spec.which_name not in {"claude", "codebuddy"} or auth_present
-    status, message = _local_preflight_outcome(spec, available, version, auth_present, auth_safe_to_determine)
-    return _cli_local_preflight_report(
-        spec=spec,
-        canonical_mode=canonical_mode,
-        doctor=doctor,
-        status=status,
-        message=message,
-        version=version,
-        auth_present=auth_present,
-        auth_safe_to_determine=auth_safe_to_determine,
-        dry_run=dry_run,
-        allow_real_worker=allow_real_worker,
-    )
-
+    checks = {"backend_selected": True}
+    runtime = {"cwd": "isolated-workspace", "sandbox_mode": "isolated-output-root"}
+    details: dict[str, Any] = {}
+    if is_session:
+        canonical_mode, kind = "pi", "session"
+        version = str(doctor.get("version") or "")
+        checks.update(binary_available=bool(doctor.get("available")), version_readable=bool(version),
+                      session_directory_writable=bool(doctor.get("session_directory_writable")),
+                      config_ready=bool(doctor.get("ready")))
+        details.update(version=version, planned_command=["pi", "--mode", "rpc", "--session-dir", "<local-session-dir>"],
+                       cwd="goodteam-runtime-workspace", sandbox_mode="goodteam-worktree-boundary",
+                       capabilities=list(capabilities_dict()))
+        status, message = ("ready" if doctor.get("ready") else "fail"), str(doctor.get("hint") or "")
+    elif spec is None:
+        kind = str(doctor.get("kind", "unknown"))
+        details.update(planned_command=[], **runtime)
+        status, message = ("ready" if doctor.get("ready") else "fail"), str(doctor.get("hint", ""))
+    else:
+        kind = "cli"
+        available = bool(doctor.get("available"))
+        version = _local_cli_version(spec, str(doctor.get("command_path", ""))) if available else None
+        auth_present = bool(doctor.get("auth_present"))
+        auth_safe = spec.which_name not in {"claude", "codebuddy"} or auth_present
+        status, message = _local_preflight_outcome(spec, available, version, auth_present, auth_safe)
+        checks.update(binary_available=available, version_readable=version is not None, auth_present=auth_present,
+                      auth_safe_to_determine=auth_safe, config_ready=bool(doctor.get("ready")))
+        details.update(version=version or "", planned_command=_redacted_command_shape(spec), **runtime)
+    return {
+        "mode": canonical_mode,
+        "kind": kind,
+        "status": status,
+        "local_only": True,
+        "external_invocation": False,
+        "real_run_opt_in": allow_real_worker,
+        "dry_run": dry_run,
+        "checks": checks,
+        **details,
+        "message": message,
+    }
 
 def _local_preflight_outcome(
     spec: CliBackendSpec,
@@ -3819,61 +3814,6 @@ def _local_preflight_outcome(
     if not auth_present or not auth_safe_to_determine:
         return "warn", f"{spec.label} authentication readiness is incomplete or cannot be safely determined."
     return "ready", f"{spec.label} passed local readiness checks."
-
-
-def _cli_local_preflight_report(
-    *,
-    spec: CliBackendSpec,
-    canonical_mode: str,
-    doctor: dict[str, Any],
-    status: str,
-    message: str,
-    version: str | None,
-    auth_present: bool,
-    auth_safe_to_determine: bool,
-    dry_run: bool,
-    allow_real_worker: bool,
-) -> dict[str, Any]:
-    return {
-        "mode": canonical_mode,
-        "kind": "cli",
-        "status": status,
-        "local_only": True,
-        "external_invocation": False,
-        "real_run_opt_in": allow_real_worker,
-        "dry_run": dry_run,
-        "checks": {
-            "backend_selected": True,
-            "binary_available": bool(doctor.get("available")),
-            "version_readable": version is not None,
-            "auth_present": auth_present,
-            "auth_safe_to_determine": auth_safe_to_determine,
-            "config_ready": bool(doctor.get("ready")),
-        },
-        "version": version or "",
-        "planned_command": _redacted_command_shape(spec),
-        "cwd": "isolated-workspace",
-        "sandbox_mode": "isolated-output-root",
-        "message": message,
-    }
-
-
-def _non_cli_local_preflight(mode: str, dry_run: bool, allow_real_worker: bool) -> dict[str, Any]:
-    doctor = worker_backend_doctor(mode)
-    return {
-        "mode": mode,
-        "kind": str(doctor.get("kind", "unknown")),
-        "status": "ready" if doctor.get("ready") else "fail",
-        "local_only": True,
-        "external_invocation": False,
-        "real_run_opt_in": allow_real_worker,
-        "dry_run": dry_run,
-        "checks": {"backend_selected": True},
-        "planned_command": [],
-        "cwd": "isolated-workspace",
-        "sandbox_mode": "isolated-output-root",
-        "message": str(doctor.get("hint", "")),
-    }
 
 
 def _local_cli_version(spec: CliBackendSpec, binary: str) -> str | None:
