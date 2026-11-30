@@ -9,7 +9,7 @@ from itertools import chain
 from pathlib import Path
 
 from goodteam_os import project_runtime
-from goodteam_os.memory import ProjectMemoryStore, summarize_markdown
+from goodteam_os.memory import ProjectMemoryStore, read_project_text, summarize_markdown
 from goodteam_os.projects import load_project_target
 from goodteam_os.roles import (
     context_file_specs,
@@ -87,9 +87,7 @@ def repository_overview(root: Path, *, expected_identity: dict | None) -> dict:
 def collect_project_context(
     project_config: Path | None = None,
 ) -> list[dict[str, str]]:
-    if project_config is None:
-        return []
-    if not project_config.is_file():
+    if project_config is None or not project_config.is_file():
         return []
 
     target = load_project_target(project_config)
@@ -105,6 +103,7 @@ def collect_project_context(
                     "path": memory["path"],
                     "purpose": "Project-local GoodTeam memory",
                     "summary": memory["summary"],
+                    "source_sha256": memory["source_sha256"],
                 }
             )
     single_root = single_root_context_root(repos)
@@ -132,15 +131,7 @@ def collect_project_context(
             path = Path(str(repo_root)) / relative_path
             if not path.is_file():
                 continue
-            content = path.read_text(encoding="utf-8")
-            packets.append(
-                {
-                    "repo": repo_name,
-                    "path": str(path),
-                    "purpose": str(spec.get("purpose", relative_path)),
-                    "summary": summarize_context_file(content),
-                }
-            )
+            packets.append(_file_packet(path, repo_name, str(spec.get("purpose", relative_path))))
     return packets
 
 
@@ -154,26 +145,23 @@ def single_root_context_root(repos: dict[object, object]) -> Path | None:
     return root.resolve() if root.is_dir() else None
 
 
+def _file_packet(path: Path, repo: str, purpose: str, *, use_path_summary: bool = False) -> dict[str, str]:
+    content, digest = read_project_text(path)
+    summary = summarize_context_path(path, content) if use_path_summary else summarize_context_file(content)
+    return {"repo": repo, "path": str(path), "purpose": purpose, "summary": summary, "source_sha256": digest}
+
+
 def discover_single_root_context(root: Path) -> list[dict[str, str]]:
     packets: list[dict[str, str]] = []
     seen: set[Path] = set()
     for path, purpose in single_root_context_files(root):
         try:
             resolved = path.resolve()
-            if resolved in seen or not resolved.is_file():
-                continue
-            content = resolved.read_text(encoding="utf-8")
+            if resolved not in seen and resolved.is_file():
+                packets.append(_file_packet(resolved, "root", purpose, use_path_summary=True))
+                seen.add(resolved)
         except (OSError, UnicodeDecodeError, RuntimeError, ValueError):
             continue
-        seen.add(resolved)
-        packets.append(
-            {
-                "repo": "root",
-                "path": str(resolved),
-                "purpose": purpose,
-                "summary": summarize_context_path(resolved, content),
-            }
-        )
     tree_summary = render_shallow_directory_tree(root)
     if tree_summary:
         packets.append(

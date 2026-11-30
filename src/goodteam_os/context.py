@@ -15,7 +15,9 @@ from typing import Callable
 
 import yaml
 
-from goodteam_os.repository_context import collect_project_context, render_shallow_directory_tree, summarize_context_file, visible_context_name
+from goodteam_os.repository_context import (
+    collect_project_context, render_shallow_directory_tree, summarize_context_file, visible_context_name,
+)
 
 
 CONTEXT_DIR_NAME = ".goodteam/context"
@@ -333,9 +335,14 @@ def _source_record(source: dict, *, root: Path) -> dict[str, str]:
                 "sha256": _digest(str(source.get("content") or source.get("summary") or ""))}
     path = Path(record["path"]).resolve()
     record["path"] = str(path)
-    if path.is_relative_to(root.resolve()):
-        record["relative_path"] = str(path.relative_to(root.resolve()))
+    root = root.resolve()
+    if path.is_relative_to(root):
+        record["relative_path"] = str(path.relative_to(root))
     record["snapshot_kind"] = ("file" if path.is_file() else "directory_tree"
                                if source.get("purpose") == "Shallow project directory overview" else "code_skeleton")
-    record["sha256"] = _source_digest(record, root)
+    captured = source.get("source_sha256")
+    if (record["snapshot_kind"] in {"directory_tree", "code_skeleton"} and isinstance(source.get("summary"), str)
+            and source.get("purpose") in {"Shallow project directory overview", "Code skeleton", "Project context directory"}):
+        captured = _digest(source["summary"])
+    record["sha256"] = captured or _source_digest(record, root)
     return record
