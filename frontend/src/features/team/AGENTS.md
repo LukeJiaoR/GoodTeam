@@ -8,6 +8,7 @@ AssistantRuntimePanel.test.jsx: 验证任务助手配置的编辑、保存与刷
 BatchWorkerDialog.jsx: 为单个角色或已选角色提交运行配置。
 ResponsibilityGroup.jsx: 展开职责组并提供角色数量与可选的组配置入口。
 RoleSkillsDialog.jsx: 为项目角色选择并保存 Skill 绑定。
+RoleSkillsDialog.test.jsx: 验证版本选择与草稿打开时的绑定、团队修订号。
 RuntimeFields.jsx: 根据目录和运行规则显示模型与推理深度字段。
 SkillLibraryPanel.jsx: 查询 Skill 库并导入本地 Skill。
 TeamDialogFrame.jsx: 共用 Team 对话框外框、标题及关闭按钮，由调用方决定忙碌时能否关闭。
