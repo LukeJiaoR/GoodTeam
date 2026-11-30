@@ -1,5 +1,5 @@
 """[INPUT]: 项目、任务队列、Team 和 Manager 运行配置。
-[OUTPUT]: 提供项目对话、待确认任务和项目状态。
+[OUTPUT]: 提供项目对话、待确认任务、项目状态与 Team 变更识别。
 [POS]: 通过统一任务队列衔接 Manager 和批次。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -749,30 +749,22 @@ def detect_team_commands(text: str, team_view: dict[str, object] | None) -> Team
 
     cjk = _is_cjk(raw)
 
-    pause = _PAUSE_WORKER_RE.search(raw)
-    if pause:
-        target = pause.group("target") or pause.group("target2") or ""
-        clarification = _worker_clarification(target, team_view, cjk=cjk, action="pause")
+    for pattern, action, kind, zh, en in (
+        (_PAUSE_WORKER_RE, "pause", "inactivate_worker", "好的，已暂停 {}。", "Paused {}."),
+        (_RESUME_WORKER_RE, "resume", "activate_worker", "好的，已重新激活 {}。", "Reactivated {}."),
+    ):
+        match = pattern.search(raw)
+        if not match:
+            continue
+        target = match.group("target") or match.group("target2") or ""
+        clarification = _worker_clarification(target, team_view, cjk=cjk, action=action)
         if clarification:
             return clarification
         worker = _match_worker_name(target, team_view)
         if worker is not None:
             return TeamCommandDetection(
-                commands=[{"kind": "inactivate_worker", "worker_id": worker["id"]}],
-                reply=(f"好的，已暂停 {worker['name']}。" if cjk else f"Paused {worker['name']}."),
-            )
-
-    resume = _RESUME_WORKER_RE.search(raw)
-    if resume:
-        target = resume.group("target") or resume.group("target2") or ""
-        clarification = _worker_clarification(target, team_view, cjk=cjk, action="resume")
-        if clarification:
-            return clarification
-        worker = _match_worker_name(target, team_view)
-        if worker is not None:
-            return TeamCommandDetection(
-                commands=[{"kind": "activate_worker", "worker_id": worker["id"]}],
-                reply=(f"好的，已重新激活 {worker['name']}。" if cjk else f"Reactivated {worker['name']}."),
+                commands=[{"kind": kind, "worker_id": worker["id"]}],
+                reply=(zh if cjk else en).format(worker["name"]),
             )
 
     provider = _PROVIDER_RE.search(raw)
@@ -812,33 +804,19 @@ def detect_team_commands(text: str, team_view: dict[str, object] | None) -> Team
                 ),
             )
 
-    disable = _DISABLE_ROLE_RE.search(raw)
-    if disable:
-        role = _match_role(disable.group("target") or disable.group("target_en") or "")
-        if role and role != MANAGER_ROLE:
-            label = role_label(role)
-            return TeamCommandDetection(
-                commands=[{"kind": "disable_role", "role": role}],
-                reply=(
-                    f"好的，已禁用 {label} 能力，相关 Worker 已暂停。"
-                    if cjk
-                    else f"Disabled the {label} capability; its active workers are paused."
-                ),
-            )
-
-    enable = _ENABLE_ROLE_RE.search(raw)
-    if enable:
-        role = _match_role(enable.group("target") or enable.group("target2") or "")
-        if role and role != MANAGER_ROLE:
-            label = role_label(role)
-            return TeamCommandDetection(
-                commands=[{"kind": "enable_role", "role": role}],
-                reply=(
-                    f"好的，已启用 {label} 能力。"
-                    if cjk
-                    else f"Enabled the {label} capability."
-                ),
-            )
+    for pattern, group, kind, zh, en in (
+        (_DISABLE_ROLE_RE, "target_en", "disable_role", "好的，已禁用 {} 能力，相关 Worker 已暂停。",
+         "Disabled the {} capability; its active workers are paused."),
+        (_ENABLE_ROLE_RE, "target2", "enable_role", "好的，已启用 {} 能力。", "Enabled the {} capability."),
+    ):
+        match = pattern.search(raw)
+        if match:
+            role = _match_role(match.group("target") or match.group(group) or "")
+            if role and role != MANAGER_ROLE:
+                return TeamCommandDetection(
+                    commands=[{"kind": kind, "role": role}],
+                    reply=(zh if cjk else en).format(role_label(role)),
+                )
     return None
 
 

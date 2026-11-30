@@ -117,7 +117,7 @@ source_preview.py: 从已核验的 Git 捕获生成来源摘要。
 staging.py: 从已加载的项目配置读取部署诊断，统一解析列表和键值形式的验收约定。
 state_documents.py: PG JSONB storage behind the existing state schemas and service contracts.
 supervisor.py: 监督已配置的子进程及其心跳，更新共享服务状态。
-task_assistant.py: 项目助手会话、团队操作与执行上下文。
+task_assistant.py: 项目助手会话、团队操作与执行上下文；成对的暂停和启用请求共用目标识别。
 task_assistant_session.py: 持久化消息、草稿和任务确认。
 task_delegation.py: One task input contract shared by role dispatch entry points.
 tasks.py: 保存任务身份、状态、证据和依赖。
