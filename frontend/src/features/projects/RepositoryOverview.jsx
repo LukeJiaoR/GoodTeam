@@ -4,56 +4,32 @@ import { fileName, isAbsoluteFilePath } from '../../lib/presentation/filePresent
 import { translate } from '../../i18n';
 
 const OVERVIEW_FIELDS = [
-  ['technology_stack', 'readiness.overview.stack'],
-  ['directory_structure', 'readiness.overview.structure'],
-  ['entry_points', 'readiness.overview.entryPoints'],
-  ['key_documents', 'readiness.overview.documents'],
-  ['constraints', 'readiness.overview.constraints'],
-  ['risks', 'readiness.overview.risks'],
-  ['next_steps', 'readiness.overview.nextSteps'],
+  ['stack', 'technology_stack', 'tech_stack', 'stack'],
+  ['structure', 'directory_structure', 'directories', 'structure', 'tree'],
+  ['entryPoints', 'entry_points', 'entrypoints', 'entries'],
+  ['documents', 'key_documents', 'documents', 'docs'],
+  ['constraints', 'constraints', 'project_constraints'],
+  ['risks', 'risks', 'potential_risks'],
+  ['nextSteps', 'next_steps', 'recommendations'],
 ];
-
 const COMMAND_GROUPS = ['run', 'test', 'lint', 'format', 'build', 'check'];
-
-function firstValue(source, names) {
-  for (const name of names) {
-    if (source?.[name] !== undefined && source[name] !== null) return source[name];
-  }
-  return undefined;
-}
+const WRAPPERS = ['artifact', 'overview', 'data', 'content'];
 
 function unwrapArtifact(value) {
-  let artifact = value;
-  for (const key of ['artifact', 'overview', 'data']) {
-    if (artifact && typeof artifact === 'object' && !Array.isArray(artifact) && artifact[key]) {
-      artifact = artifact[key];
+  // A historical response can wrap a JSON string or contain a Markdown summary.
+  const seen = new Set();
+  while (value) {
+    if (typeof value === 'string') {
+      try { value = JSON.parse(value); } catch { return { raw_summary: value }; }
+      continue;
     }
+    if (typeof value !== 'object' || Array.isArray(value) || seen.has(value)) return null;
+    seen.add(value);
+    const key = WRAPPERS.find(name => value[name]);
+    if (!key) return value;
+    value = value[key];
   }
-  if (artifact && typeof artifact === 'object' && !Array.isArray(artifact) && artifact.content) {
-    artifact = artifact.content;
-  }
-  if (typeof artifact !== 'string') return artifact || null;
-  try {
-    return JSON.parse(artifact);
-  } catch {
-    return { raw_summary: artifact };
-  }
-}
-
-function normalizeOverview(value) {
-  const source = unwrapArtifact(value);
-  if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
-  return {
-    technology_stack: firstValue(source, ['technology_stack', 'tech_stack', 'stack']),
-    directory_structure: firstValue(source, ['directory_structure', 'directories', 'structure', 'tree']),
-    entry_points: firstValue(source, ['entry_points', 'entrypoints', 'entries']),
-    commands: firstValue(source, ['commands', 'discovered_commands']),
-    key_documents: firstValue(source, ['key_documents', 'documents', 'docs']),
-    constraints: firstValue(source, ['constraints', 'project_constraints']),
-    risks: firstValue(source, ['risks', 'potential_risks']),
-    next_steps: firstValue(source, ['next_steps', 'recommendations']),
-    raw_summary: source.raw_summary,
-  };
+  return null;
 }
 
 function asItems(value) {
@@ -83,40 +59,39 @@ function itemText(item) {
   );
 }
 
-function commandText(command) {
-  if (typeof command === 'string') return command;
-  return String(command?.command || command?.value || command?.name || '');
-}
-
 function commandGroups(commands) {
-  if (!commands) return [];
-  if (Array.isArray(commands)) {
-    const grouped = new Map();
-    commands.forEach((command) => {
-      const kind = String(command?.kind || 'other').toLowerCase();
-      grouped.set(kind, [...(grouped.get(kind) || []), command]);
-    });
-    return [...grouped.entries()];
+  const groups = new Map();
+  function add(kind, command) {
+    const text = typeof command === 'string' ? command : String(command?.command || command?.value || command?.name || '');
+    if (!text) return;
+    const group = COMMAND_GROUPS.includes(kind) ? kind : 'other';
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(text);
   }
-  if (typeof commands !== 'object') return [['other', [commands]]];
-  const known = COMMAND_GROUPS
-    .filter((kind) => asItems(commands[kind]).length > 0)
-    .map((kind) => [kind, asItems(commands[kind])]);
-  const remaining = Object.entries(commands)
-    .filter(([kind]) => !COMMAND_GROUPS.includes(kind))
-    .flatMap(([, values]) => asItems(values));
-  return remaining.length > 0 ? [...known, ['other', remaining]] : known;
+  if (Array.isArray(commands)) {
+    for (const command of commands) add(String(command?.kind || '').toLowerCase(), command);
+  } else if (commands && typeof commands === 'object') {
+    const kinds = [...COMMAND_GROUPS, ...Object.keys(commands).filter(kind => !COMMAND_GROUPS.includes(kind))];
+    for (const kind of kinds) {
+      for (const command of asItems(commands[kind])) add(kind, command);
+    }
+  } else {
+    add('other', commands);
+  }
+  return [...groups];
 }
 
 export default function RepositoryOverview({ artifact, language = 'en' }) {
   const t = (key, params) => translate(language, key, params);
-  const overview = normalizeOverview(artifact);
+  const overview = unwrapArtifact(artifact);
   if (!overview) return null;
 
   const fields = OVERVIEW_FIELDS
-    .map(([field, label]) => ({ field, label, items: asItems(overview[field]) }))
+    .map(([label, ...names]) => ({
+      label, items: asItems(names.map(name => overview[name]).find(value => value != null)),
+    }))
     .filter(({ items }) => items.length > 0);
-  const commands = commandGroups(overview.commands);
+  const commands = commandGroups(overview.commands ?? overview.discovered_commands);
 
   return (
     <section className="repository-overview" aria-labelledby="repository-overview-title">
@@ -132,9 +107,9 @@ export default function RepositoryOverview({ artifact, language = 'en' }) {
       ) : null}
 
       <div className="repository-overview-grid">
-        {fields.map(({ field, label, items }) => (
-          <section className="repository-overview-group" key={field}>
-            <h3>{t(label)}</h3>
+        {fields.map(({ label, items }) => (
+          <section className="repository-overview-group" key={label}>
+            <h3>{t(`readiness.overview.${label}`)}</h3>
             <ul>
               {items.map((item, index) => {
                 const text = itemText(item);
@@ -155,10 +130,7 @@ export default function RepositoryOverview({ artifact, language = 'en' }) {
               <div className="repository-command-group" key={kind}>
                 <h4>{t(`readiness.overview.command.${kind}`)}</h4>
                 <ul>
-                  {values.map((command, index) => {
-                    const value = commandText(command);
-                    return value ? <li key={`${value}-${index}`}><code>{value}</code></li> : null;
-                  })}
+                  {values.map((value, index) => <li key={`${value}-${index}`}><code>{value}</code></li>)}
                 </ul>
               </div>
             ))}

@@ -164,3 +164,16 @@ test.each(['success', 'error'])('returning before the intervening project loads 
   expect(screen.queryByText('FIRST confirmed command')).not.toBeInTheDocument();
   expect(knowledgeApi.getKnowledgeHome).toHaveBeenCalledTimes(3);
 });
+
+test('reads a serialized repository overview and groups historical command kinds under Other', async () => {
+  const overview = { stack: ['Fixture stack'], discovered_commands: [
+    { kind: 'migration', command: 'fixture migrate' }, { kind: 'check', command: 'fixture check' },
+  ] };
+  knowledgeApi.getKnowledgeHome.mockResolvedValue({
+    readiness: { artifacts: { repository_overview: { content: JSON.stringify({ overview }) } } },
+  });
+  open();
+  await screen.findByText('Fixture stack');
+  expect(screen.getByRole('heading', { name: 'Other' }).parentElement).toHaveTextContent('fixture migrate');
+  expect(screen.getByRole('heading', { name: 'Check' }).parentElement).toHaveTextContent('fixture check');
+});
