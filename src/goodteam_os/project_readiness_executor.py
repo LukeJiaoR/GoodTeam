@@ -790,6 +790,20 @@ class ProjectReadinessExecutor:
             _RUNNERS[runner_key] = thread
         thread.start()
 
+    def _mutate_execution(self, key, root, execution_id, attempt, update, *, timestamp=None, root_changed=False):
+        """Apply one current attempt's update and advance its saved revision."""
+        def transform(current):
+            state = upgrade_readiness(current, root, verify_root=not root_changed)
+            execution = self._current_execution(state, execution_id, attempt)
+            if execution is None:
+                return state
+            changed_at = _now() if timestamp is None else timestamp
+            update(state, execution, changed_at)
+            return _advance_revision(state, changed_at)
+
+        mutate = mutate_project_readiness_root_failure if root_changed else mutate_project_readiness
+        return mutate(self.workspace, key, root, transform)
+
     def _heartbeat_execution(
         self,
         key: str,
@@ -797,16 +811,10 @@ class ProjectReadinessExecutor:
         execution_id: str,
         attempt: int,
     ) -> None:
-        def transform(current: dict[str, object]) -> dict[str, object]:
-            state = upgrade_readiness(current, root)
-            execution = self._current_execution(state, execution_id, attempt)
-            if execution is None:
-                return state
-            timestamp = _now()
+        def update(state, execution, timestamp):
             execution["updated_at"] = timestamp
-            return _advance_revision(state, timestamp)
 
-        mutate_project_readiness(self.workspace, key, root, transform)
+        self._mutate_execution(key, root, execution_id, attempt, update)
 
     def _run_existing(self, key: str, root: Path, execution_id: str, attempt: int) -> None:
         try:
@@ -834,11 +842,7 @@ class ProjectReadinessExecutor:
             )
             timestamp = _now()
 
-            def transform(current: dict[str, object]) -> dict[str, object]:
-                state = upgrade_readiness(current, root)
-                execution = self._current_execution(state, execution_id, attempt)
-                if execution is None:
-                    return state
+            def update(state, execution, timestamp):
                 artifact_ref = self._put_artifact(
                     state,
                     key,
@@ -873,7 +877,7 @@ class ProjectReadinessExecutor:
                         "status": "failed", "completed_at": timestamp, "updated_at": timestamp,
                     })
                     state["lifecycle"] = "attention_required"
-                    return _advance_revision(state, timestamp)
+                    return
                 commands = list(overview.get("commands", []))
                 command_step = _find_step(state, "command_verification")
                 command_step.update(
@@ -897,9 +901,8 @@ class ProjectReadinessExecutor:
                     }
                 )
                 state["lifecycle"] = "attention_required"
-                return _advance_revision(state, timestamp)
 
-            mutate_project_readiness(self.workspace, key, root, transform)
+            self._mutate_execution(key, root, execution_id, attempt, update, timestamp=timestamp)
         except Exception as exc:  # executor failures become safe persisted state
             self._mark_failed(key, root, execution_id, attempt, "repository_understanding", exc)
 
@@ -907,11 +910,7 @@ class ProjectReadinessExecutor:
         try:
             timestamp = _now()
 
-            def transform(current: dict[str, object]) -> dict[str, object]:
-                state = upgrade_readiness(current, root)
-                execution = self._current_execution(state, execution_id, attempt)
-                if execution is None:
-                    return state
+            def update(state, execution, timestamp):
                 self._complete_new_plan_steps(state, execution_id, attempt, timestamp)
                 worker = _find_step(state, "worker_preflight")
                 worker.update(
@@ -929,9 +928,8 @@ class ProjectReadinessExecutor:
                         "updated_at": timestamp,
                     }
                 )
-                return _advance_revision(state, timestamp)
 
-            mutate_project_readiness(self.workspace, key, root, transform)
+            self._mutate_execution(key, root, execution_id, attempt, update, timestamp=timestamp)
             self._run_preflight(key, root, execution_id, attempt)
         except Exception as exc:
             self._mark_failed(key, root, execution_id, attempt, "new_project_init", exc)
@@ -941,11 +939,7 @@ class ProjectReadinessExecutor:
             report = self._preflight(key)
             timestamp = _now()
 
-            def transform(current: dict[str, object]) -> dict[str, object]:
-                state = upgrade_readiness(current, root)
-                execution = self._current_execution(state, execution_id, attempt)
-                if execution is None:
-                    return state
+            def update(state, execution, timestamp):
                 artifact_ref = self._put_artifact(
                     state,
                     key,
@@ -991,9 +985,8 @@ class ProjectReadinessExecutor:
                 )
                 execution.update(status=status, completed_at=completed_at, updated_at=timestamp)
                 state["lifecycle"] = "ready" if status == "complete" else "attention_required"
-                return _advance_revision(state, timestamp)
 
-            mutate_project_readiness(self.workspace, key, root, transform)
+            self._mutate_execution(key, root, execution_id, attempt, update, timestamp=timestamp)
         except Exception as exc:
             self._mark_failed(key, root, execution_id, attempt, "worker_preflight", exc)
 
@@ -1087,12 +1080,7 @@ class ProjectReadinessExecutor:
             recovery = ["reload_project", "choose_another_directory"]
         root_changed = code == "project_root_changed"
 
-        def transform(current: dict[str, object]) -> dict[str, object]:
-            state = upgrade_readiness(current, root, verify_root=not root_changed)
-            execution = self._current_execution(state, execution_id, attempt)
-            if execution is None:
-                return state
-            timestamp = _now()
+        def update(state, execution, timestamp):
             step = _find_step(state, step_id)
             step.update(
                 {
@@ -1111,16 +1099,8 @@ class ProjectReadinessExecutor:
                 }
             )
             state["lifecycle"] = "attention_required"
-            return _advance_revision(state, timestamp)
 
-        if root_changed:
-            return mutate_project_readiness_root_failure(
-                self.workspace,
-                key,
-                root,
-                transform,
-            )
-        return mutate_project_readiness(self.workspace, key, root, transform)
+        return self._mutate_execution(key, root, execution_id, attempt, update, root_changed=root_changed)
 
     def _mark_interrupted(
         self,
