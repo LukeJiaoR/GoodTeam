@@ -393,3 +393,153 @@ thinking = ''', 1)
     assert retry["all_ok"], [(row["adapter"], row["summary"]) for row in retry["jobs"]]
     assert retry["jobs"][0]["task_skill_context"] == failed_job["task_skill_context"]
     assert retry["jobs"][0]["invocation_evidence"]["provider_connection"]["id"] == connection["id"]
+
+
+def test_shared_gateway_selects_native_protocols_and_pins_each_agent_model(provider_store, tmp_path, monkeypatch):
+    from goodteam_os.model_discovery import PROVIDERS
+    from goodteam_os.provider_launch import AGENT_KEY_ENV, configure_cli
+    from goodteam_os.provider_protocols import PROTOCOLS
+    from goodteam_os.providers import PI_PROVIDER_KEY_ENV, pi_connection_configuration
+    from goodteam_os.workers import CLI_BACKENDS, _command_with_execution_policy
+
+    saved = save(provider_store, protocols=list(PROTOCOLS), model="", api_key="gateway-fixture-key")
+    view = provider_store.view()
+    assert {agent["id"] for agent in view["agents"]} == set(PROVIDERS)
+    actual = {}
+    for agent in view["agents"]:
+        name = agent["id"]
+        view = provider_store.update({"action": "activate", "agent": name, "id": saved["id"],
+                                      "model": name + "-model", "expected_revision": view["revision"]})
+        ref = provider_store.capture(name)
+        connection = provider_store.resolve_worker(ref, agent=name)
+        model = connection["model"]
+        assert ref["id"] == saved["id"] and model == name + "-model"
+        actual[name] = connection["protocol"]
+        path = tmp_path / name
+        path.mkdir()
+        if name == "pi":
+            config = pi_connection_configuration(connection, model)["providers"]["goodteam_api"]
+            assert config["api"] == "openai-responses" and config["apiKey"] == "$" + PI_PROVIDER_KEY_ENV
+            assert config["models"] == [{"id": model}]
+            continue
+        command = CLI_BACKENDS[name].build_command(name, model, path, path / "result")
+        if name == "agy":
+            command = _command_with_execution_policy(command, adapter=name, execution_policy="read_only")
+        env = {}
+        cmd = configure_cli(name, connection, model, command, env, path)
+        assert connection["api_key"] not in json.dumps(cmd)
+        assert connection["api_key"] in env.values()
+        if name == "claude":
+            assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:1"
+        elif name == "agy":
+            settings = json.loads(cmd[cmd.index("--settings") + 1])
+            assert settings["modelProvider"] == "gemini" and "permissions" in settings
+            assert cmd[cmd.index("--model") + 1] == "gemini-api://" + model
+        elif name == "gemini":
+            assert env["GOOGLE_GEMINI_BASE_URL"] == "http://127.0.0.1:1"
+            assert json.loads((path / ".gemini/settings.json").read_text())["security"]["auth"]["selectedType"] == "gemini-api-key"
+        elif name == "opencode":
+            cfg = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+            assert cmd[cmd.index("-m") + 1] == "goodteam_api/" + model
+            assert cfg["provider"]["goodteam_api"]["options"]["apiKey"] == "{env:" + AGENT_KEY_ENV + "}"
+        elif name == "codebuddy":
+            cfg = json.loads((path / "models.json").read_text())["models"][0]
+            assert cfg["url"] == saved["base_url"] and cfg["api"] == "openai-responses"
+            assert connection["api_key"] not in json.dumps(cfg)
+        elif name == "codex":
+            assert any(saved["base_url"] in arg for arg in cmd)
+    assert actual == {"codex": "responses", "claude": "anthropic", "codebuddy": "responses", "gemini": "gemini",
+                      "agy": "gemini", "opencode": "responses", "pi": "responses"}
+    pi_before = provider_store.capture("pi")
+    saved = save(provider_store, id=saved["id"], protocols=["anthropic", "responses", "gemini"])
+    assert saved["agent_protocols"]["pi"] == provider_store.active("pi")["protocol"] == "anthropic"
+    assert saved["agent_protocols"]["codex"] == "responses"
+    assert provider_store.resolve_worker(pi_before, agent="pi")["protocol"] == "responses"
+    workers = WorkerJobStore(tmp_path / "repo")
+    job = workers.create_job(run_id="bound", role="implementation", adapter="anthropic", task="Reply OK", context="Fixture")
+    view = provider_store.update({"action": "activate", "agent": "claude", "id": "",
+                                  "expected_revision": provider_store.view()["revision"]})
+    assert "claude" not in view["active"] and view["active"]["pi"] == saved["id"]
+    cli = tmp_path / "bin" / "claude"
+    cli.parent.mkdir()
+    cli.write_text(f"#!{sys.executable}\n" + """
+import os, sys
+if '--version' not in sys.argv:
+    assert os.environ['ANTHROPIC_BASE_URL'] == 'http://127.0.0.1:1'
+    assert sys.argv[sys.argv.index('--model')+1] == 'claude-model'
+    print('verified ' + os.environ['ANTHROPIC_API_KEY'])
+""")
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", str(cli.parent) + os.pathsep + os.environ["PATH"])
+    result = workers.run_job(job["id"])
+    assert result["status"] == "completed" and result["provider_connection"]["protocol"] == "anthropic"
+    assert (workers.root / job["id"] / "result.md").read_text().strip() == "verified [REDACTED]"
+    assert "gateway-fixture-key" not in json.dumps(view)
+
+
+def test_manager_requires_explicit_agent_binding_and_keeps_model_and_credentials_together(provider_store, tmp_path, monkeypatch):
+    from goodteam_os.assistant_runtime import runtime_snapshot
+    from goodteam_os.manager_app_server import ManagerAppServer
+    from goodteam_os.providers import PROVIDER_KEY_ENV
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    config = tmp_path / "projects" / "demo.yaml"
+    config.parent.mkdir()
+    config.write_text(f"key: DEMO\nrepos:\n  root: {root}\nworker_backend:\n  mode: codex\n")
+    monkeypatch.setenv("GOODTEAM_CODEX_PATH", str(tmp_path / "codex"))
+    saved = save(provider_store, api_key="manager-fixture-key")
+    view = activate(provider_store, saved["id"])
+    server = ManagerAppServer(config, "DEMO")
+    original = runtime_snapshot(config)
+    assert original["provider_authority"] == "native_managed"
+    assert PROVIDER_KEY_ENV not in server._runtime_config()[1]
+    provider_store.update({"action": "activate", "id": saved["id"], "agent": "codex",
+                           "model": "team-model:latest", "expected_revision": view["revision"]})
+    command, env, public, _ = server._runtime_config()
+    assert public["model"] == "team-model:latest"
+    assert public["provider_connection"] == provider_store.capture("codex")
+    current = runtime_snapshot(config)
+    assert current["provider_authority"] == "saved_connection" and current["fingerprint"] != original["fingerprint"]
+    assert env[PROVIDER_KEY_ENV] == "manager-fixture-key"
+    assert "manager-fixture-key" not in json.dumps([command, public, current])
+    assert any(saved["base_url"] in arg for arg in command)
+
+
+def test_protocol_probe_checks_real_payload_shape_and_never_reuses_key_at_another_address(provider_store):
+    requests = []
+
+    class Gateway(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            auth = self.headers.get("Authorization") or self.headers.get("x-api-key") or self.headers.get("x-goog-api-key")
+            requests.append((self.path, auth, body))
+            payload = {"/v1/responses": {"object": "response", "status": "completed", "output": []},
+                       "/v1/chat/completions": {"choices": [{"message": {"role": "assistant", "content": "OK"}}]},
+                       "/v1/messages": {"type": "message", "content": [{"text": "OK"}]},
+                       "/v1beta/models/demo:generateContent": {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]}}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(payload.get(self.path, {"data": []})).encode())
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            saved = save(provider_store, base_url=base + "/v1", api_key="fixture-key")
+            for protocol in ("responses", "chat_completions", "anthropic", "gemini"):
+                result = provider_store.test_protocol({"id": saved["id"], "test_protocol": protocol, "test_model": "demo"})
+                assert result == {"verified": True, "protocol": protocol, "model": "demo"}
+            paths = [entry[0] for entry in requests]
+            assert paths == ["/v1/responses", "/v1/chat/completions", "/v1/messages", "/v1beta/models/demo:generateContent"]
+            assert [entry[1] for entry in requests] == ["Bearer fixture-key"] * 2 + ["fixture-key"] * 2
+            with pytest.raises(ProviderError, match="response did not match"):
+                provider_store.test_protocol({"id": saved["id"], "base_url": base + "/other", "test_model": "demo"})
+            assert requests[-1][1] is None
+        finally:
+            server.shutdown()
+            thread.join()

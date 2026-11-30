@@ -27,7 +27,7 @@ def test_display_edits_preserve_snapshot_and_runtime_edits_are_observable(tmp_pa
     monkeypatch.setattr(web, "resolve_runtime_model_config", lambda _: models)
     connection = dict(id="fixture", agent="codex", protocol="responses", name="Display", revision=1,
                       base_url="https://example.invalid/v1", model="first", api_key="test-only-secret")
-    monkeypatch.setattr(ProviderStore, "active", lambda _, agent="codex": deepcopy(connection) if agent == "codex" else None)
+    monkeypatch.setattr(ProviderStore, "active_connections", lambda _: {"codex": deepcopy(connection)})
     team_store = TeamControlPlaneStore(tmp_path, "DEMO")
     team = team_store.read()
     def snapshot():
@@ -63,6 +63,9 @@ def test_display_edits_preserve_snapshot_and_runtime_edits_are_observable(tmp_pa
     tick_goal(tmp_path, "DEMO", goal["id"])
     assert len(starts) == 1
 
+    connection["agent_model"] = connection["model"]
+    assert snapshot() != approved  # Applying a historical Worker-only connection to the Manager changes its authority.
+    del connection["agent_model"]
     for key, replacement in [("base_url", "https://other.invalid/v1"), ("model", "second"), ("api_key", "rotated")]:
         original = connection[key]
         connection[key] = replacement

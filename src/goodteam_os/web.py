@@ -2136,10 +2136,12 @@ def handle_project_api_post(
     codex_correction_admission=None,
 ) -> tuple[int, dict[str, object]] | None:
 
-    if path in {"/api/providers", "/api/providers/models"}:
+    if path in {"/api/providers", "/api/providers/models", "/api/providers/test"}:
         from goodteam_os.providers import ProviderStore, ProviderError
         try:
             store = ProviderStore()
+            if path.endswith("/test"):
+                return 200, store.test_protocol(request)
             return 200, store.fetch_models(request) if path.endswith("/models") else store.update(request)
         except ProviderError as exc:
             raise ProjectApiError(exc.code, str(exc), exc.status) from None
@@ -2634,7 +2636,7 @@ def _is_skill_api_post_path(path: str) -> bool:
 
 
 def _check_provider_http_request(handler, path):
-    if path not in {"/api/providers", "/api/providers/models"}:
+    if path not in {"/api/providers", "/api/providers/models", "/api/providers/test"}:
         return
     client = ipaddress.ip_address(str(handler.client_address[0]))
     if not client.is_loopback or not _protected_execution_origin_is_trusted(
@@ -2649,7 +2651,7 @@ def _check_provider_http_request(handler, path):
 
 def _is_project_api_post_path(path: str) -> bool:
     return bool(
-        path in {"/api/projects/import", "/api/settings", "/api/providers", "/api/providers/models"}
+        path in {"/api/projects/import", "/api/settings", "/api/providers", "/api/providers/models", "/api/providers/test"}
         or re.fullmatch(
             r"/api/projects/[^/]+/(remove|mode|readiness/(start|input|retry|cancel)|task-assistant/(messages|actions|attachments)|team/commands)",
             path,

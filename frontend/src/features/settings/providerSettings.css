@@ -1,12 +1,10 @@
 .provider-settings { min-width: 0; }
 .provider-settings__toolbar, .provider-settings__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .provider-settings__toolbar { margin: 24px 0 16px; }
-.provider-settings__agent { margin-right: auto; font-weight: 650; }
 .provider-settings__list { display: grid; gap: 12px; }
 .provider-settings__connection { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; border: 1px solid var(--product-border); border-radius: 10px; padding: 16px; }
 .provider-settings__identity { min-width: 0; flex: 1 1 250px; }
 .provider-settings__identity p { overflow-wrap: anywhere; margin: 6px 0; }
-.provider-settings__badge { font-size: 12px; margin-left: 10px; padding: 3px 8px; border: 1px solid currentColor; border-radius: 5px; }
 .provider-settings__text-button { color: inherit; border: 0; background: transparent; cursor: pointer; padding: 8px; text-decoration: underline; text-underline-offset: 3px; }
 .provider-settings button:disabled { cursor: not-allowed; opacity: .5; }
 .provider-settings__form { border-top: 1px solid var(--product-border); margin-top: 24px; padding-top: 20px; }
@@ -16,9 +14,7 @@
 .provider-settings__form input, .provider-settings__form select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--product-border); border-radius: 7px; color: inherit; background: transparent; font: inherit; }
 .provider-settings__form small { opacity: .75; line-height: 1.6; }
 .provider-settings__wide { grid-column: 1 / -1; }
-.provider-settings__form .provider-settings__clear { display: flex; align-items: center; }
-.provider-settings__clear input { width: auto; }
-.provider-settings__form .provider-settings__actions, .provider-settings__model-picker { margin-top: 18px; }
+.provider-settings__form .provider-settings__actions { margin-top: 18px; }
 .provider-settings__delete { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .provider-settings__delete p { flex: 1 1 260px; }
 .studio-settings-section .provider-settings__error { color: var(--danger, #bc3434); }

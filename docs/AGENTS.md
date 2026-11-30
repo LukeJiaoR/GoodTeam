@@ -30,7 +30,7 @@ blocked-project-judgment.md: Project judgment when no authorized task is ready�
 bounded-goal-continuation.md: Bounded Goal continuation (first vertical slice)。
 candidate-check-receipts.md: Explicit candidate checks and acceptance visibility。
 candidate-validation.md: Merge Candidate Validation。
-codex-providers.md: Codex 和 Pi 共用 Provider 的设置、锁定与原生适配。
+codex-providers.md: 共享 Provider、各 Agent 的连接选择与原生协议测试。
 compact-settings-knowledge.md: #677 Settings and Knowledge implementation candidate。
 config-reference.md: Project Config Reference。
 confirmed-scope-additions.md: Human-confirmed later work in the existing project grant。

@@ -98,6 +98,7 @@ def _worker_job_fields(
     *,
     model_fallback: Callable[[], str] | None = None,
     worker_id: str | None = None,
+    explicit_role_model: bool = False,
 ) -> dict[str, object]:
     """Resolve the dispatching Worker for a role, enforcing Team gates.
 
@@ -111,10 +112,18 @@ def _worker_job_fields(
     resolution = resolve_worker_for_role(target, role, worker_id=worker_id)
     adapter = resolution["adapter"] if resolution else resolve_role_adapter(target, role)
     fallback_model = worker_model_for_role(role_models, role) if model_fallback is None else model_fallback()
-    if adapter == "codebuddy" and model_fallback is None:
+    if adapter == "codebuddy" and not explicit_role_model and model_fallback is None:
         # 模型留空时沿用 CodeBuddy 默认值。Codex 档位并非 CodeBuddy 模型 ID。
         primary = str(role_models.get(role, {}).get("primary", "")).strip()
         fallback_model = primary.removeprefix("codebuddy:").strip() if primary.startswith("codebuddy:") else ""
+    from goodteam_os.provider_protocols import AGENT_PROTOCOLS, canonical_agent
+    from goodteam_os.providers import ProviderStore
+
+    if canonical_agent(adapter) in AGENT_PROTOCOLS:
+        current = ProviderStore().active(adapter)
+        if current and not explicit_role_model and model_fallback is None:
+            # The queued job captures the binding and its Agent default together.
+            fallback_model = ""
     if resolution is None:
         return {
             "adapter": adapter,

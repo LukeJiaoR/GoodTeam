@@ -1,6 +1,6 @@
-"""[INPUT]: PostgreSQL 文档存储与 OpenAI SDK。
+"""[INPUT]: PostgreSQL 文档存储与原生 API 协议。
 [OUTPUT]: Provider 引用、精确版本与 Worker 启动解析、原生连接配置。
-[POS]: Codex 和 Pi 共用连接。保存和模型发现仅在原 API 地址继承密钥。
+[POS]: 各 Agent 独立选择共享连接和默认模型。保存和模型发现仅在原 API 地址继承密钥。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 from __future__ import annotations
@@ -11,8 +11,10 @@ import re
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
-import httpx
-from openai import APIError, APIStatusError, OpenAI, omit
+from goodteam_os.provider_protocols import (
+    AGENT_NAMES, AGENT_PROTOCOLS, MODEL_ID, OPENAI_PROTOCOLS, PROTOCOLS, ProviderError, canonical_agent,
+    fetch_models, matching_protocol, native_base, native_protocol, probe_protocol, supported_protocols,
+)
 
 from goodteam_os.database import database_configured
 from goodteam_os import state_documents
@@ -21,14 +23,16 @@ from goodteam_os.service import service_state_dir
 PROVIDER_KEY_ENV = "GOODTEAM_CODEX_PROVIDER_API_KEY"
 PI_PROVIDER_KEY_ENV = "GOODTEAM_PI_PROVIDER_API_KEY"
 PI_PROVIDER_ALIAS = "goodteam_api"
-_AGENT_PROTOCOLS = {"codex": ("responses",), "pi": ("responses",)}
 _PUBLIC_FIELDS = ("id", "revision", "name", "protocol", "base_url", "model")
 
 
-class ProviderError(ValueError):
-    def __init__(self, code, message, status=400):
-        super().__init__(message)
-        self.code, self.status = code, status
+def valid_reference(reference):
+    return (isinstance(reference, dict) and {"id", "revision"} <= reference.keys() <= {"id", "revision", "protocol", "model"}
+            and isinstance(reference["id"], str) and re.fullmatch(r"provider-[a-f0-9]{32}", reference["id"]) is not None
+            and type(reference["revision"]) is int and reference["revision"] > 0
+            and reference.get("protocol", "responses") in PROTOCOLS
+            and isinstance(reference.get("model", ""), str)
+            and (not reference.get("model") or MODEL_ID.fullmatch(reference["model"]) is not None))
 
 
 def _text(value, label, maximum, *, optional=False):
@@ -42,42 +46,40 @@ def _text(value, label, maximum, *, optional=False):
 
 def normalize_connection(request, previous=None):
     previous = previous or {}
-    if request.get("protocol", "responses") not in _AGENT_PROTOCOLS["codex"]:
-        raise ProviderError("unsupported_provider_protocol", "Saved connections currently support the OpenAI Responses protocol.")
+    protocols = request.get("protocols", [request["protocol"]] if "protocol" in request else supported_protocols(previous))
+    if (not isinstance(protocols, list) or not protocols or len(protocols) > len(PROTOCOLS)
+            or any(p not in PROTOCOLS for p in protocols) or len(set(protocols)) != len(protocols)):
+        raise ProviderError("unsupported_provider_protocol", "Choose one or more supported API protocols.")
     base_url = _text(request.get("base_url", ""), "Base URL", 2048)
     try:
         url = urlsplit(base_url)
         if (url.scheme not in {"https", "http"} or not url.hostname or url.username or url.password
-                or url.query or url.fragment or any(c.isspace() for c in base_url)):
+                or url.query or url.fragment or any(c.isspace() or c in "{}\\\"'" for c in base_url)):
             raise ValueError
         url.port
     except ValueError:
         raise ProviderError("invalid_provider_url", "Use an HTTP(S) Base URL without credentials, query or fragment.") from None
     path = url.path.rstrip("/") or "/v1"
-    if path.endswith(("/responses", "/chat/completions", "/models", "/embeddings")):
+    if path.endswith(("/responses", "/chat/completions", "/models", "/embeddings", "/messages")):
         raise ProviderError("invalid_provider_url", "Enter the API base URL, such as https://api.example.com/v1.")
     base_url = urlunsplit((url.scheme, url.netloc, path, "", ""))
     saved_key = previous.get("api_key", "") if base_url == previous.get("base_url") else ""
-    model = _text(request.get("model", ""), "Model", 200, optional=True)
+    model = _text(request.get("model", previous.get("model", "")), "Model", 200, optional=True)
     if model and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", model) is None:
         raise ProviderError("invalid_provider_model", "Enter a model identifier without spaces.")
     return {
-        "protocol": "responses",
+        "protocol": protocols[0], "protocols": protocols,
         "name": _text(request.get("name", ""), "Provider name", 100),
         "base_url": base_url, "model": model,
         "api_key": _text(request.get("api_key", saved_key), "API Key", 8192, optional=True),
     }
 
 
-def check_agent_connection(agent, connection):
-    if connection["protocol"] not in _AGENT_PROTOCOLS.get(agent, ()):
-        raise ProviderError("unsupported_provider_protocol", f"{agent} does not support this connection protocol.")
-    if agent == "pi" and not connection["api_key"]:
-        raise ProviderError("pi_provider_key_required", "Pi requires an API key for a shared Responses connection.")
-
-
 def public_connection(value):
-    return {**{key: value[key] for key in _PUBLIC_FIELDS}, "has_api_key": bool(value["api_key"])}
+    return {**{key: value[key] for key in _PUBLIC_FIELDS}, "protocols": supported_protocols(value),
+            "agent_protocols": {agent: protocol for agent in AGENT_PROTOCOLS
+                                if (protocol := matching_protocol(agent, value))},
+            "has_api_key": bool(value["api_key"])}
 
 
 class ProviderStore:
@@ -97,9 +99,14 @@ class ProviderStore:
             for item in data["providers"]:
                 assert re.fullmatch(r"provider-[a-f0-9]{32}", item["id"]) and item["id"] not in ids
                 assert type(item["revision"]) is int and item["revision"] > 0
-                assert normalize_connection(item) == {k: item[k] for k in normalize_connection(item)}
+                normalized = normalize_connection(item)
+                assert normalized == {**{k: item[k] for k in normalized if k != "protocols"},
+                                      "protocols": supported_protocols(item)}
                 ids.add(item["id"])
-            assert all(k in _AGENT_PROTOCOLS and v in ids for k, v in data["active"].items())
+            assert all(k in AGENT_PROTOCOLS and v in ids for k, v in data["active"].items())
+            assert isinstance(data.get("agent_models", {}), dict)
+            for agent, model in data.get("agent_models", {}).items():
+                assert agent in data["active"] and isinstance(model, str) and (not model or MODEL_ID.fullmatch(model))
             embedding = data.get("embeddings")
             if embedding is not None:
                 assert set(embedding) == {"provider_id", "model", "revision"}
@@ -124,14 +131,23 @@ class ProviderStore:
     def _view(data, *, configured):
         return {"configured": configured, "storage": "postgresql",
                 "revision": data["revision"], "active": data["active"],
-                "embeddings": data.get("embeddings"),
+                "embeddings": data.get("embeddings"), "agent_models": data.get("agent_models", {}),
+                "protocols": list(PROTOCOLS),
                 "providers": [public_connection(p) for p in data["providers"]],
-                "agents": [{"id": agent, "protocols": list(protocols)}
-                           for agent, protocols in _AGENT_PROTOCOLS.items()]}
+                "agents": [{"id": agent, "name": AGENT_NAMES[agent], "protocols": list(protocols),
+                            "requires_key": agent != "codex", "manager": agent in {"codex", "codebuddy"}}
+                           for agent, protocols in AGENT_PROTOCOLS.items()]}
+
+    def active_connections(self):
+        data = self.read()
+        by_id = {p["id"]: p for p in data["providers"]}
+        models = data.get("agent_models", {})
+        return {agent: {**by_id[identifier], "protocol": native_protocol(agent, by_id[identifier]),
+                        **({"model": models[agent], "agent_model": models[agent]} if agent in models else {})}
+                for agent, identifier in data["active"].items()}
 
     def active(self, agent="codex"):
-        data = self.read()
-        return next((p for p in data["providers"] if p["id"] == data["active"].get(agent)), None)
+        return self.active_connections().get(canonical_agent(agent))
 
     def embedding_connection(self):
         data = self.read()
@@ -159,7 +175,9 @@ class ProviderStore:
                             revision=(previous["revision"] + 1 if previous else 1))
                 for agent, active_id in data["active"].items():
                     if active_id == identifier:
-                        check_agent_connection(agent, item)
+                        native_protocol(agent, item)
+                if identifier and identifier == (data.get("embeddings") or {}).get("provider_id") and not any(p in OPENAI_PROTOCOLS for p in item["protocols"]):
+                    raise ProviderError("provider_in_use", "Choose another embedding provider before changing its protocols.", 409)
                 data["providers"] = [item if p["id"] == identifier else p for p in data["providers"]]
                 if previous is None:
                     if len(data["providers"]) >= 100:
@@ -167,12 +185,22 @@ class ProviderStore:
                     data["providers"].append(item)
             elif action == "activate":
                 agent = request.get("agent", "codex")
-                if not isinstance(agent, str) or agent not in _AGENT_PROTOCOLS:
+                if not isinstance(agent, str) or canonical_agent(agent) not in AGENT_PROTOCOLS:
                     raise ProviderError("invalid_provider", "Unknown agent.")
+                agent = canonical_agent(agent)
+                models = data.setdefault("agent_models", {})
                 if previous is None:
+                    models.pop(agent, None)
                     data["active"].pop(agent, None)
                 else:
-                    check_agent_connection(agent, previous)
+                    native_protocol(agent, previous)
+                    if "model" in request:
+                        model = _text(request["model"], "Default model", 200, optional=True)
+                        if model and not MODEL_ID.fullmatch(model):
+                            raise ProviderError("invalid_provider_model", "Enter a valid model ID.")
+                        models[agent] = model
+                    elif data["active"].get(agent) != identifier:
+                        models.pop(agent, None)
                     data["active"][agent] = identifier
             elif action == "delete" and previous:
                 if identifier in data["active"].values() or identifier == (data.get("embeddings") or {}).get("provider_id"):
@@ -183,8 +211,11 @@ class ProviderStore:
                 if not isinstance(provider_id, str):
                     raise ProviderError("invalid_provider", "Choose a saved embedding provider.")
                 if provider_id:
-                    if provider_id not in {p["id"] for p in data["providers"]}:
+                    selected = next((p for p in data["providers"] if p["id"] == provider_id), None)
+                    if selected is None:
                         raise ProviderError("provider_not_found", "Choose a saved embedding provider.", 404)
+                    if not any(p in OPENAI_PROTOCOLS for p in supported_protocols(selected)):
+                        raise ProviderError("unsupported_provider_protocol", "Memory retrieval requires an OpenAI-compatible embeddings endpoint.")
                     model = _text(request.get("model", ""), "Embedding model", 200)
                     if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", model) is None:
                         raise ProviderError("invalid_provider_model", "Enter a model identifier without spaces.")
@@ -200,8 +231,13 @@ class ProviderStore:
             return self._view(data, configured=True)
 
     def capture(self, agent="codex"):
-        current = self.active(agent)
-        return {"id": current["id"], "revision": current["revision"]} if current else None
+        return self.reference(self.active(agent))
+
+    @staticmethod
+    def reference(current):
+        return ({"id": current["id"], "revision": current["revision"],
+                 **({"protocol": current["protocol"]} if current["protocol"] != "responses" else {}),
+                 **({"model": current["agent_model"]} if "agent_model" in current else {})} if current else None)
 
     def resolve_worker(self, reference, *, agent="codex"):
         """Use the current configuration of the connection selected for this Worker."""
@@ -215,55 +251,30 @@ class ProviderStore:
             return None  # Historical/local jobs never acquire a newly activated connection.
         data = self.read()
         for item in data["providers"]:
-            if (isinstance(reference, dict) and set(reference) == {"id", "revision"}
-                    and type(reference["revision"]) is int and reference["revision"] > 0
-                    and reference["id"] == item["id"]
+            if (valid_reference(reference) and reference["id"] == item["id"]
                     and (not require_revision or reference["revision"] == item["revision"])):
-                check_agent_connection(agent, item)
-                return item
+                protocol = native_protocol(agent, item, reference.get("protocol", "responses"))
+                return {**item, "protocol": protocol, "model": reference.get("model", item["model"])}
         if not require_revision:
             raise ProviderError("provider_not_found", "This job's provider is unavailable. Choose another provider for a new task.", 409)
         raise ProviderError("provider_connection_changed", "This job's provider was edited or removed. Create a new task.", 409)
 
-    def fetch_models(self, request):
+    def _draft(self, request):
         previous = None
         if request.get("id"):
             previous = next((p for p in self.read()["providers"] if p["id"] == request["id"]), None)
             if previous is None:
                 raise ProviderError("provider_not_found", "Provider no longer exists.", 404)
-        defaults = {key: previous[key] for key in ("protocol", "name", "base_url", "model")} if previous else {}
-        connection = normalize_connection({**defaults, **request}, previous)
-        return fetch_models(connection)
+        defaults = {key: previous[key] for key in ("name", "base_url", "model")} if previous else {}
+        return normalize_connection({**defaults, **request}, previous)
 
+    def fetch_models(self, request):
+        connection = self._draft(request)
+        return fetch_models(connection, request.get("test_protocol", connection["protocol"]))
 
-def fetch_models(connection):
-    try:
-        # Explicit transport settings preserve the credential/redirect boundary.
-        # Disable SDK retries so discovery stays a single bounded request.
-        with OpenAI(base_url=connection["base_url"], api_key=connection["api_key"] or "unused",
-                    max_retries=0, timeout=10,
-                    http_client=httpx.Client(follow_redirects=False, timeout=10)) as client:
-            with client.models.with_streaming_response.list(
-                extra_headers={} if connection["api_key"] else {"Authorization": omit},
-            ) as response:
-                raw = bytearray()
-                for chunk in response.iter_bytes():
-                    raw.extend(chunk)
-                    if len(raw) > 1024 * 1024:
-                        raise ValueError
-        payload = json.loads(raw)
-        values = payload.get("data", payload.get("models"))
-        if not isinstance(values, list):
-            raise ValueError
-        ids = {v.get("id", v.get("slug")) for v in values if isinstance(v, dict)
-               and isinstance(v.get("id", v.get("slug")), str)}
-        models = sorted(v for v in ids if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", v))
-        return {"models": models[:2000], "source": "provider"}
-    except APIStatusError as exc:
-        code = "provider_auth_failed" if exc.status_code in {401, 403} else "provider_models_unavailable"
-        raise ProviderError(code, "Model discovery failed. Check the Base URL and API Key.", 400) from None
-    except (APIError, httpx.HTTPError, TimeoutError, OSError, ValueError, AttributeError):
-        raise ProviderError("provider_models_unavailable", "Could not read the model list. You can enter a model ID manually.", 400) from None
+    def test_protocol(self, request):
+        connection = self._draft(request)
+        return probe_protocol(connection, request.get("test_protocol", connection["protocol"]), request.get("test_model"))
 
 
 def codex_connection_arguments(connection):
@@ -280,10 +291,14 @@ def codex_connection_arguments(connection):
 
 
 def pi_connection_configuration(connection, model):
-    check_agent_connection("pi", connection)
+    protocol = native_protocol("pi", connection, connection.get("protocol", "responses"))
     if not model:
         raise ProviderError("pi_provider_model_required", "Choose a Pi model or set a default model on the shared connection.")
+    base = native_base(connection["base_url"], protocol)
     return {"providers": {PI_PROVIDER_ALIAS: {
-        "baseUrl": connection["base_url"], "api": "openai-responses",
+        "baseUrl": base + "/v1beta" if protocol == "gemini" else base, "api": {
+            "responses": "openai-responses", "chat_completions": "openai-completions",
+            "anthropic": "anthropic-messages", "gemini": "google-generative-ai",
+        }[protocol],
         "apiKey": "$" + PI_PROVIDER_KEY_ENV, "models": [{"id": model}],
     }}}

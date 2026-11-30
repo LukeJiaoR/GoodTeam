@@ -6,7 +6,7 @@ import { test, expect } from './fixtures.js';
 test('compact settings and knowledge retain project context, controls and readable responsive layouts', async ({ page, fixture }, testInfo) => {
   await page.route('**/api/providers', route => {
     expect(route.request().method()).toBe('GET');
-    return route.fulfill({ json: { configured: true, revision: 1, active: { codex: 'fixture' }, providers: [
+    return route.fulfill({ json: { configured: true, revision: 1, protocols: ['responses'], active: { codex: 'fixture' }, providers: [
       { id: 'fixture', name: 'Local UI fixture · retained project connection', agent: 'codex', protocol: 'responses',
         base_url: 'https://example.invalid/v1', model: 'fixture-only', has_api_key: true },
     ] } });
@@ -20,6 +20,7 @@ test('compact settings and knowledge retain project context, controls and readab
   const metrics = [];
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto(`/projects/${fixture.key}/settings`);
+  await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'API providers' }).click();
   await expect(page.getByRole('article', { name: 'Local UI fixture · retained project connection' })).toBeVisible();
   await page.getByRole('button', { name: 'Add provider', exact: true }).click();
   await expect(page.getByRole('form', { name: 'Add provider' })).toBeVisible();

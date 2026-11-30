@@ -31,7 +31,16 @@ test('project settings keeps deep-linked work context and exposes named navigati
   const router = openSettings('/projects/DEMO/work?view=outcomes');
   await user.click(screen.getByRole('link', { name: 'Settings', exact: true }));
   expect(router.state.location.pathname).toBe('/projects/DEMO/settings');
-  expect(screen.getByRole('link', { name: 'Configure team' })).toHaveAttribute('href', '/projects/DEMO/team');
+  const categories = within(screen.getByRole('navigation', { name: 'Settings categories' }));
+  await user.click(categories.getByRole('link', { name: 'Agents' }));
+  expect(router.state.location.search).toBe('?section=agents');
+  expect(screen.queryByRole('group', { name: 'Appearance' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Team and execution' })).toBeNull();
+  await user.click(categories.getByRole('link', { name: 'Team and execution' }));
+  expect(router.state.location.search).toBe('?section=team');
+  expect(categories.getByRole('link', { name: 'Team and execution' })).toHaveAttribute('aria-current', 'page');
+  expect(screen.getByRole('region', { name: 'Team and execution' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Agent connections' })).toBeNull();
   expect(screen.getByRole('link', { name: 'Workbench' })).toHaveAttribute('aria-label', 'Workbench');
   await user.click(screen.getByRole('link', { name: 'Workbench' }));
   expect(router.state.location.pathname + router.state.location.search).toBe('/projects/DEMO/work?view=outcomes');

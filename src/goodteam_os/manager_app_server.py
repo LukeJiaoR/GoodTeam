@@ -128,15 +128,20 @@ class ManagerAppServer:
 
     def _runtime_config(self):
         from goodteam_os.database import provider_environment
-        from goodteam_os.manager_execution import configured_manager_provider, _configured_manager_model, _manager_settings, _model_name
+        from goodteam_os.manager_execution import configured_manager_provider, manager_connection, _manager_settings
         from goodteam_os.projects import load_project_target
 
         target = load_project_target(self.config)
         settings = _manager_settings(target)
-        public = {"model": _model_name(_configured_manager_model(target)),
+        from goodteam_os.providers import PROVIDER_KEY_ENV, ProviderStore, codex_connection_arguments
+
+        connection, model = manager_connection(target)
+        public = {"model": model,
                   "reasoning_depth": settings.get("reasoning_depth", "high"),
                   "additional_prompt": settings.get("additional_prompt", ""),
-                  "provider_authority": "native_managed"}
+                  "provider_authority": "saved_connection" if connection else "native_managed"}
+        if connection:
+            public["provider_connection"] = ProviderStore.reference(connection)
         if configured_manager_provider(target) == "codebuddy":
             binary = os.environ.get("GOODTEAM_CODEBUDDY_PATH") or shutil.which("codebuddy")
             if not binary:
@@ -148,7 +153,12 @@ class ManagerAppServer:
         if not binary:
             raise _error("Codex app-server is unavailable. Install Codex or set GOODTEAM_CODEX_PATH.")
         fingerprint = sha256(json.dumps(public, sort_keys=True).encode()).hexdigest()
-        return [binary, "app-server"], provider_environment(), public, fingerprint
+        env = provider_environment()
+        command = [binary, "app-server"]
+        if connection:
+            command.extend(codex_connection_arguments(connection))
+            env[PROVIDER_KEY_ENV] = connection["api_key"]
+        return command, env, public, fingerprint
 
     def _connect(self, command, env, fingerprint):
         if self.client is not None and self.client.alive and self.fingerprint == fingerprint:
@@ -177,9 +187,17 @@ class ManagerAppServer:
     def _open_codebuddy(self, binary, public, instructions, tools, resume, timeout):
         from goodteam_os.codebuddy_manager import CodeBuddyManager
 
-        client = CodeBuddyManager(binary, state=self.store.path.parent / "codebuddy-manager",
+        from goodteam_os.providers import ProviderStore
+
+        reference = public.get("provider_connection")
+        connection = ProviderStore().resolve(reference, agent="codebuddy")
+        state = self.store.path.parent / "codebuddy-manager"
+        if connection:
+            state = state / sha256(json.dumps([reference, public["model"]], sort_keys=True).encode()).hexdigest()
+        client = CodeBuddyManager(binary, state=state,
             instructions=instructions, model=public["model"], effort=public["reasoning_depth"],
-            timeout=timeout, specs=tools.specs(), on_event=self._event, on_request=self._request)
+            timeout=timeout, specs=tools.specs(), on_event=self._event, on_request=self._request,
+            **({"connection": connection} if connection else {}))
         try:
             client.start()
             return client, client.open_session(resume)
@@ -479,6 +497,7 @@ class ManagerAppServer:
                     if previous and "context" in previous:
                         context = previous["context"]
                     may_start = not previous or previous.get("status") == "not_accepted"
+                    retry_config = None
                     if previous and previous.get("status") != "not_accepted":
                         if logical_id not in self.by_request:
                             recovered = self.reconcile(logical_id)
@@ -489,8 +508,11 @@ class ManagerAppServer:
                             native_status = recovered.get("native_status") or previous.get("native_status")
                             if not explicit_retry or native_status not in {"failed", "interrupted", "rejected"}:
                                 raise _error("Original Manager turn needs reconciliation; it was not replayed.", "manager_interrupted")
-                            _command, _env, retry_runtime, _fingerprint = self._runtime_config()
-                            if not background and previous.get("runtime") != retry_runtime:
+                            retry_config = self._runtime_config()
+                            retry_runtime = retry_config[2]
+                            original_runtime = previous.get("runtime") or {}
+                            if (original_runtime.get("provider_connection") != retry_runtime.get("provider_connection")
+                                    or not background and original_runtime != retry_runtime):
                                 raise _error("Retry must keep the original Manager provider and runtime.", "manager_runtime_changed")
                             # The UI's new attempt explicitly permits another turn;
                             # original inputs, tool receipts and history stay bound.
@@ -502,7 +524,7 @@ class ManagerAppServer:
                         else:
                             turn = self.by_request[logical_id]
                     if may_start:
-                        command, env, public, fingerprint = self._runtime_config()
+                        command, env, public, fingerprint = retry_config or self._runtime_config()
                         if (background and self.fingerprint != fingerprint
                                 and any(not item.done.is_set() for item in self.active.values())):
                             from goodteam_os.manager_execution import ManagerResourceBusy
@@ -559,7 +581,8 @@ class ManagerAppServer:
                             saved_fingerprint = saved.get("fingerprint", "")
                             same_thread_mode = saved_fingerprint.endswith(":chat-only") == tools.skill_storage_unavailable
                             same_runtime = (saved_fingerprint == thread_fingerprint
-                                            or adapter == "codex-app-server" and background and same_thread_mode)
+                                            or adapter == "codex-app-server" and background and same_thread_mode
+                                            and saved.get("provider_connection") == public.get("provider_connection"))
                             if (saved and same_runtime and memory_revision is not None
                                     and saved.get("memory_revision") == memory_revision):
                                 resume = saved["thread_id"]
@@ -581,10 +604,12 @@ class ManagerAppServer:
                             self.active[thread_key] = turn
                             self.by_request[logical_id] = turn
                             owner = attached = True
+                            connection_bound = "provider_connection" in public
                             def bind(session):
                                 state = session.setdefault("manager_app_server", {})
                                 state.setdefault("threads", {})[saved_key] = {"thread_id": thread_id,
-                                                  "fingerprint": thread_fingerprint, "memory_revision": memory_revision}
+                                                  "fingerprint": thread_fingerprint, "memory_revision": memory_revision,
+                                                  **({"provider_connection": public["provider_connection"]} if connection_bound else {})}
                                 return session
                             self._record(logical_id, input_digest=input_digest, text=text, context=context,
                                 phase=phase, run_id=run_id, thread_id=thread_id, turn_id="", status="starting",
@@ -672,6 +697,12 @@ class ManagerAppServer:
             return {**record, "status": "interrupted"}
         if not record.get("thread_id") or not record.get("turn_id"):
             return {**record, "status": "interrupted"}
+        from goodteam_os.providers import ProviderStore
+
+        current = ProviderStore().active("codex")
+        reference = ProviderStore.reference(current) if current and "agent_model" in current else None
+        if (record.get("runtime") or {}).get("provider_connection") != reference:
+            return {**record, "status": "interrupted"}
         if configured_manager_provider(load_project_target(self.config)) == "codebuddy":
             # 历史 Codex 请求始终向 Codex 查询，不能交给当前选中的 ACP。
             if self.client is None or not self.client.alive:
@@ -680,14 +711,21 @@ class ManagerAppServer:
                 binary = os.environ.get("GOODTEAM_CODEX_PATH") or shutil.which("codex")
                 if not binary:
                     return {**record, "status": "interrupted"}
-                client = CodexAppServer([binary, "app-server"], cwd=self.root, env=provider_environment())
+                from goodteam_os.providers import PROVIDER_KEY_ENV, codex_connection_arguments
+                command, env = [binary, "app-server"], provider_environment()
+                if reference:
+                    command.extend(codex_connection_arguments(current))
+                    env[PROVIDER_KEY_ENV] = current["api_key"]
+                client = CodexAppServer(command, cwd=self.root, env=env)
                 try:
                     client.start()
                     return self._reconcile_codex(client, record, logical_id)
                 finally:
                     client.close()
             return self._reconcile_codex(self.client, record, logical_id)
-        command, env, _public, fingerprint = self._runtime_config()
+        command, env, public, fingerprint = self._runtime_config()
+        if public.get("provider_connection") != reference or public.get("adapter", "codex-app-server") != "codex-app-server":
+            return {**record, "status": "interrupted"}
         self._connect(command, env, fingerprint)
         return self._reconcile_codex(self.client, record, logical_id)
 

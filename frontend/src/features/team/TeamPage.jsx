@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 项目团队快照、运行配置目录与团队命令 API。
- * [OUTPUT]: 按职责显示角色配置，提供独立的 Worker 管理入口。
+ * [OUTPUT]: 在团队页及项目设置中按职责配置角色、任务助手和 Worker。
  * [POS]: 连接角色、任务助手和 Worker 的配置对话框，按项目保留编辑状态和历史读取。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -153,12 +153,13 @@ function HistoryPanel({ api, projectKey, onClose, t }) {
   );
 }
 
-export default function TeamPage({ api = settingsApi }) {
+export default function TeamPage({ api = settingsApi, inSettings = false }) {
   const { projectKey = '' } = useParams();
-  return <ProjectTeam key={projectKey} api={api} projectKey={projectKey} />;
+  const content = <ProjectTeam key={projectKey} api={api} projectKey={projectKey} inSettings={inSettings} />;
+  return inSettings ? content : <main id="main-content" className="team-page">{content}</main>;
 }
 
-function ProjectTeam({ api, projectKey }) {
+function ProjectTeam({ api, projectKey, inSettings }) {
   const { t } = useOutletContext();
   const { data, error, refresh, status } = useProjectState(projectKey, { api: { getProjectState: api.getProjectSettings }, poll: true });
   const { agents, error: loadError, failedProvider, loadCatalog } = useAgentCatalog(api);
@@ -233,15 +234,11 @@ function ProjectTeam({ api, projectKey }) {
     setDialog(next);
   };
 
-  if (status === 'loading') return <main id="main-content" className="team-page"><div className="team-page-skeleton" role="status" aria-label={t('product.states.loading')}><span /><span /><span /></div></main>;
-  if (status === 'error' && !data) return <main id="main-content" className="team-page"><ProductError error={error} onRetry={() => refresh()} t={t} /></main>;
-  if (!team) {
-    return (
-      <main id="main-content" className="team-page">
-        <PageHeading title={t('team.title')} description={t('team.unavailable')} />
-      </main>
-    );
-  }
+  const headingAs = inSettings ? 'h2' : 'h1';
+  const title = t(inSettings ? 'settings.team' : 'team.title');
+  if (status === 'loading') return <div className="team-page-skeleton" role="status" aria-label={t('product.states.loading')}><span /><span /><span /></div>;
+  if (status === 'error' && !data) return <ProductError error={error} onRetry={() => refresh()} t={t} />;
+  if (!team) return <PageHeading headingAs={headingAs} title={title} description={t('team.unavailable')} />;
 
   const counts = capabilityCounts(team.roles);
   const responsibilities = groupTeamRoles(team.roles);
@@ -265,11 +262,12 @@ function ProjectTeam({ api, projectKey }) {
   };
 
   return (
-    <main id="main-content" className="team-page">
+    <>
       <PageHeading
         compact
-        eyebrow={data?.start_context?.project_name || projectKey}
-        title={t(manageWorkers ? 'team.manageWorkers' : 'team.title')}
+        headingAs={headingAs}
+        eyebrow={inSettings ? undefined : data?.start_context?.project_name || projectKey}
+        title={manageWorkers ? t('team.manageWorkers') : title}
         description={manageWorkers ? undefined : t('team.description')}
         actions={(
           <>
@@ -454,6 +452,6 @@ function ProjectTeam({ api, projectKey }) {
           t={t}
         />
       ) : null}
-    </main>
+    </>
   );
 }

@@ -176,7 +176,7 @@ def dispatch_policy(task):
 def _runtime_tracks(workspace, project_config, project_key, root, tasks, proposals):
     from goodteam_os.project_runtime import resolve_project_runtime_root
     from goodteam_os.projects import load_project_target
-    from goodteam_os.models import resolve_project_model_profile
+    from goodteam_os.models import _project_role_overrides, resolve_project_model_profile
     from goodteam_os.web import resolve_runtime_model_config
     from goodteam_os.worker_routing import _worker_job_fields
 
@@ -193,7 +193,9 @@ def _runtime_tracks(workspace, project_config, project_key, root, tasks, proposa
             explicit_profile=str(requested.get("model_profile") or target.get("model_profile") or "balanced"),
             role_overrides=requested.get("role_model_overrides") or [],
         )
-        return _worker_job_fields(target, str(task["role"]), role_models,
+        overrides = _project_role_overrides(target.get("role_model_overrides", {})) + (requested.get("role_model_overrides") or [])
+        explicit = any(item.partition("=")[0].strip() == task["role"] for item in overrides)
+        return _worker_job_fields(target, str(task["role"]), role_models, explicit_role_model=explicit,
                                  **({"worker_id": task["worker_id"]} if "worker_id" in task else {}))
 
     tracks = [{
