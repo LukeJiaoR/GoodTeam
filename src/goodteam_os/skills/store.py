@@ -17,7 +17,7 @@ import stat
 from typing import Iterator
 from uuid import uuid4
 
-from .filesystem import directory, exclusive_file_lock, regular_file, subdirectory, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, replace_file, subdirectory, write_new
 from .models import (
     InstalledSkill, PackageLimits, Publication, SkillConflict, SkillDiagnostic,
     SkillError, SkillPackageVersion, SkillScope, SkillSource, bounded_text,
@@ -166,16 +166,7 @@ class SkillStore:
         data = canonical_json(value).encode()
         if len(data) > MAX_INDEX_BYTES:
             raise SkillError("store_limit", "Skill metadata limit reached; no mutation committed.")
-        temporary = ".index-" + uuid4().hex
-        try:
-            write_new(fd, temporary, data)
-            os.replace(temporary, "index.json", src_dir_fd=fd, dst_dir_fd=fd)
-            os.fsync(fd)
-        finally:
-            try:
-                os.unlink(temporary, dir_fd=fd)
-            except FileNotFoundError:
-                pass
+        replace_file(fd, "index.json", data)
 
     @staticmethod
     def _version(raw: dict) -> SkillPackageVersion:

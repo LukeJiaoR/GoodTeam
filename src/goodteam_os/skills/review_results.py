@@ -9,14 +9,12 @@ from __future__ import annotations
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime
-import os
 import re
 from pathlib import Path
-from uuid import uuid4
 
 from . import worker_requests as requests
 from .content import MAX_CONTEXT_BYTES, OBSERVED_STAGES, SkillContextProvider, _bytes, _decode, _publish_immutable
-from .filesystem import directory, exclusive_file_lock, regular_file, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, replace_file
 from .models import SkillConflict, SkillError, content_digest, identifier
 from .review_capture import CapturedReviewTurn
 from .codex_reads import resource_witnesses, validate_witnesses
@@ -35,16 +33,7 @@ def _now():
 
 
 def _replace(fd: int, name: str, value: dict) -> None:
-    temporary = ".review-stage-" + uuid4().hex
-    try:
-        write_new(fd, temporary, _bytes(value))
-        os.replace(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
-        os.fsync(fd)
-    finally:
-        try:
-            os.unlink(temporary, dir_fd=fd)
-        except FileNotFoundError:
-            pass
+    replace_file(fd, name, _bytes(value))
 
 
 def _read_optional(fd: int, name: str):

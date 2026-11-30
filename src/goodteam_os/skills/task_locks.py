@@ -15,10 +15,9 @@ from datetime import UTC, datetime
 import os
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from .bindings import normalize_binding, normalize_items
-from .filesystem import directory, exclusive_file_lock, regular_file, subdirectory, write_new
+from .filesystem import directory, exclusive_file_lock, regular_file, replace_file, subdirectory
 from .models import SkillConflict, SkillError, SkillScope, bounded_text, canonical_json, content_digest, decode_stored_object, identifier
 from .store import SkillStore
 
@@ -156,16 +155,7 @@ class TaskSkillLockStore:
         data = (canonical_json(payload) + "\n").encode("utf-8")
         if len(data) > MAX_REGISTRY_BYTES:
             raise SkillError("snapshot_limit", "Task Skill registry size limit reached.")
-        temporary = ".index-" + uuid4().hex
-        try:
-            write_new(fd, temporary, data)
-            os.replace(temporary, "index.json", src_dir_fd=fd, dst_dir_fd=fd)
-            os.fsync(fd)
-        finally:
-            try:
-                os.unlink(temporary, dir_fd=fd)
-            except FileNotFoundError:
-                pass
+        replace_file(fd, "index.json", data)
 
     def _validate_ref(self, ref: object, schema: str) -> dict[str, Any]:
         if (not isinstance(ref, dict) or set(ref) != {"schema_version", "resource_schema", "scope", "id", "digest"}
@@ -186,16 +176,7 @@ class TaskSkillLockStore:
             try:
                 existing, _ = regular_file(objects, name, maximum=MAX_RESOURCE_BYTES)
             except FileNotFoundError:
-                temporary = ".object-" + uuid4().hex
-                try:
-                    write_new(objects, temporary, data, mode=0o400)
-                    os.replace(temporary, name, src_dir_fd=objects, dst_dir_fd=objects)
-                    os.fsync(objects)
-                finally:
-                    try:
-                        os.unlink(temporary, dir_fd=objects)
-                    except FileNotFoundError:
-                        pass
+                replace_file(objects, name, data, mode=0o400)
             else:
                 if existing != data:
                     raise SkillError("snapshot_corrupt", "Existing immutable snapshot bytes do not match.")
