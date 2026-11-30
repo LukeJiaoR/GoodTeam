@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 团队角色与绑定视图。
- * [OUTPUT]: 展示角色基线，提交未来任务的 Skill 绑定。
+ * [OUTPUT]: 展示当前角色基线，按所选版本和包摘要提交 Skill 绑定。
  * [POS]: 团队设置页面的角色配置，复用 Skill 库读取结果与 Team 对话框外框。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -21,11 +21,11 @@ function initialSelections(role) {
   return Object.fromEntries((role?.skillBinding?.items || []).map((item) => [
     item.skill_id,
     {
-      skillId: item.skill_id,
-      versionId: item.version_id,
+      skill_id: item.skill_id,
+      version_id: item.version_id,
       activation: item.activation || 'required',
       enabled: item.enabled !== false,
-      packageDigest: item.package_digest || '',
+      package_digest: item.package_digest || '',
     },
   ]));
 }
@@ -63,65 +63,47 @@ export default function RoleSkillsDialog({
   );
   const staleBaseline = openedBindingRevision !== role.skillBinding.bindingRevision;
 
-  const toggleSkill = (skill, checked) => {
+  const removeSkill = (skillId) => {
     setSelections((current) => {
       const next = { ...current };
-      if (!checked) {
-        delete next[skill.skill_id];
-        return next;
-      }
-      const version = skill.versions?.at(-1);
-      if (!version) return next;
-      next[skill.skill_id] = {
-        skillId: skill.skill_id,
-        versionId: version.version_id,
-        activation: 'required',
-        enabled: true,
-        packageDigest: version.package_digest,
-      };
+      delete next[skillId];
       return next;
     });
   };
 
-  const updateSelection = (skillId, patch) => {
-    setSelections((current) => {
-      const existing = current[skillId];
-      if (!existing) return current;
-      const skill = installedById.get(skillId);
-      const next = { ...existing, ...patch };
-      if (patch.versionId) {
-        const version = findVersion(skill, patch.versionId);
-        next.packageDigest = version?.package_digest || '';
-      }
-      return { ...current, [skillId]: next };
-    });
+  const toggleSkill = (skill, checked) => {
+    if (!checked) return removeSkill(skill.skill_id);
+    const version = skill.versions?.at(-1);
+    if (version) setSelections((current) => ({
+      ...current,
+      [skill.skill_id]: {
+        skill_id: skill.skill_id, version_id: version.version_id, package_digest: version.package_digest,
+        activation: 'required', enabled: true,
+      },
+    }));
   };
 
-  const selectedIds = new Set(Object.keys(selections));
-  const missingSelections = libraryReady ? Object.values(selections).filter((item) => {
-    const skill = installedById.get(item.skillId);
-    return !skill || !findVersion(skill, item.versionId);
-  }) : [];
+  const updateSelection = (skillId, patch) => {
+    setSelections((current) => current[skillId]
+      ? { ...current, [skillId]: { ...current[skillId], ...patch } }
+      : current);
+  };
+
+  const bindings = Object.values(selections);
+  const missingSelections = libraryReady
+    ? bindings.filter((item) => !findVersion(installedById.get(item.skill_id), item.version_id))
+    : [];
   const submitBlocked = saving || refreshing
     || (mode === 'custom' && (!libraryReady || missingSelections.length > 0));
 
   const submit = (event) => {
     event.preventDefault();
     if (submitBlocked) return;
-    const bindings = mode === 'custom'
-      ? Object.values(selections).map((selection) => ({
-        skill_id: selection.skillId,
-        version_id: selection.versionId,
-        package_digest: selection.packageDigest,
-        activation: selection.activation,
-        enabled: selection.enabled,
-      }))
-      : [];
     onSubmit({
       kind: 'set_role_skills',
       subject: role.skillBinding.subject || `role:${role.role}`,
       mode,
-      bindings,
+      bindings: mode === 'custom' ? bindings.map((item) => ({ ...item })) : [],
       expected_binding_revision: submissionBaseline.bindingRevision,
     }, { expectedTeamRevision: submissionBaseline.teamRevision });
   };
@@ -190,34 +172,19 @@ export default function RoleSkillsDialog({
 
         <fieldset className="team-skills-dialog__modes">
           <legend>{t('team.roleSkills.methodMode')}</legend>
-          <label>
-            <input
-              type="radio"
-              name="role-skill-mode"
-              value="default"
-              checked={mode === 'default'}
-              onChange={() => setMode('default')}
-              disabled={saving}
-            />
-            <span>
-              <strong>{t('team.roleSkills.defaultMode')}</strong>
-              <small>{role.skillBinding.defaultPackages?.join(' · ') || t('team.roleSkills.defaultModeHint')}</small>
-            </span>
-          </label>
-          <label>
-            <input
-              type="radio"
-              name="role-skill-mode"
-              value="custom"
-              checked={mode === 'custom'}
-              onChange={() => setMode('custom')}
-              disabled={saving}
-            />
-            <span>
-              <strong>{t('team.roleSkills.customMode')}</strong>
-              <small>{t('team.roleSkills.customModeHint')}</small>
-            </span>
-          </label>
+          {[
+            ['default', t('team.roleSkills.defaultMode'), role.skillBinding.defaultPackages?.join(' · ') || t('team.roleSkills.defaultModeHint')],
+            ['custom', t('team.roleSkills.customMode'), t('team.roleSkills.customModeHint')],
+          ].map(([value, title, hint]) => (
+            <label key={value}>
+              <input type="radio" name="role-skill-mode" value={value} checked={mode === value}
+                onChange={() => setMode(value)} disabled={saving} />
+              <span>
+                <strong>{title}</strong>
+                <small>{hint}</small>
+              </span>
+            </label>
+          ))}
         </fieldset>
 
         {mode === 'custom' ? (
@@ -258,16 +225,12 @@ export default function RoleSkillsDialog({
                 </div>
                 <ul>
                   {missingSelections.map((item) => (
-                    <li key={item.skillId}>
-                      <code>{item.skillId}</code>
+                    <li key={item.skill_id}>
+                      <code>{item.skill_id}</code>
                       <button
                         type="button"
                         className="team-text-button"
-                        onClick={() => setSelections((current) => {
-                          const next = { ...current };
-                          delete next[item.skillId];
-                          return next;
-                        })}
+                        onClick={() => removeSkill(item.skill_id)}
                         disabled={saving}
                       >
                         {t('team.roleSkills.remove')}
@@ -281,9 +244,9 @@ export default function RoleSkillsDialog({
             <ul className="team-skills-dialog__list">
               {librarySkills.map((skill) => {
                 const selected = selections[skill.skill_id];
-                const version = selected ? findVersion(skill, selected.versionId) : skill.versions?.at(-1);
+                const version = selected ? findVersion(skill, selected.version_id) : skill.versions?.at(-1);
                 return (
-                  <li key={skill.skill_id} data-selected={selectedIds.has(skill.skill_id)}>
+                  <li key={skill.skill_id} data-selected={Boolean(selected)}>
                     <label className="team-skills-dialog__select">
                       <input
                         type="checkbox"
@@ -302,8 +265,14 @@ export default function RoleSkillsDialog({
                         <label>
                           <span>{t('team.roleSkills.version')}</span>
                           <select
-                            value={selected.versionId}
-                            onChange={(event) => updateSelection(skill.skill_id, { versionId: event.target.value })}
+                            value={selected.version_id}
+                            onChange={(event) => {
+                              const versionId = event.target.value;
+                              updateSelection(skill.skill_id, {
+                                version_id: versionId,
+                                package_digest: findVersion(skill, versionId)?.package_digest || '',
+                              });
+                            }}
                             disabled={saving}
                           >
                             {(skill.versions || []).map((item) => (
@@ -338,7 +307,7 @@ export default function RoleSkillsDialog({
               })}
             </ul>
 
-            {libraryReady && !Object.keys(selections).length ? (
+            {libraryReady && !bindings.length ? (
               <p className="team-skills-dialog__empty-warning">{t('team.roleSkills.emptyCustom')}</p>
             ) : null}
           </section>
