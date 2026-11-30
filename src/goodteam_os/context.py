@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable
 
 import yaml
+
+from goodteam_os.repository_context import collect_project_context, render_shallow_directory_tree, summarize_context_file, visible_context_name
 
 
 CONTEXT_DIR_NAME = ".goodteam/context"
@@ -21,8 +24,11 @@ INDEX_FILE = "index.md"
 SOURCES_FILE = "sources.yaml"
 SOURCES_SCHEMA = "project_context_sources.v2"
 
-_IGNORED_DIRS = {".git", ".goodteam", ".venv", "__pycache__", "node_modules", "dist", "build", ".next"}
-_TEXT_SUFFIXES = {".js", ".jsx", ".ts", ".tsx"}
+_SKELETON_SUFFIXES = {".py", ".js", ".jsx", ".ts", ".tsx"}
+_JS_SIGNATURE = re.compile(
+    r"^\s*(?:(?:export\s+)?(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\([^)]*\)"
+    r"|export\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?\([^)]*\)\s*=>)"
+)
 
 
 def read_context_entry(root: Path) -> dict[str, object] | None:
@@ -93,7 +99,7 @@ def build_code_skeleton(root: Path, *, max_files: int = 400, max_bytes: int = 1_
         relative = path.relative_to(root)
         lines.append(f"- {relative}")
         lines.extend(f"  - {signature}" for signature in signatures)
-    return "\n".join(line for line in lines if line is not None)
+    return "\n".join(lines)
 
 
 def generate_context_entry(
@@ -144,8 +150,6 @@ def load_or_generate_context(
     entry = read_context_entry(root)
     if entry is not None:
         return {"entry": entry, "estimate": None, "generated": False, "source": "l1_cache"}
-
-    from goodteam_os.repository_context import collect_project_context
 
     sources = collect_project_context(project_config)
     if not sources:
@@ -201,45 +205,26 @@ def _legacy_manifest_fields(block: str) -> dict[str, str]:
 
 
 def _iter_skeleton_files(root: Path):
-    for path in sorted(root.rglob("*"), key=lambda item: str(item.relative_to(root)).lower()):
-        if any(part in _IGNORED_DIRS or part.startswith(".") for part in path.relative_to(root).parts):
-            continue
-        if path.is_file() and (path.suffix == ".py" or path.suffix in _TEXT_SUFFIXES):
-            yield path
+    files = []
+    for parent, directories, names in os.walk(root):
+        directories[:] = [name for name in directories if visible_context_name(name)]
+        for name in names:
+            path = Path(parent) / name
+            if visible_context_name(name) and path.suffix in _SKELETON_SUFFIXES and path.is_file():
+                files.append(path)
+    return sorted(files, key=lambda path: str(path.relative_to(root)).lower())
 
 
 def _render_directory_tree(root: Path) -> str:
-    try:
-        from goodteam_os.repository_context import render_shallow_directory_tree
-
-        tree = render_shallow_directory_tree(root)
-        if tree:
-            return tree
-    except Exception:
-        pass
-    lines = [f"{root.name}/"]
-    try:
-        children = sorted(root.iterdir(), key=lambda item: item.name.lower())
-    except OSError:
-        return "\n".join(lines)
-    for child in children:
-        if child.name in _IGNORED_DIRS or child.name.startswith("."):
-            continue
-        lines.append(f"- {child.name}{'/' if child.is_dir() else ''}")
-    return "\n".join(lines)
+    return render_shallow_directory_tree(root) or f"{root.name}/"
 
 
 def _file_signatures(path: Path) -> list[str]:
-    if path.suffix == ".py":
-        return _python_signatures(path)
-    if path.suffix in _TEXT_SUFFIXES:
-        return _js_ts_signatures(path)
-    return []
-
-
-def _python_signatures(path: Path) -> list[str]:
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if path.suffix != ".py":
+            return [match.group().strip() for line in text.splitlines() if (match := _JS_SIGNATURE.match(line))]
+        tree = ast.parse(text)
     except (OSError, UnicodeDecodeError, SyntaxError):
         return []
     lines: list[str] = []
@@ -262,26 +247,6 @@ def _format_arguments(args: ast.arguments) -> str:
     if args.kwarg is not None:
         parts.append(f"**{args.kwarg.arg}")
     return ", ".join(parts)
-
-
-def _js_ts_signatures(path: Path) -> list[str]:
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return []
-    signatures: list[str] = []
-    patterns = [
-        re.compile(r"^\s*export\s+(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\([^)]*\)"),
-        re.compile(r"^\s*export\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?\([^)]*\)\s*=>"),
-        re.compile(r"^\s*(?:export\s+)?(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\([^)]*\)"),
-    ]
-    for line in lines:
-        for pattern in patterns:
-            match = pattern.match(line)
-            if match:
-                signatures.append(match.group(0).strip())
-                break
-    return signatures
 
 
 def _deterministic_understanding(sources: list[dict]) -> str:
@@ -322,13 +287,7 @@ def _source_summary(source: dict) -> str:
 
 
 def _summarize_text(content: str) -> str:
-    try:
-        from goodteam_os.repository_context import summarize_context_file
-
-        return _cap(summarize_context_file(content).strip())
-    except Exception:
-        lines = [line.strip() for line in content.splitlines() if line.strip()]
-        return _cap(" ".join(lines[:6]))
+    return _cap(summarize_context_file(content).strip())
 
 
 def _cap(value: str, limit: int = 1200) -> str:

@@ -1,10 +1,11 @@
 """[INPUT]: 项目配置、仓库资料与项目记忆。
 [OUTPUT]: 生成只读项目上下文与 Manager 会话使用的仓库概况，标明空项目目录。
-[POS]: 供项目理解与上下文缓存的来源。
+[POS]: 供项目理解与上下文缓存共用可见目录、文档范围与摘要。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import json
 import re
+from itertools import chain
 from pathlib import Path
 
 from goodteam_os import project_runtime
@@ -187,48 +188,24 @@ def discover_single_root_context(root: Path) -> list[dict[str, str]]:
 
 
 def single_root_context_files(root: Path) -> list[tuple[Path, str]]:
-    files: list[tuple[Path, str]] = []
-    for path in sorted(root.glob("README*"), key=lambda item: item.name.lower()):
-        if path.is_file():
-            files.append((path, "Top-level project README"))
+    top_files = sorted((path for path in root.iterdir() if path.is_file()), key=lambda path: path.name.lower())
+    files = [(path, "Top-level project README") for path in top_files if path.match("README*")]
     wanted_instructions = {name.lower() for name in ROOT_INSTRUCTION_FILES}
-    instruction_files = [
-        path
-        for path in root.iterdir()
-        if path.is_file() and path.name.lower() in wanted_instructions
-    ]
-    for path in sorted(instruction_files, key=lambda item: item.name.lower()):
-        files.append((path, "Project instructions / agent guidance"))
-    manifest_names = {
-        "package.json",
-        "pyproject.toml",
-        "go.mod",
-        "Cargo.toml",
-        "requirements.txt",
-        "requirements-dev.txt",
-        "requirements.in",
-        "Gemfile",
-        "composer.json",
-        "pom.xml",
-        "build.gradle",
-        "settings.gradle",
-    }
-    for path in sorted(root.iterdir(), key=lambda item: item.name.lower()):
-        if path.is_file() and (path.name in manifest_names or re.fullmatch(r"requirements[-\w]*\.txt", path.name)):
-            files.append((path, "Project manifest or dependency file"))
+    files.extend((path, "Project instructions / agent guidance") for path in top_files
+                 if path.name.lower() in wanted_instructions)
+    manifests = {"package.json", "pyproject.toml", "go.mod", "Cargo.toml", "requirements.in",
+                 "Gemfile", "composer.json", "pom.xml", "build.gradle", "settings.gradle"}
+    files.extend((path, "Project manifest or dependency file") for path in top_files
+                 if path.name in manifests or re.fullmatch(r"requirements[-\w]*\.txt", path.name))
     workflows_root = root / ".github" / "workflows"
     if workflows_root.is_dir():
-        for path in sorted(workflows_root.iterdir(), key=lambda item: item.name.lower()):
-            if path.is_file() and path.suffix.lower() in {".yml", ".yaml"}:
-                files.append((path, "CI workflow"))
-    for path in sorted(root.iterdir(), key=lambda item: item.name.lower()):
+        files.extend((path, "CI workflow") for path in sorted(workflows_root.iterdir(), key=lambda path: path.name.lower())
+                     if path.is_file() and path.suffix.lower() in {".yml", ".yaml"})
+    for path in top_files:
         lowered = path.name.lower()
-        if path.is_file() and (
-            lowered.startswith("docker-compose")
-            and path.suffix.lower() in {".yml", ".yaml"}
-        ):
+        if lowered.startswith("docker-compose") and path.suffix.lower() in {".yml", ".yaml"}:
             files.append((path, "Deployment manifest"))
-        if path.is_file() and lowered.startswith("dockerfile"):
+        elif lowered.startswith("dockerfile"):
             files.append((path, "Container build definition"))
     for pattern in ("*/Dockerfile*", "*/*/Dockerfile*"):
         for path in sorted(root.glob(pattern), key=lambda item: str(item).lower()):
@@ -236,13 +213,13 @@ def single_root_context_files(root: Path) -> list[tuple[Path, str]]:
                 files.append((path, "Container build definition"))
     docs_root = root / "docs"
     if docs_root.is_dir():
-        docs = [
-            path
-            for path in docs_root.rglob("*")
-            if path.is_file()
-            and len(path.relative_to(docs_root).parts) <= 2
-            and path.name.lower() not in GENERATED_TAKEOVER_DOC_NAMES
-        ]
+        # The product only reads direct docs and one subdirectory. Prune
+        # deeper trees before enumeration, including directory symlinks.
+        entries = list(docs_root.glob("*"))
+        children = (child for directory in entries if directory.is_dir() and not directory.is_symlink()
+                    for child in directory.glob("*"))
+        docs = [path for path in chain(entries, children)
+                if path.is_file() and path.name.lower() not in GENERATED_TAKEOVER_DOC_NAMES]
         doc_bytes = 0
         for path in sorted(docs, key=lambda item: str(item.relative_to(docs_root)).lower())[:MAX_CONTEXT_DOC_FILES]:
             try:
@@ -255,8 +232,11 @@ def single_root_context_files(root: Path) -> list[tuple[Path, str]]:
     return files
 
 
+def visible_context_name(name: str) -> bool:
+    return not name.startswith(".") and name not in {"__pycache__", "node_modules", "dist", "build"}
+
+
 def render_shallow_directory_tree(root: Path, *, max_entries: int = 80) -> str:
-    ignored = {".git", ".goodteam", ".venv", "__pycache__", "node_modules", "dist", "build", ".next"}
     lines = [f"{root.name}/"]
     count = 0
     try:
@@ -267,7 +247,7 @@ def render_shallow_directory_tree(root: Path, *, max_entries: int = 80) -> str:
         if count >= max_entries:
             lines.append("- ...")
             break
-        if path.name in ignored or path.name.startswith("."):
+        if not visible_context_name(path.name):
             continue
         suffix = "/" if path.is_dir() else ""
         lines.append(f"- {path.name}{suffix}")
@@ -281,7 +261,7 @@ def render_shallow_directory_tree(root: Path, *, max_entries: int = 80) -> str:
         for child in children[:8]:
             if count >= max_entries:
                 break
-            if child.name in ignored or child.name.startswith("."):
+            if not visible_context_name(child.name):
                 continue
             if child.name.lower() in GENERATED_TAKEOVER_DOC_NAMES:
                 continue
@@ -370,6 +350,8 @@ def summarize_context_path(path: Path, content: str) -> str:
         try:
             manifest = json.loads(content)
         except (json.JSONDecodeError, TypeError):
+            return summarize_context_file(content)
+        if not isinstance(manifest, dict):
             return summarize_context_file(content)
         details = []
         package_name = str(manifest.get("name", "")).strip()
