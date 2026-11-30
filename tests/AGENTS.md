@@ -111,7 +111,7 @@ test_review_capture.py: Pinned native JSONL compatibility; no provider or projec
 test_review_inputs.py: The tool-free local Reviewer still receives the complete inline input.
 test_review_question_ready.py: Real local grant/ledger/board route with terminal-evidence and model fixtures.
 test_role_loop_composition.py: Real Manager choice -> queue -> batch -> Role method capture, before Git execution.
-test_role_runtime_source.py: Explicit configuration reuse reaches original Worker jobs, not a new pool.
+test_role_runtime_source.py: 验证团队快照的后端状态一致性和 Worker 作业对显式运行配置的复用。
 test_role_skill_input.py: Ordinary Role input contract only; no native runtime or paid invocation.
 test_running_human_board.py: Real grant/ledger/question/answer/queue path; Manager and capability are fixtures.
 test_selected_task_entry.py: 验证单任务确认复用队列准入，确认写入中断后按原团队版本恢复。

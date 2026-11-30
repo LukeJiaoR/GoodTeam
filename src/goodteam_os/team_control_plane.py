@@ -1,5 +1,5 @@
 """[INPUT]: 项目角色配置、团队命令与状态存储。
-[OUTPUT]: 团队状态、能力视图和变更审计。
+[OUTPUT]: 团队状态、按后端探测的能力快照和变更审计。
 [POS]: 保存项目运行配置，将同次团队决策产生的状态变更与审计事件关联。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -38,7 +38,7 @@ import os
 from copy import deepcopy
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
@@ -1399,6 +1399,21 @@ def build_team_capability_view(
     *,
     backend_doctor=None,
 ) -> dict[str, object]:
+    doctor = worker_backend_doctor if backend_doctor is None else backend_doctor
+
+    @cache
+    def snapshot_doctor(provider):
+        try:
+            return doctor(provider)
+        except Exception:
+            return {"ready": False}
+
+    bindings = dict(state.get("skill_bindings", {}) or {})
+
+    def binding_for(subject):
+        binding = normalize_binding(bindings.get(subject, {}), subject=subject, project_key=str(state["project_key"]))
+        return project_binding(binding)
+
     workers_by_role: dict[str, list[dict[str, object]]] = {role: [] for role in ROLE_KEYS}
     for worker in _workers(state):
         role = str(worker["role"])
@@ -1426,34 +1441,30 @@ def build_team_capability_view(
                     "additional_prompt": runtime.get("additional_prompt", ""),
                     "dispatchable": bool(
                         worker["lifecycle"] == "active"
-                        and worker_runtime_eligible(runtime.get("provider"), backend_doctor=backend_doctor)
+                        and worker_runtime_eligible(runtime.get("provider"), backend_doctor=snapshot_doctor)
                     ),
                     "updated_at": worker["updated_at"],
                 }
             )
-        binding = normalize_binding(
-            dict(state.get("skill_bindings", {}) or {}).get(role_subject(role), {}),
-            subject=role_subject(role),
-            project_key=str(state["project_key"]),
-        )
+        role_state = str(team_role.get("state", "enabled"))
+        source_id = team_role.get("runtime_source_worker_id")
+        if source_id and role_state == "enabled":
+            capability = "ready" if _runtime_source(state, source_id, backend_doctor=snapshot_doctor) else "degraded"
+        else:
+            capability = derive_role_capability(role, role_state, role_workers, backend_doctor=snapshot_doctor)
         roles.append(
             {
                 "role": role,
                 "label": catalog_item["label"],
                 "state": team_role.get("state", "enabled"),
-                "runtime_source_worker_id": team_role.get("runtime_source_worker_id"),
-                "capability": (
-                    ("disabled" if team_role.get("state", "enabled") != "enabled" else
-                     "ready" if _runtime_source(state, team_role["runtime_source_worker_id"], backend_doctor=backend_doctor)
-                     else "degraded") if team_role.get("runtime_source_worker_id") else
-                    derive_role_capability(role, str(team_role.get("state", "enabled")),
-                                           role_workers, backend_doctor=backend_doctor)
-                ),
-                "skill_binding": project_binding(binding),
+                "runtime_source_worker_id": source_id,
+                "capability": capability,
+                "skill_binding": binding_for(role_subject(role)),
                 "workers": projected_workers,
             }
         )
     manager = dict(state["manager"])  # type: ignore[arg-type]
+    runtime = manager_runtime(manager.get("runtime", {}))
     return {
         "schema_version": TEAM_CAPABILITY_VIEW_SCHEMA_VERSION,
         "project_key": state["project_key"],
@@ -1464,16 +1475,10 @@ def build_team_capability_view(
             "label": "Task Assistant",
             "reasoning_default": MANAGER_DEFAULT_REASONING_DEPTH,
             "reasoning_depths": list(MANAGER_REASONING_DEPTHS),
-            "runtime": manager_runtime(manager.get("runtime", {})),
-            "runtime_kind": _manager_runtime_kind(manager_runtime(manager.get("runtime", {}))["provider"]),
+            "runtime": runtime,
+            "runtime_kind": _manager_runtime_kind(runtime["provider"]),
             "providers": list(MANAGER_PROVIDERS),
-            "skill_binding": project_binding(
-                normalize_binding(
-                    dict(state.get("skill_bindings", {}) or {}).get(manager_subject(MANAGER_ROLE), {}),
-                    subject=manager_subject(MANAGER_ROLE),
-                    project_key=str(state["project_key"]),
-                )
-            ),
+            "skill_binding": binding_for(manager_subject(MANAGER_ROLE)),
             "updated_at": manager.get("updated_at", ""),
         },
     }
