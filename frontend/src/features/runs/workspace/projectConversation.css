@@ -39,8 +39,6 @@
 .work-workspace-shell .project-task-navigation button.project-task-navigation__close { display: inline-flex; width: auto; padding: .5rem; }
 .work-workspace-shell .project-queued-task { padding: 0.6rem 0; border-top: 1px solid var(--work-border, #d7e1ef); }
 .work-workspace-shell .project-queued-task textarea { width: 100%; min-height: 5rem; color: inherit; background: transparent; }
-.work-workspace-shell .project-assistant-activity { margin: 0.75rem 0; font-size: 0.75rem; overflow-wrap: anywhere; }
-.work-workspace-shell .project-assistant-activity ul { padding-inline-start: 1rem; }
 
 .work-workspace-shell .project-task-identity { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding: 0 1rem; margin: 1rem 0; font-size: 0.8rem; overflow-wrap: anywhere; }
 .work-workspace-shell .project-task-identity small { opacity: 0.7; }
@@ -56,15 +54,6 @@
   border: 1px solid var(--work-border); border-radius: 12px;
   background: var(--work-material); color: var(--work-text); cursor: pointer;
 }
-
-.work-workspace-shell .conversation-blocker-notice { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; padding: .6rem 1rem; color: var(--work-text-muted); font-size: .82rem; }
-.work-workspace-shell .conversation-blocker-notice button { color: var(--work-accent-strong); background: transparent; border: 0; text-decoration: underline; cursor: pointer; font: inherit; }
-.work-workspace-shell .task-blocker { margin: .75rem 1rem; padding: 1rem; border: 1px solid var(--work-border); border-radius: 12px; color: var(--work-text); background: var(--work-material); }
-.work-workspace-shell .task-blocker h3 { margin: 0; font-size: .95rem; }
-.work-workspace-shell .task-blocker p { font-size: .875rem; line-height: 1.6; }
-.work-workspace-shell .task-blocker details { margin: .75rem 0; font-size: .8rem; }
-.work-workspace-shell .task-blocker summary { cursor: pointer; color: var(--work-text-muted); }
-.work-workspace-shell .task-blocker pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; }
 
 .work-workspace-shell .team-attention[data-kind="approval"] { max-width: min(92%, 40rem); padding: 1.1rem 1.25rem; border: 1px solid var(--work-border); box-shadow: none; background: var(--work-material); }
 

@@ -194,26 +194,15 @@
   padding: 1rem 1rem 0.8rem;
 }
 
-.work-workspace-shell .team-pane__header h2,
-.work-workspace-shell .team-manager-heading__title h2 {
+.work-workspace-shell .team-pane__header h2 {
   margin: 0;
   color: var(--work-text);
   font-size: 1rem;
 }
 
-.work-workspace-shell .team-pane__eyebrow,
-.work-workspace-shell .team-pane__count {
+.work-workspace-shell .team-pane__eyebrow {
   color: var(--work-text-muted);
   font-size: 0.72rem;
-}
-
-.work-workspace-shell .team-pane__count {
-  display: inline-grid;
-  min-width: 1.85rem;
-  min-height: 1.85rem;
-  place-items: center;
-  border-radius: 999px;
-  box-shadow: var(--work-shadow-inset);
 }
 
 .work-workspace-shell .team-pane__empty {
@@ -242,19 +231,6 @@
   background: var(--work-accent);
 }
 
-.work-workspace-shell .team-manager-heading,
-.work-workspace-shell .team-manager-heading__title {
-  display: flex;
-  min-width: 0;
-  gap: 0.65rem;
-  align-items: center;
-}
-
-.work-workspace-shell .team-manager-heading__title {
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
 .work-workspace-shell .team-manager-conversation {
   display: flex;
   min-height: 0;
@@ -263,21 +239,6 @@
   gap: 0.9rem;
   padding: 0.2rem 1rem 1rem;
   overflow: auto;
-}
-
-.work-workspace-shell .team-manager-objective {
-  display: grid;
-  gap: 0.28rem;
-  margin: 0;
-  padding: 0.8rem;
-  background: var(--work-material-deep);
-  border-radius: 14px;
-  box-shadow: var(--work-shadow-inset);
-}
-
-.work-workspace-shell .team-manager-objective span {
-  color: var(--work-text-muted);
-  font-size: 0.68rem;
 }
 
 .work-workspace-shell .team-manager-timeline {
@@ -309,12 +270,6 @@
 
 .work-workspace-shell .team-manager-dock {
   padding: 0.75rem 1rem 1rem;
-}
-
-.work-workspace-shell .team-manager-controls > button {
-  color: var(--work-text-muted);
-  background: transparent;
-  border: 0;
 }
 
 .work-workspace-shell .team-actor-list {
@@ -369,18 +324,6 @@
   margin: 0;
 }
 
-.work-workspace-shell .team-attention__form > div {
-  display: flex;
-  gap: 0.55rem;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.work-workspace-shell .team-attention__form {
-  display: grid;
-  gap: 0.55rem;
-}
-
 .work-workspace-shell .team-pane {
   position: relative;
   min-height: 0;
@@ -421,69 +364,6 @@
   font-size: 1.2rem;
   font-weight: 690;
   letter-spacing: -0.035em;
-}
-
-.work-workspace-shell .team-manager-heading {
-  display: flex !important;
-  gap: 0.7rem !important;
-}
-
-.work-workspace-shell .team-manager-heading > div {
-  display: grid;
-  min-width: 0;
-  gap: 0.18rem;
-}
-
-.work-workspace-shell .team-manager-heading__title {
-  gap: 0.55rem;
-}
-
-.work-workspace-shell .team-manager-heading__title .product-status-badge {
-  padding: 0;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  font-size: 0.68rem;
-}
-
-.work-workspace-shell .team-manager-heading__title .product-status-badge::before {
-  width: 0.38rem;
-  height: 0.38rem;
-  background: currentColor;
-  border-radius: 50%;
-  content: "";
-}
-
-.work-workspace-shell .team-pane__count {
-  min-width: 1.8rem;
-  min-height: auto;
-  padding: 0.2rem 0.4rem;
-  background: var(--work-material-deep);
-  border-radius: 9px;
-  font-family: "Geist Mono Variable", ui-monospace, monospace;
-  font-size: 0.75rem;
-}
-
-.work-workspace-shell .team-manager-objective {
-  max-width: 88%;
-  margin: 0.9rem auto 0.35rem 3.55rem;
-  padding: 0.9rem 1rem;
-  background: color-mix(in srgb, var(--work-material) 94%, var(--work-accent-soft));
-  border-radius: 16px;
-  box-shadow: var(--work-shadow-soft);
-  font-size: 0.84rem;
-  line-height: 1.48;
-  text-wrap: pretty;
-}
-
-.work-workspace-shell .team-manager-objective span {
-  color: var(--work-accent-strong);
-  font-size: 0.67rem;
-  font-weight: 680;
-}
-
-.work-workspace-shell .team-manager-objective strong {
-  font-weight: 570;
 }
 
 .work-workspace-shell .team-avatar {
@@ -683,15 +563,6 @@
   line-height: 1.4;
 }
 
-.work-workspace-shell .team-manager-system-chip__dot {
-  width: 0.38rem;
-  height: 0.38rem;
-  background: var(--work-accent);
-  border-radius: 50%;
-  opacity: 0.75;
-  flex-shrink: 0;
-}
-
 .work-workspace-shell .team-manager-system-chip time {
   color: color-mix(in srgb, var(--work-text-muted) 80%, transparent);
   font-size: 0.65rem;
@@ -775,47 +646,6 @@
   line-height: 1.5;
 }
 
-.work-workspace-shell .team-attention__form {
-  padding-top: 0.75rem;
-  border-top: 1px solid color-mix(in srgb, var(--work-shadow) 16%, transparent);
-}
-
-.work-workspace-shell .team-attention__form label {
-  display: grid;
-  gap: 0.4rem;
-  color: var(--work-text-muted);
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.work-workspace-shell .team-attention__form textarea {
-  width: 100%;
-  background: var(--work-material-deep);
-  border: 0;
-  border-radius: 12px;
-  box-shadow: var(--work-shadow-inset);
-  resize: vertical;
-}
-
-.work-workspace-shell .team-manager-controls {
-  padding: 0;
-  background: transparent;
-  border: 0;
-}
-
-.work-workspace-shell .team-manager-controls > button {
-  padding: 0.3rem 0.45rem;
-  border-radius: 6px;
-  font: inherit;
-  font-size: 0.74rem;
-  cursor: pointer;
-}
-
-.work-workspace-shell .team-manager-controls > button:hover {
-  color: var(--work-danger);
-  background: color-mix(in srgb, var(--work-danger) 8%, transparent);
-}
-
 .work-workspace-shell .team-manager-dock {
   position: relative;
   z-index: 4;
@@ -874,12 +704,6 @@
 .work-workspace-shell .team-pane__header {
   min-height: 5rem;
   padding: 1.25rem;
-}
-
-.work-workspace-shell .team-pane__count {
-  border: 1px solid color-mix(in srgb, var(--work-border) 45%, transparent);
-  box-shadow: var(--work-shadow-inset);
-  font-variant-numeric: tabular-nums;
 }
 
 .work-workspace-shell .team-avatar {
@@ -967,8 +791,7 @@
   transition: color 140ms ease, transform var(--work-motion-press) var(--work-ease);
 }
 
-.work-workspace-shell .team-pane__eyebrow,
-.work-workspace-shell .team-manager-heading__title .product-status-badge {
+.work-workspace-shell .team-pane__eyebrow {
   font-size: 0.78rem;
 }
 
@@ -1002,32 +825,7 @@
   scrollbar-gutter: stable;
 }
 
-.work-workspace-shell .conversation-keyboard-hint {
-  color: var(--work-text-muted);
-  font-size: 0.72rem;
-  line-height: 1.4;
-}
-
 /* Until there is work or evidence, give the conversation the available space. */
-.work-workspace-shell .team-workspace.team-workspace--composing {
-  grid-template-areas: "manager";
-  grid-template-columns: minmax(0, 1fr);
-  width: min(100%, 54rem);
-  margin-inline: auto;
-  height: auto;
-  min-height: 0;
-  padding-bottom: 0;
-}
-.work-workspace-shell .team-workspace--composing .team-pane--manager {
-  height: auto;
-  min-height: 0;
-}
-.work-workspace-shell .team-workspace--composing .team-manager-conversation {
-  max-height: 40dvh;
-  min-height: 8rem;
-  overflow-y: auto;
-}
-.work-workspace-shell .team-workspace--composing .team-manager-dock { flex-shrink: 0; }
 
 /* Keep the composer outside the conversation scroll, and results in one scroll. */
 .work-workspace-shell .team-manager-dock,
@@ -1039,4 +837,3 @@
 .work-workspace-shell .team-manager-entry textarea { height: 4rem; min-height: 4rem; max-height: 10rem; padding: .6rem .8rem; }
 .work-workspace-shell .conversation-submit-row { display: flex; gap: .75rem; align-items: center; justify-content: space-between; }
 .work-workspace-shell .team-manager-entry .conversation-submit-row .product-button { flex-shrink: 0; width: auto; }
-.work-workspace-shell .team-workspace--composing .team-manager-dock { max-height: none; }

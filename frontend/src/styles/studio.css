@@ -191,7 +191,6 @@
 }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace { grid-template-areas: 'center outcomes'; grid-template-columns: minmax(0,1fr) 20rem; gap: 24px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace[data-evidence-collapsed=true] { grid-template-columns: minmax(0,1fr); grid-template-areas: 'center'; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-task-sidebar { border-right: 0; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-task-navigation { padding: 12px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-task-navigation__heading { padding: 0 10px; font-size: var(--studio-text-small); font-weight: 500; color: var(--product-text-muted); }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-task-navigation button:not(.product-button) { padding: 12px; border-radius: 12px; font-size: var(--studio-text-control); }
@@ -270,8 +269,6 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event:not(.team-manager-event--system) { margin-block: .75rem; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event > .team-avatar { display: none; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-system-chip__text { flex: 1; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-manager-system-chip__dot { background: var(--work-text-muted); width: 4px; height: 4px; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-manager-heading > .team-avatar { display: none; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-assistant-settings { border-color: transparent; background: transparent; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-conversation-scope { border-bottom: 0; color: var(--work-text-muted); font-size: var(--chat-meta); }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; min-width: 0; }
@@ -321,8 +318,7 @@
   .product-shell.product-shell--studio .knowledge-view-switcher { width: 100%; }
   .product-shell.product-shell--studio .knowledge-view-switcher button { flex: 1; min-width: 0; padding-inline: 8px; font-size: var(--studio-text-small); }
   .product-shell--studio .work-workspace-shell[data-workspace] .product-work-page { width: calc(100% - 24px); height: auto; min-height: 0; padding-top: 14px; }
-  .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace,
-  .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace.team-workspace--composing { display: flex; flex-direction: column; }
+  .product-shell--studio .work-workspace-shell[data-workspace] .team-workspace { display: flex; flex-direction: column; }
   .product-shell--studio .work-workspace-shell[data-workspace] .team-pane { border-radius: 16px; }
   .product-shell--studio .work-workspace-shell[data-workspace] .team-pane--execution { max-height: none; }
   .product-shell--studio .work-workspace-shell[data-workspace] .team-pane--manager { border-radius: 0; }
