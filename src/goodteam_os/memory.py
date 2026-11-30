@@ -113,6 +113,12 @@ def default_embedder():
     return embed
 
 
+def read_project_text(path: Path) -> tuple[str, str]:
+    """Return the text and digest of the same bytes, preserving read_text's newline handling."""
+    data = path.read_bytes()
+    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"), hashlib.sha256(data).hexdigest()
+
+
 class ProjectMemoryStore:
     def __init__(self, project_root: Path):
         self.project_root = project_root
@@ -124,10 +130,11 @@ class ProjectMemoryStore:
         path = self.memory_path(project_key)
         if not path.is_file():
             return {"path": str(path), "content": "", "summary": ""}
-        content = path.read_text(encoding="utf-8")
+        content, digest = read_project_text(path)
         return {
             "path": str(path),
             "content": content,
+            "source_sha256": digest,
             "summary": summarize_markdown(content),
         }
 
