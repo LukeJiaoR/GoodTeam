@@ -143,10 +143,13 @@ def test_question_board_requires_manager_closure_and_retains_prior_grant_history
     answer = human_feedback(grant)[0]
     store._mutate(lambda session: {**session, "project_continuation": {
         **session["project_continuation"], "discovery_consumed": [answer["receipt_id"]]}})
-    items = {item["id"]: item for item in question_board(store.read())["items"]}
+    session = store.read()
+    items = {item["id"]: item for item in question_board(session)["items"]}
     assert items[first]["status"] == "answered" and items[first]["considered"] is True
     assert items[first]["resolution"] is None and items[first]["answer"] == answer
     assert items[first]["can_answer"] is False  # Consuming a reply is not resolving its question.
+    items[first]["answer"]["question"]["question"] = "Edited in the board view"
+    assert session["project_continuation"]["human_questions"][first]["answer"] == answer
 
     updates = [{"question_id": first, "status": "resolved", "reason": "The internal-only audience is recorded in the next task."},
                {"question_id": second, "status": "not_needed", "reason": "Current delivery evidence makes that migration report unnecessary."}]

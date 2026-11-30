@@ -98,16 +98,13 @@ def question_board(session):
         grants[current["id"]] = current
     items = []
     for value in grants.values():
-        answers = {item["question_id"]: item for item in human_feedback(value)}
-        for identifier, record in (value.get("human_questions") or {}).items():
-            record = _validated_record(value, record)
+        active = value.get("id") == current.get("id")
+        for identifier, record, answer in _question_answers(value):
             if identifier != record["id"]:
                 raise ValueError("The retained Human question identity changed.")
             planning = record["planning"]
             question = planning["selection"]["human_question"]
-            answer = answers.get(identifier)
             resolution = record.get("resolution")
-            active = value.get("id") == current.get("id")
             status = resolution["status"] if resolution else "answered" if answer else "awaiting_answer"
             items.append({"id": identifier, "continuation_id": value["id"],
                 "question": question["question"], "why_human": question["why_human"],
@@ -121,16 +118,17 @@ def question_board(session):
 
 def human_feedback(value):
     """Retain prior replies as contextual statements, never grants or proof."""
+    return [deepcopy(answer) for _, _, answer in _question_answers(value) if answer is not None]
+
+
+def _question_answers(value):
     from goodteam_os.project_outcome_discovery import _digest
 
-    result = []
-    for record in (value.get("human_questions") or {}).values():
-        record = _validated_record(value, record)
+    for identifier, record in (value.get("human_questions") or {}).items():
+        _validated_record(value, record)
         answer = record.get("answer")
-        if answer is None:
-            continue
         planning = record["planning"]
-        if (not isinstance(answer, dict) or answer.get("question_id") != record["id"]
+        if answer is not None and (not isinstance(answer, dict) or answer.get("question_id") != record["id"]
                 or answer.get("continuation_id") != value["id"]
                 or answer.get("project_key") != planning["packet"]["project_key"]
                 or answer.get("question") != planning["selection"]["human_question"]
@@ -138,8 +136,7 @@ def human_feedback(value):
                 or answer.get("authorization_digest") != value["authorization_digest"]
                 or answer.get("receipt_id") != _digest({key: item for key, item in answer.items() if key != "receipt_id"})):
             raise ValueError("The retained Human answer no longer matches its original question.")
-        result.append(deepcopy(answer))
-    return result
+        yield identifier, record, answer
 
 
 def validate_human_input(value, packet):
