@@ -1,7 +1,7 @@
 /**
  * [INPUT]: Team API 返回的团队快照与运行配置目录。
  * [OUTPUT]: 角色、Worker 和任务助手的视图与编辑命令。
- * [POS]: 将角色运行配置转成同一职责范围内的 Team 命令。
+ * [POS]: 将角色运行配置转成同一职责范围内的 Team 命令，统一角色和任务助手的 Skill 绑定投影。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 const ROLE_FALLBACK_LABEL = (role) => String(role || '').replaceAll('_', ' ');
@@ -69,6 +69,22 @@ function runtimeLabel(worker) {
   return provider || model || '';
 }
 
+function skillBindingView(binding, projectKey, subject) {
+  return {
+    schemaVersion: binding?.schema_version || 'role_skill_bindings.v1',
+    projectKey: binding?.project_key || projectKey || '',
+    subject: binding?.subject || subject,
+    roleContractRef: binding?.role_contract_ref || '',
+    bindingRevision: binding?.binding_revision ?? 0,
+    mode: binding?.mode || 'default',
+    status: binding?.status || 'default',
+    defaultPackages: binding?.default_packages || [],
+    items: Array.isArray(binding?.items) ? binding.items : [],
+    executionStatus: binding?.execution_status || 'not_connected',
+    updatedAt: binding?.updated_at || '',
+  };
+}
+
 export function buildTeamModel(data) {
   const team = data?.team || null;
   if (!team) return null;
@@ -79,19 +95,7 @@ export function buildTeamModel(data) {
     capability: entry.capability || 'unstaffed',
     capabilityTone: capabilityTone(entry.capability),
     hasLinkedRuntime: Boolean(entry.runtime_source_worker_id),
-    skillBinding: {
-      schemaVersion: entry.skill_binding?.schema_version || 'role_skill_bindings.v1',
-      projectKey: entry.skill_binding?.project_key || team.project_key || '',
-      subject: entry.skill_binding?.subject || `role:${entry.role}`,
-      roleContractRef: entry.skill_binding?.role_contract_ref || '',
-      bindingRevision: entry.skill_binding?.binding_revision ?? 0,
-      mode: entry.skill_binding?.mode || 'default',
-      status: entry.skill_binding?.status || 'default',
-      defaultPackages: entry.skill_binding?.default_packages || [],
-      items: Array.isArray(entry.skill_binding?.items) ? entry.skill_binding.items : [],
-      executionStatus: entry.skill_binding?.execution_status || 'not_connected',
-      updatedAt: entry.skill_binding?.updated_at || '',
-    },
+    skillBinding: skillBindingView(entry.skill_binding, team.project_key, `role:${entry.role}`),
     workers: (entry.workers || []).map((worker) => ({
       id: worker.id,
       role: entry.role,
@@ -123,19 +127,7 @@ export function buildTeamModel(data) {
       reasoningDepths: team.manager?.reasoning_depths || [],
       additionalPrompt: managerRuntime.additional_prompt || '',
       runtimeLabel: runtimeLabel({ ...managerRuntime, provider: managerProviderLabel(managerProvider) }),
-      skillBinding: {
-        schemaVersion: team.manager?.skill_binding?.schema_version || 'role_skill_bindings.v1',
-        projectKey: team.manager?.skill_binding?.project_key || team.project_key || '',
-        subject: team.manager?.skill_binding?.subject || 'manager:orchestrator',
-        roleContractRef: team.manager?.skill_binding?.role_contract_ref || '',
-        bindingRevision: team.manager?.skill_binding?.binding_revision ?? 0,
-        mode: team.manager?.skill_binding?.mode || 'default',
-        status: team.manager?.skill_binding?.status || 'default',
-        defaultPackages: team.manager?.skill_binding?.default_packages || [],
-        items: Array.isArray(team.manager?.skill_binding?.items) ? team.manager.skill_binding.items : [],
-        executionStatus: team.manager?.skill_binding?.execution_status || 'not_connected',
-        updatedAt: team.manager?.skill_binding?.updated_at || '',
-      },
+      skillBinding: skillBindingView(team.manager?.skill_binding, team.project_key, 'manager:orchestrator'),
     },
   };
 }

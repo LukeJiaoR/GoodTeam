@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 项目团队视图、运行设置和保存回调。
  * [OUTPUT]: Worker 与 Manager 配置对话框。
- * [POS]: 编辑项目的 Manager 和 Worker 运行配置，复用 Team 对话框外框。
+ * [POS]: 编辑项目的 Manager 和 Worker 运行配置，复用 Team 对话框外框和 Worker 名称输入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useRef, useState } from 'react';
@@ -87,30 +87,26 @@ export default function WorkerDialog({ presentation = 'dialog', children, agents
       description={manager ? t('team.dialog.managerDescription') : t('team.dialog.workerDescription')}
       closeDisabled={saving} closeLabel={t('team.dialog.close')}>
       <fieldset className="team-dialog__fields" disabled={locked}>
-        {!manager && editing ? (
+        {!manager && !editing ? (
           <label>
-            <span>{t('team.dialog.name')}</span>
-            <input aria-label={t('team.dialog.name')} maxLength="80" required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+            <span>{t('team.dialog.role')}</span>
+            <select aria-label={t('team.dialog.role')} required value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value })}>
+              <option value="" disabled>{t('team.dialog.selectRole')}</option>
+              {groupTeamRoles(roles || (roleEntry ? [roleEntry] : [])).map((group) => (
+                <optgroup key={group.key} label={t(`team.groups.${group.key}.title`)}>
+                  {group.roles.map((entry) => <option key={entry.role} value={entry.role}>{entry.label}</option>)}
+                </optgroup>
+              ))}
+            </select>
           </label>
         ) : null}
-        {!manager && !editing ? (
-          <>
-            <label>
-              <span>{t('team.dialog.role')}</span>
-              <select aria-label={t('team.dialog.role')} required value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value })}>
-                <option value="" disabled>{t('team.dialog.selectRole')}</option>
-                {groupTeamRoles(roles || (roleEntry ? [roleEntry] : [])).map((group) => (
-                  <optgroup key={group.key} label={t(`team.groups.${group.key}.title`)}>
-                    {group.roles.map((entry) => <option key={entry.role} value={entry.role}>{entry.label}</option>)}
-                  </optgroup>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>{t('team.dialog.name')}</span>
-              <input aria-label={t('team.dialog.name')} maxLength="80" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder={t('team.dialog.namePlaceholder')} />
-            </label>
-          </>
+        {!manager ? (
+          <label>
+            <span>{t('team.dialog.name')}</span>
+            <input aria-label={t('team.dialog.name')} maxLength="80" required={editing} value={draft.name}
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+              placeholder={editing ? undefined : t('team.dialog.namePlaceholder')} />
+          </label>
         ) : null}
         <RuntimeFields draft={draft} setDraft={changeDraft} agents={agents} backendOptions={backendOptions} defaultProvider={worker?.provider || managerRuntime?.provider || defaultProvider} loadCatalog={loadCatalog} managerProviders={manager ? managerRuntime?.providers || [] : null} managerReasoning={codexManager ? managerRuntime : null} t={t} />
       </fieldset>
