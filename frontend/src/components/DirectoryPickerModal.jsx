@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUp,
@@ -9,9 +9,9 @@ import {
   X,
 } from 'lucide-react';
 
-async function readDirectory(path) {
+async function readDirectory(path, signal) {
   const url = path ? `/api/fs/list?path=${encodeURIComponent(path)}` : '/api/fs/list';
-  const response = await fetch(url);
+  const response = await fetch(url, { signal });
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data.error || data.message || `HTTP error! status: ${response.status}`);
@@ -62,9 +62,9 @@ export default function DirectoryPickerModal({
   const newFolderId = useId();
   const dialogRef = useRef(null);
   const closeButtonRef = useRef(null);
-  const [pickerPath, setPickerPath] = useState('');
-  const [pickerParent, setPickerParent] = useState(null);
-  const [pickerEntries, setPickerEntries] = useState([]);
+  const activeRead = useRef(null);
+  const [directory, setDirectory] = useState({ path: '', parent: null, entries: [] });
+  const { path: pickerPath, parent: pickerParent, entries: pickerEntries } = directory;
   const [pickerLoading, setPickerLoading] = useState(true);
   const [pickerError, setPickerError] = useState(null);
   const [newFolderName, setNewFolderName] = useState('');
@@ -81,47 +81,34 @@ export default function DirectoryPickerModal({
     };
   }, []);
 
-  const fetchDirectory = async (path) => {
-    setPickerLoading(true);
-    setPickerError(null);
-    try {
-      const data = await readDirectory(path);
-      setPickerPath(data.path);
-      setPickerParent(data.parent);
-      setPickerEntries(data.entries || []);
-    } catch (err) {
-      setPickerError(err.message || 'Failed to read directory');
-    } finally {
-      setPickerLoading(false);
-    }
-  };
+  const loadDirectory = useCallback((path) => {
+    activeRead.current?.abort();
+    const controller = new AbortController();
+    activeRead.current = controller;
+    return readDirectory(path, controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setDirectory({ path: data.path, parent: data.parent, entries: data.entries || [] });
+        setPickerError(null);
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) setPickerError(err.message || 'Failed to read directory');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setPickerLoading(false);
+      });
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    void loadDirectory(initialPath);
+    return () => activeRead.current?.abort();
+  }, [initialPath, loadDirectory]);
 
-    const loadInitialDirectory = async () => {
-      try {
-        const data = await readDirectory(initialPath || '');
-        if (cancelled) return;
-        setPickerPath(data.path);
-        setPickerParent(data.parent);
-        setPickerEntries(data.entries || []);
-        setPickerError(null);
-      } catch (err) {
-        if (cancelled) return;
-        setPickerError(err.message || 'Failed to read directory');
-      } finally {
-        if (!cancelled) {
-          setPickerLoading(false);
-        }
-      }
-    };
-
-    loadInitialDirectory();
-    return () => {
-      cancelled = true;
-    };
-  }, [initialPath]);
+  const navigate = (path) => {
+    setPickerLoading(true);
+    setPickerError(null);
+    return loadDirectory(path);
+  };
 
   const handleCreateFolder = async (e) => {
     if (e?.preventDefault) {
@@ -134,6 +121,7 @@ export default function DirectoryPickerModal({
       return;
     }
 
+    const origin = activeRead.current;
     setCreatingFolder(true);
     setNewFolderError('');
     try {
@@ -147,10 +135,11 @@ export default function DirectoryPickerModal({
         throw new Error(payload.error || payload.message || `Failed to create folder (HTTP ${response.status})`);
       }
 
+      if (origin.signal.aborted) return;
       setNewFolderName('');
-      await fetchDirectory(payload.path || pickerPath);
+      await navigate(payload.path || pickerPath);
     } catch (err) {
-      setNewFolderError(err.message || 'Failed to create folder.');
+      if (!origin.signal.aborted) setNewFolderError(err.message || 'Failed to create folder.');
     } finally {
       setCreatingFolder(false);
     }
@@ -164,7 +153,7 @@ export default function DirectoryPickerModal({
 
   const handleEntrySelect = (entry) => {
     if (entry.is_dir) {
-      fetchDirectory(entry.path);
+      navigate(entry.path);
       return;
     }
     if (mode === 'file' && onSelect) {
@@ -241,7 +230,7 @@ export default function DirectoryPickerModal({
           <button
             type="button"
             disabled={pickerParent === null || pickerLoading}
-            onClick={() => fetchDirectory(pickerParent)}
+            onClick={() => navigate(pickerParent)}
             className="flex items-center gap-1 bg-white dark:bg-zinc-800 border-2 border-border-subtle dark:border-zinc-800 disabled:opacity-50 disabled:pointer-events-none hover:bg-zinc-50 dark:hover:bg-zinc-800 shadow-button dark:shadow-button text-zinc-700 dark:text-zinc-300 font-bold px-3 py-1.5 rounded-xl text-xs transition-all duo-button-physics cursor-pointer shrink-0"
           >
             <ArrowUp className="h-3 w-3" /> {copy.up}
