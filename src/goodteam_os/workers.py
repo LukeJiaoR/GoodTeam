@@ -1711,8 +1711,7 @@ class WorkerJobStore:
         retained = Path(tempfile.mkdtemp(prefix="attempt-", dir=job_root))
         retained_status = {**status, "disposition": disposition}
         copied_paths = {}
-        for name in ("stdout", "stderr", "result"):
-            source = job_root / (f"{name}.md" if name == "result" else f"{name}.txt")
+        for name, source in zip(("stdout", "stderr", "result"), _worker_output_files(job_root), strict=True):
             if source.is_file():
                 target = retained / source.name
                 copy2(source, target)
@@ -1783,9 +1782,7 @@ class WorkerJobStore:
             # Execute the binary the existing doctor checked, not a namesake
             # supplied by the project's dependency PATH at process launch.
             config = replace(config, binary=str(preflight["command_path"]))
-        result_path = job_root / "result.md"
-        stdout_path = job_root / "stdout.txt"
-        stderr_path = job_root / "stderr.txt"
+        stdout_path, stderr_path, result_path = _worker_output_files(job_root)
         protocol_path = job_root / "pi_protocol.jsonl"
         events_path = job_root / "pi_events.jsonl"
         metadata_path = job_root / "pi_session.json"
@@ -1819,9 +1816,7 @@ class WorkerJobStore:
             "runtime_transcript_path": str(protocol_path),
             "runtime_events_path": str(events_path),
             "runtime_session_metadata_path": str(metadata_path),
-            "stdout_path": str(stdout_path),
-            "stderr_path": str(stderr_path),
-            "result_path": str(result_path),
+            **_runtime_artifact_paths(stdout_path, stderr_path, result_path),
         }
         base_extra = {
             **({"method_items": method_input.provider.describe(method_input.ref)["items"],
@@ -2896,9 +2891,7 @@ class WorkerJobStore:
                         or model != self._codex_correction_admission.policy["model"]
                         or prompt_via != "stdin" or capture != "stdout"):
                     raise ValueError("correction_native_command_mismatch")
-        result_path = job_root / "result.md"
-        stdout_path = job_root / "stdout.txt"
-        stderr_path = job_root / "stderr.txt"
+        stdout_path, stderr_path, result_path = _worker_output_files(job_root)
         runtime_context = runtime_context or self._worker_runtime_cwd(job)
         if correction and runtime_context.runtime_cwd != authority.check_runtime_context(task_input, job):
             raise ValueError("correction_workspace_mismatch")
@@ -2916,7 +2909,7 @@ class WorkerJobStore:
         )
         runtime_evidence = {
             **runtime_evidence,
-            **_runtime_artifact_paths(stdout_path=stdout_path, stderr_path=stderr_path, result_path=result_path),
+            **_runtime_artifact_paths(stdout_path, stderr_path, result_path),
         }
         prompt = (method_input.prompt(package_root=package_root) if method_input is not None
                   else self._worker_prompt(job_root, job, model=model))
@@ -2949,9 +2942,7 @@ class WorkerJobStore:
             "command": process_command,
             "model": model,
             "started_at": started_at,
-            "stdout_path": str(stdout_path),
-            "stderr_path": str(stderr_path),
-            "result_path": str(result_path),
+            **_runtime_artifact_paths(stdout_path, stderr_path, result_path),
             "preflight": preflight,
             **runtime_evidence,
             "invocation_evidence": runtime_evidence,
@@ -2972,6 +2963,11 @@ class WorkerJobStore:
         transport_ref = None
         terminal_error = None
         with ExitStack() as heartbeats:
+            def start_heartbeat(pid):
+                running_extra = {**base_extra, "exit_code": None, "pid": pid}
+                heartbeats.enter_context(self._running_heartbeat(
+                    job_root, job, running_summary, running_extra, stop_heartbeat))
+
             try:
                 if correction:
                     timeout_seconds = min(timeout_seconds, int(authority.assert_dispatchable(task_input)))
@@ -2984,9 +2980,7 @@ class WorkerJobStore:
                 if use_pty:
                     # The PTY path manages its own child process internally; we don't
                     # hold a Popen here. Status starts running before the (blocking) run.
-                    running_extra = {**base_extra, "exit_code": None, "pid": None}
-                    heartbeats.enter_context(self._running_heartbeat(
-                        job_root, job, running_summary, running_extra, stop_heartbeat))
+                    start_heartbeat(None)
                     transport_ref = self._memory_transport(job_root, job, prompt)
                     returncode, stdout, stderr = _run_command_in_pty(
                         process_command,
@@ -3009,9 +3003,7 @@ class WorkerJobStore:
                     process = self._launch_authorizer(job, launch) if self._launch_authorizer is not None else launch()
                     if method_input is not None:
                         base_extra["method_input_status"] = "transport_attempted"
-                    running_extra = {**base_extra, "exit_code": None, "pid": process.pid}
-                    heartbeats.enter_context(self._running_heartbeat(
-                        job_root, job, running_summary, running_extra, stop_heartbeat))
+                    start_heartbeat(process.pid)
                     if correction:
                         from goodteam_os.execution.correction_loop import CorrectionLoopService
                         from goodteam_os.execution.correction_process import communicate_correction
@@ -3663,7 +3655,11 @@ def _has_flag_value(values: list[str], flag: str, expected: str) -> bool:
         return False
 
 
-def _runtime_artifact_paths(*, stdout_path: Path, stderr_path: Path, result_path: Path) -> dict[str, str]:
+def _worker_output_files(job_root: Path) -> tuple[Path, Path, Path]:
+    return job_root / "stdout.txt", job_root / "stderr.txt", job_root / "result.md"
+
+
+def _runtime_artifact_paths(stdout_path: Path, stderr_path: Path, result_path: Path) -> dict[str, str]:
     return {
         "stdout_path": str(stdout_path),
         "stderr_path": str(stderr_path),
