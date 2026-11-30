@@ -82,6 +82,7 @@ class FailurePatternLibrary:
             return {}
         return {str(key): dict(value) for key, value in patterns.items() if isinstance(value, dict)}
 
+
 def normalized_failure_class(failure_class: str) -> str:
     return str(failure_class or "unknown").strip() or "unknown"
 
