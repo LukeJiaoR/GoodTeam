@@ -9,6 +9,7 @@ flowchart TB
     UI["Projects · Work · Team · Knowledge"] --> HTTP["Dashboard HTTP"]
     HTTP -.->|项目快照与 Goal 历史| SidePane["Work 的 Worker 状态与历史交付侧栏"]
     HTTP --> Setup["项目登记、就绪与团队配置"]
+    Setup -->|读取可见项目与移除记录| Registry["ProjectRegistry"]
     Setup -->|一组团队命令| Team["TeamControlPlaneStore"]
     Team -->|同一 decision_id| Audit["团队变更事件"]
     Team -.->|角色、成员及其后端可用性| UI
@@ -22,13 +23,20 @@ flowchart TB
     Continuation["Goal 与项目续跑服务"] -->|已授权的任务| Queue
     Setup -.->|项目根目录、角色与运行配置| Queue
     Queue --> Pool["共享隔离 Worker 池"]
+    Team -.->|角色绑定的版本与包摘要| SkillLock["任务 Skill 锁"]
+    Queue -->|按派工轨道捕获| SkillLock
+    SkillLock -->|Worker 按作业读取快照| Pool
     Pool -->|按原作业编号保存| MemoryReceipts["普通 Worker 的记忆收据"]
     Pool -->|作业结果与候选| Delivery["候选质量、评审与 Git 交付"]
     CLI["本地 CLI"] -->|配置候选检查与评审| Delivery
     Delivery -->|已验证交付| Continuation
 ```
 
+项目列表按注册表的移除记录过滤本地配置。首次启动时可以发现本地项目。已有注册表损坏时返回 HTTP 503，恢复后仍隐藏已移除的项目。设置页只统计可见配置，进入具体项目时再加载配置并核对项目键。[项目发现与设置](../src/goodteam_os/web.py) · [注册表](../src/goodteam_os/project_registry.py)
+
 项目创建和旧设置页共用角色配置写入逻辑。Manager 只有一个，可指定推理档位和附加提示词。普通 Worker 的实例数决定要建立多少个成员。Team 的一次读取对每种后端只探测一次，同一视图中的角色与成员共用该结果。再次读取时会重新探测。[项目配置](../src/goodteam_os/projects.py) · [Manager 创建与迁移用例](../tests/test_manager_runtime_config.py) · [角色可用性用例](../tests/test_role_runtime_source.py)
+
+在 Team 编辑角色的 Skill 时，保存请求携带打开草稿时的团队和绑定版本。需要捕获 Skill 的派工轨道会在任务启动时固定角色配置、Skill 版本和包摘要。Worker 快照引用这把任务锁，使用原方法重试时仍读取同一份配置。[角色编辑器](../frontend/src/features/team/RoleSkillsDialog.jsx) · [派工方法选择](../src/goodteam_os/dispatch_methods.py) · [任务锁与作业快照](../src/goodteam_os/skills/task_locks.py)
 
 禁用角色会把该角色下活跃的 Worker 转为停用。角色事件记录发起人，每个成员的停用事件记录 `actor=system`、`cause=cascade`，沿用原决策编号与来源。旧项目首次迁移时，初始化事件共享迁移时间，每条事件有自己的编号。[Team 命令与审计](../src/goodteam_os/team_control_plane.py)
 
