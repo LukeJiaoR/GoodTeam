@@ -1,6 +1,6 @@
 """[INPUT]: GoodTeam 请求、工作区与项目服务。
 [OUTPUT]: Dashboard HTTP 响应、项目查询及任务执行入口。
-[POS]: 校验 HTTP 请求并路由至工作区和项目服务。
+[POS]: 校验 HTTP 请求，向项目服务提交团队配置并读取项目快照。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import ipaddress
@@ -38,13 +38,17 @@ from goodteam_os.task_assistant import TaskAssistantService
 from goodteam_os.assistant_drafts import handle_draft_action
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.team_control_plane import (
+    MANAGER_ROLE,
+    ROLE_KEYS,
     TeamControlPlaneError,
     TeamControlPlaneStore,
     execute_team_commands,
 )
 from goodteam_os.models import list_model_profiles
 from goodteam_os.native_picker import choose_native_path
-from goodteam_os.projects import DELIVERY_MODES, check_project_target, load_project_target, update_worker_backend_config
+from goodteam_os.projects import (
+    DELIVERY_MODES, check_project_target, load_project_target, update_worker_backend_config, worker_type_settings_lines,
+)
 from goodteam_os.project_runtime import resolve_project_runtime_root
 from goodteam_os.project_import import (
     ProjectImportError,
@@ -100,22 +104,7 @@ WORKER_BACKEND_OPTIONS = [
     if mode in {*BUILTIN_WORKER_MODES, *CLI_BACKENDS, *SESSION_BACKENDS}
 ]
 WORKER_BACKEND_ACCEPTED_OPTIONS = sorted({*WORKER_BACKEND_OPTIONS, *CLI_BACKENDS, *SESSION_BACKENDS, "manual"})
-WORKER_ROLES = [
-    "orchestrator",
-    "research",
-    "product_requirement",
-    "architect",
-    "review",
-    "planner",
-    "ui",
-    "implementation",
-    "frontend",
-    "backend",
-    "qa",
-    "code_review",
-    "release",
-    "retro_memory",
-]
+WORKER_ROLES = [MANAGER_ROLE, *ROLE_KEYS]
 WORKER_REASONING_DEPTHS = REASONING_DEPTHS
 WORKER_ADDITIONAL_PROMPT_MAX_CHARS = 4000
 WORKER_DESIRED_INSTANCES_MAX = 8
@@ -1329,14 +1318,7 @@ def create_local_project_config(
             f"  {role}: {_config_scalar('Worker backend', backend)}"
             for role, backend in _ordered_worker_overrides(worker_overrides).items()
         )
-    if normalized_type_settings:
-        lines.append("worker_type_settings:")
-        for role, settings in _ordered_worker_type_settings(normalized_type_settings).items():
-            lines.append(f"  {role}:")
-            lines.append(f"    reasoning_depth: {_config_scalar('Worker reasoning depth', str(settings['reasoning_depth']))}")
-            if settings["additional_prompt"]:
-                lines.append(f"    additional_prompt: {json.dumps(str(settings['additional_prompt']), ensure_ascii=False)}")
-            lines.append(f"    desired_instances: {int(settings['desired_instances'])}")
+    lines.extend(worker_type_settings_lines(_ordered_worker_type_settings(normalized_type_settings)))
     deployment_backend = {
         "mode": _single_line_config_value("Deployment backend mode", deployment_backend_mode),
         "staging_ssh_target": _single_line_config_value("Staging SSH target", staging_ssh_target),
@@ -3083,7 +3065,7 @@ def update_project_worker_backend_settings(workspace: Path, request: dict[str, o
     )
 
     config_path = _project_config_for_key(workspace, project_key)
-    from goodteam_os.team_control_plane import MANAGER_ROLE, attached_team_state, ensure_team_state
+    from goodteam_os.team_control_plane import attached_team_state, ensure_team_state
 
     # A settings write is a team touchpoint: migrate once before translating.
     ensure_team_state(workspace, normalize_project_key(project_key), config_path)
@@ -3092,35 +3074,26 @@ def update_project_worker_backend_settings(workspace: Path, request: dict[str, o
     if state is None:
         # Unmigrated/synthetic target: preserve the legacy direct write path.
         existing_role_models = target.get("role_model_overrides", {})
-        existing_worker_type_settings = normalize_worker_type_settings(target.get("worker_type_settings", {}), strict=False)
-        role_model_overrides = (
-            {str(role): str(model) for role, model in existing_role_models.items()}
-            if not role_models_present and isinstance(existing_role_models, dict)
-            else {}
+        models = role_models if role_models_present else existing_role_models
+        ordered_models = _ordered_role_model_overrides({
+            str(role): str(model) for role, model in models.items()
+            if not role_models_present or (model and model.lower() != "default")
+        }) if isinstance(models, dict) else {}
+        stored_settings = worker_type_settings if worker_type_settings_present else normalize_worker_type_settings(
+            target.get("worker_type_settings", {}), strict=False
         )
-        for role, model in role_models.items():
-            if not model or model.lower() == "default":
-                role_model_overrides.pop(role, None)
-            else:
-                role_model_overrides[role] = model
+        ordered_settings = _ordered_worker_type_settings(stored_settings)
         update_worker_backend_config(
-            config_path,
-            mode=mode,
-            workers=_ordered_worker_overrides(workers),
-            role_model_overrides=_ordered_role_model_overrides(role_model_overrides),
-            worker_type_settings=_ordered_worker_type_settings(
-                worker_type_settings if worker_type_settings_present else existing_worker_type_settings
-            ),
+            config_path, mode=mode, workers=_ordered_worker_overrides(workers),
+            role_model_overrides=ordered_models, worker_type_settings=ordered_settings,
         )
         report = check_project_target(load_project_target(config_path))
         return {
             "ok": True,
             "role_worker_backends": report["role_worker_backends"],
             "worker_backends_preflight": report["worker_backends_preflight"],
-            "role_model_overrides": _ordered_role_model_overrides(role_model_overrides),
-            "worker_type_settings": _ordered_worker_type_settings(
-                worker_type_settings if worker_type_settings_present else existing_worker_type_settings
-            ),
+            "role_model_overrides": ordered_models,
+            "worker_type_settings": ordered_settings,
         }
 
     # Migrated project: translate the role-keyed payload into control-plane
@@ -3131,68 +3104,42 @@ def update_project_worker_backend_settings(workspace: Path, request: dict[str, o
     view = build_team_capability_view(state)
     for entry in view["roles"]:
         role = str(entry["role"])
-        roster = [dict(worker) for worker in entry["workers"]]
+        roster = entry["workers"]
         active = [worker for worker in roster if worker["lifecycle"] == "active"]
-        target_provider = workers.get(role) or mode
-        target_model = ""
-        if role in role_models:
-            raw_model = role_models[role]
-            # The legacy contract treats "default" (and blank) as clearing the
-            # per-role model override.
-            if raw_model.strip() and raw_model.strip().lower() != "default":
-                target_model = raw_model.split(":", 1)[1].strip() if ":" in raw_model else raw_model.strip()
-        role_settings = dict(worker_type_settings.get(role, {}) or {})
-        for worker in active:
-            command: dict[str, object] = {
-                "kind": "change_worker_runtime",
-                "worker_id": worker["id"],
-                "provider": target_provider,
-            }
-            if role_models_present:
-                command["model"] = target_model
-            if worker_type_settings_present:
-                command["reasoning_depth"] = str(role_settings.get("reasoning_depth", "default") or "default")
-                command["additional_prompt"] = str(role_settings.get("additional_prompt", "") or "")
-            commands.append(command)
+        role_settings = worker_type_settings.get(role, {})
+        provider = workers.get(role) or mode
+        model = _legacy_model_name(role_models.get(role, ""))
+        runtime = {"provider": provider}
+        if role_models_present:
+            runtime["model"] = model
         if worker_type_settings_present:
-            desired = int(role_settings.get("desired_instances", 1) or 1)
-            inactive_pool = [worker for worker in roster if worker["lifecycle"] == "inactive"]
-            while len(active) < desired:
-                if inactive_pool:
-                    worker = inactive_pool.pop(0)
-                    commands.append({"kind": "activate_worker", "worker_id": worker["id"]})
-                    active.append(worker)
-                else:
-                    commands.append(
-                        {
-                            "kind": "initialize_worker",
-                            "role": role,
-                            "ensure_role_enabled": True,
-                            "runtime": {
-                                "provider": target_provider,
-                                "model": target_model,
-                                "reasoning_depth": str(role_settings.get("reasoning_depth", "default") or "default"),
-                                "additional_prompt": str(role_settings.get("additional_prompt", "") or ""),
-                            },
-                        }
-                    )
-                    active.append({"id": ""})
-            while len(active) > desired:
-                worker = active.pop()
-                if worker.get("id"):
-                    commands.append({"kind": "inactivate_worker", "worker_id": worker["id"]})
-    if MANAGER_ROLE in workers or MANAGER_ROLE in role_models or (worker_type_settings_present and MANAGER_ROLE in worker_type_settings):
+            runtime.update(_legacy_reasoning_settings(role_settings))
+        commands.extend(
+            {"kind": "change_worker_runtime", "worker_id": worker["id"], **runtime} for worker in active
+        )
+        if worker_type_settings_present:
+            desired = int(role_settings.get("desired_instances", 1))
+            needed = max(0, desired - len(active))
+            inactive = [worker for worker in roster if worker["lifecycle"] == "inactive"][:needed]
+            commands.extend({"kind": "activate_worker", "worker_id": worker["id"]} for worker in inactive)
+            commands.extend(
+                {"kind": "initialize_worker", "role": role, "ensure_role_enabled": True,
+                 "runtime": {**runtime, "model": model}}
+                for _ in range(needed - len(inactive))
+            )
+            commands.extend(
+                {"kind": "inactivate_worker", "worker_id": worker["id"]}
+                for worker in reversed(active[desired:]) if worker.get("id")
+            )
+    if MANAGER_ROLE in workers or MANAGER_ROLE in role_models or MANAGER_ROLE in worker_type_settings:
         manager_command: dict[str, object] = {"kind": "change_manager_runtime"}
         if MANAGER_ROLE in workers:
             manager_command["provider"] = workers[MANAGER_ROLE]
-        if role_models_present and MANAGER_ROLE in role_models:
-            raw_model = role_models[MANAGER_ROLE]
-            if raw_model.strip() and raw_model.strip().lower() != "default":
-                manager_command["model"] = raw_model.split(":", 1)[1].strip() if ":" in raw_model else raw_model.strip()
+        manager_model = role_models.get(MANAGER_ROLE, "")
+        if manager_model and manager_model.lower() != "default":
+            manager_command["model"] = _legacy_model_name(manager_model)
         if worker_type_settings_present:
-            manager_settings = dict(worker_type_settings.get(MANAGER_ROLE, {}) or {})
-            manager_command["reasoning_depth"] = str(manager_settings.get("reasoning_depth", "default") or "default")
-            manager_command["additional_prompt"] = str(manager_settings.get("additional_prompt", "") or "")
+            manager_command.update(_legacy_reasoning_settings(worker_type_settings.get(MANAGER_ROLE, {})))
         commands.append(manager_command)
     if commands:
         execute_team_commands(
@@ -3204,17 +3151,29 @@ def update_project_worker_backend_settings(workspace: Path, request: dict[str, o
             reason="Legacy role-keyed settings bridge.",
             config_path=config_path,
         )
-    report = check_project_target(load_project_target(config_path))
+    updated_target = load_project_target(config_path)
+    report = check_project_target(updated_target)
     return {
         "ok": True,
         "role_worker_backends": report["role_worker_backends"],
         "worker_backends_preflight": report["worker_backends_preflight"],
         "role_model_overrides": _ordered_role_model_overrides(
-            dict(load_project_target(config_path).get("role_model_overrides", {}) or {})
+            dict(updated_target.get("role_model_overrides", {}) or {})
         ),
         "worker_type_settings": normalize_worker_type_settings(
-            load_project_target(config_path).get("worker_type_settings", {}), strict=False
+            updated_target.get("worker_type_settings", {}), strict=False
         ),
+    }
+
+
+def _legacy_model_name(model: str) -> str:
+    return "" if model.lower() == "default" else model.split(":", 1)[-1].strip()
+
+
+def _legacy_reasoning_settings(settings: dict[str, object]) -> dict[str, str]:
+    return {
+        "reasoning_depth": str(settings.get("reasoning_depth", "default")),
+        "additional_prompt": str(settings.get("additional_prompt", "")),
     }
 
 
@@ -3297,27 +3256,12 @@ def normalize_worker_type_settings(value: object, *, strict: bool = True) -> dic
 
 
 def _ordered_worker_overrides(workers: dict[str, str]) -> dict[str, str]:
-    ordered: dict[str, str] = {}
-    for role in WORKER_ROLES:
-        if workers.get(role):
-            ordered[role] = workers[role]
-    for role in sorted(set(workers) - set(WORKER_ROLES)):
-        if workers.get(role):
-            ordered[role] = workers[role]
-    return ordered
+    roles = [*WORKER_ROLES, *sorted(workers.keys() - set(WORKER_ROLES))]
+    return {role: workers[role] for role in roles if workers.get(role)}
 
 
 def _ordered_role_model_overrides(role_models: dict[str, str]) -> dict[str, str]:
-    ordered: dict[str, str] = {}
-    for role in WORKER_ROLES:
-        model = role_models.get(role, "").strip()
-        if model:
-            ordered[role] = model
-    for role in sorted(set(role_models) - set(WORKER_ROLES)):
-        model = role_models.get(role, "").strip()
-        if model:
-            ordered[role] = model
-    return ordered
+    return _ordered_worker_overrides({role: model.strip() for role, model in role_models.items()})
 
 
 def _ordered_worker_type_settings(

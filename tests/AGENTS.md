@@ -54,7 +54,7 @@ test_manager_dialogue.py: Offline continuation adapter with an in-memory checkpo
 test_manager_execution.py: Manager conversation uses native threads and plain replies, never WorkerJobs.
 test_manager_goal_intake.py: Saving later work never admits it into an already active Goal.
 test_manager_input_priority.py: Durable admission and native recovery do not block project conversation.
-test_manager_runtime_config.py: 验证 Manager 配置迁移、默认启动和推理档位。
+test_manager_runtime_config.py: 验证 Manager 配置的创建、迁移、默认启动和推理档位。
 test_manager_runtime_observation.py: Read real local session files; no provider execution or paid Manager call.
 test_manager_skill_context.py: Native Manager input reuses pinned Role/Skill records without a Worker job.
 test_manager_tools.py: 验证委派校验先于操作登记，保留完整验收标准、原队列身份和项目控制额度。

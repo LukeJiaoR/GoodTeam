@@ -100,7 +100,7 @@ project_terminal.py: 在 macOS 沙箱内运行当前项目或隔离 Worker 的�
 project_registry.py: 项目配置注册表、发现范围与可恢复的移除记录。
 project_running_observation.py: Deduplicated observation input on an existing continuation, not a new scheduler.
 project_worker_follow_up.py: Consume bounded Manager follow-up decisions through the original Pi queue.
-projects.py: 项目配置加载、初始化与运行时配置。
+projects.py: 项目配置加载与诊断，统一写入 Manager 配置和 Worker 实例设置。
 provider_usage.py: Observed Codex invocation usage, separate from execution/approval authority.
 providers.py: 共用 API 连接、地址绑定密钥、Worker 启动解析和原生协议配置。
 repository_access.py: 受限仓库路径、文本与字节读取。
