@@ -1,4 +1,4 @@
-# Build with --network=none --platform=linux/arm64 --pull=false. The build
+# Build with --platform=linux/arm64 --pull=false. The build
 # context contains only this file and the independently verified Linux ARM64 runtime.
 FROM node@sha256:0557ac14e0d45d02ed563067b82856ca5e7aa3437fa28d98d4350ea9c3d9494a AS runtime
 COPY --chown=0:0 runtime/ /runtime/

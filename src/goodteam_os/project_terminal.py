@@ -31,7 +31,7 @@ def terminal_spec(*, writable: bool) -> dict:
     return {"type": "function", "name": "goodteam_terminal",
             "description": f"Run a short local shell command with access to {scope}. "
                            "Use for Git status, tools, diagnostics and checks. Returns exit code and output. "
-                           "Network access is disabled. Use TMPDIR for scratch files.",
+                           "Use TMPDIR for scratch files.",
             "inputSchema": {"type": "object", "properties": {"command": {
                 "type": "string", "minLength": 1, "maxLength": _MAX_COMMAND}},
                 "required": ["command"], "additionalProperties": False}}
@@ -61,10 +61,19 @@ def _seatbelt(argv, scratch, env, *, root, writable, git_common):
 (deny default)
 (allow process-exec process-fork sysctl-read file-read-metadata)
 (allow signal (target self))
+(allow network* (local ip) (remote ip))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
+(allow mach-lookup (global-name "com.apple.dnssd.service")
+                   (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))
+(allow file-read* (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf")
+                  (literal "/private/var/run/resolv.conf") (subpath "/private/etc/resolver")
+                  (literal "/private/etc/ssl/openssl.cnf"))
 (allow file-read* {readable} {parents} (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))
 (allow file-write* {write} (literal "/dev/null"))
 (deny file-read* {goodteam} (regex #"/({_SENSITIVE_NAMES})(/|$)"))
 (deny file-write* {goodteam} {git} (regex #"/({_SENSITIVE_NAMES})(/|$)"))
+; The system CA bundle is public and matches the sensitive *.pem rule above.
+(allow file-read* (literal "/private/etc/ssl/cert.pem"))
 '''
     return [str(_SANDBOX), "-p", profile, *argv]
 

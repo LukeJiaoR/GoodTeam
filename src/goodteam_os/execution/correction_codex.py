@@ -8,6 +8,7 @@ from pathlib import Path
 import os
 import re
 
+from goodteam_os.codex_permissions import WORKSPACE_WRITE_ARGS
 from goodteam_os.skills.review_capture import capture_final_turn
 from goodteam_os.skills.review_report import decode_turn_json
 from goodteam_os.skills.codex_version import valid_codex_version
@@ -29,7 +30,7 @@ def proposed_command(*, binary, home, workspace, model, version):
     if home.is_relative_to(workspace) or workspace.is_relative_to(home) or binary.is_relative_to(workspace):
         raise TaskInputError("correction_codex_contract_invalid")
     return {"command": (str(binary), "--ask-for-approval", "never", "--no-daemon", "exec", "--ephemeral", "--json",
-                        "--color", "never", "--sandbox", "workspace-write", "--cd", str(workspace),
+                        "--color", "never", *WORKSPACE_WRITE_ARGS, "--cd", str(workspace),
                         "--model", model, "-"),
             "environment": {"PATH": os.defpath, "LC_ALL": "C.UTF-8", "HOME": str(home.parent),
                             "CODEX_HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1"},

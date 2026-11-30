@@ -69,7 +69,7 @@ PR is **not yet a usable self-use execution route**.
 
 Strict Skill acceptance still needs externally enforced provider
 model/request/spend/retirement authority, independently verified pinned Linux
-filesystem/discovery/egress containment, and live required-method delivery plus
+filesystem and discovery containment, and live required-method delivery plus
 optional-resource read and cancellation/retry evidence. No custom method is
 stripped or silently downgraded to make the candidate pass.
 

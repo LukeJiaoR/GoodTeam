@@ -9,7 +9,24 @@ import threading
 
 import pytest
 
-from goodteam_os.workers import CLI_BACKENDS, WorkerJobStore, classify_worker_failure
+from goodteam_os.workers import (
+    CLI_BACKENDS, WorkerJobStore, _command_with_execution_policy, _runtime_policy_evidence, classify_worker_failure,
+)
+
+
+@pytest.mark.parametrize("adapter", ["claude", "agy"])
+def test_read_only_cli_allows_web_reads_with_its_restricted_tools(tmp_path, adapter):
+    spec = CLI_BACKENDS[adapter]
+    base = spec.build_command(spec.which_name, spec.model_default, tmp_path, tmp_path / "result.md")
+    command = _command_with_execution_policy(base, adapter=adapter, execution_policy="read_only")
+    evidence = _runtime_policy_evidence(command)
+    assert not evidence["runtime_unsafe_mode"] and not evidence["runtime_policy_warning"]
+    if adapter == "claude":
+        assert command[command.index("--tools") + 1] == command[command.index("--allowedTools") + 1] == "WebFetch"
+        assert evidence["runtime_sandbox_mode"] == "web-fetch-only"
+    else:
+        assert "--sandbox" in command and evidence["runtime_sandbox_mode"] == "plan"
+        assert json.loads(command[command.index("--settings") + 1])["permissions"]["allow"] == ["read_url(*)"]
 
 
 def test_inflight_heartbeat_cannot_replace_terminal_status(tmp_path, monkeypatch):

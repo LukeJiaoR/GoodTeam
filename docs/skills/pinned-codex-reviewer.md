@@ -33,7 +33,7 @@ changes approval, merge, deployment or memory-writeback state. It uses generic
   JSONL, ignored user config/rules and explicit model. Required content and
   original task/source data remain complete; oversized input fails, not trims.
 - Explicit config disables bundled instructions, plugins/hooks, additional
-  agents, MCP orchestration, remote model discovery, browser/search and relevant
+  agents, MCP orchestration, remote model discovery, browser automation and relevant
   optional services. Config is checked against the pinned source schema. That
   check is **not** proof the native installed CLI or its isolation works.
 - A standalone adapter pre-exec guard checks Linux/aarch64, UID/GID65534,
@@ -50,12 +50,13 @@ changes approval, merge, deployment or memory-writeback state. It uses generic
   unmounted0700 Operator parent. Stored package scripts are nonexecutable;
   this alone **does not** prohibit interpretation by a shell/interpreter.
   Separately authorized script/tool restrictions still require native admission.
-- The concrete container uses an exact existing image and dedicated internal
-  bridge/provider-container identity, no pull/build, no host network/privilege,
+- The concrete container uses an exact existing image and provider bridge and
+  container identities, no pull/build, no host network/privilege,
   cap-dropALL/no-new-privileges, deny-default pinned seccomp, user65534,
   read-only root, bounded tmpfs/PIDs/memory/swap/CPU, no healthcheck/restart/log
-  persistence. DNS has no external resolver and only the explicit admitted
-  provider alias/IP is mapped; IPv6 is disabled in the container. Complete
+  persistence. Docker provides DNS and network routing. A Reviewer using an
+  existing internal provider bridge also joins Docker's default bridge before
+  launch. Its model requests still use the admitted provider alias and IP. Complete
   actual inspect payloads are checked before attachment. Docker sends the JSON
   seccomp contents, not the client's profile filename, to its daemon.
 - Prospective context/name is durably recorded before create; exact ID/name/
@@ -254,7 +255,7 @@ inspection, ownership and confirmed-removal checks.
 an independently verified runtime included in the image. Supply a clean build
 context containing only the verified package's `runtime/` tree, including its
 executable `codex-resources/bwrap`; build with `--platform=linux/arm64
---network=none --pull=false --build-arg CODEX_BINARY_SHA256=<verified-sha256>`.
+--pull=false --build-arg CODEX_BINARY_SHA256=<verified-sha256>`.
 The build argument is a byte-identity check, not runtime admission. The final
 stage clears inherited image environment metadata and
 entrypoints. An ordinary Node image's `NODE_VERSION` and `YARN_VERSION` are
