@@ -35,7 +35,7 @@ dispatch.py: 隔离派工、并发限制和结果报告。
 dispatch_capacity.py: Shared project Worker capacity; original jobs remain the execution ledger.
 dispatch_methods.py: 为轨道锁定 Role 方法。重试复用原 Skill 锁。
 dispatch_workspace.py: 捕获项目 Git 工作树并排除运行时目录，为派工保留隔离工作区。
-failure_patterns.py: 失败模式归一化、匹配与路由记录。
+failure_patterns.py: 读取既有失败模式，为 failure-patterns 命令生成历史统计。
 frontend_assets.py: 本地 Web 前端构建目录定位。
 full_smoke.py: 隔离工作区的完整 smoke 命令入口。
 goal_assessment.py: 评估 Goal 所绑定的批次和候选证据。

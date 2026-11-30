@@ -13,7 +13,6 @@ import re
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
 
 from goodteam_os.models import resolve_project_model_profile
 from goodteam_os.worker_capabilities import MANAGER_DEFAULT_REASONING_DEPTH
@@ -50,18 +49,6 @@ def run_manager_analysis(*, project_config: Path, project_key: str, logical_id: 
     return runtime_for(project_config, project_key).run(
         logical_id=logical_id, text=task, context=context, phase=phase, run_id=run_id,
         background=True, authority_check=authority_check)
-
-
-def run_manager_interpretation(*, project_config: Path, run_id: str, project_key: str,
-                               intent_id: str, change_request: str, context: str,
-                               logical_intent_id: str = "") -> dict[str, object]:
-    result = run_manager_analysis(project_config=project_config, project_key=project_key,
-        logical_id="intent:" + (logical_intent_id or intent_id), task=_manager_interpretation_task(change_request),
-        context=context, phase="manager_intent", run_id=run_id)
-    parsed = _parse_interpretation(result["text"])
-    return {"schema_version": "intent_interpretation.v1", "source": "manager_app_server",
-            "summary": parsed["summary"], "items": [{"kind": "explicit_request", "text": item} for item in parsed["items"]],
-            "request": change_request, "manager_execution": result["manager_execution"]}
 
 
 def _model_name(configured_model: str) -> str:
@@ -165,19 +152,6 @@ def _manager_turn_lock(project_root: Path, message_id: str, *, resource_slot=Non
     finally:
         fcntl.flock(descriptor, fcntl.LOCK_UN)
         os.close(descriptor)
-
-
-def _manager_interpretation_task(change_request: str) -> str:
-    return "\n".join(
-        [
-            "Produce a bounded Task Assistant interpretation of this request for human confirmation.",
-            "The JSON shape must be: {\"summary\": \"short restatement\", \"items\": [\"explicit item\"]}.",
-            "Every item must be directly supported by the exact request below.",
-            "",
-            "## Exact user request",
-            change_request,
-        ]
-    )
 
 
 def _parse_chat_turn(output: str, *, require_task_intake: bool = True, require_delegation: bool = True) -> dict[str, object]:
@@ -306,28 +280,3 @@ def _parse_team_commands(raw: object) -> list[dict[str, object]]:
             command["worker_id"] = str(item["worker_id"] or "").strip()[:200]
         commands.append(command)
     return commands
-
-
-def _parse_interpretation(output: str) -> dict[str, Any]:
-    text = str(output or "").strip()
-    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL | re.IGNORECASE)
-    candidate = fenced.group(1) if fenced else text
-    try:
-        payload = json.loads(candidate)
-    except (TypeError, json.JSONDecodeError) as exc:
-        raise ManagerExecutionError("The configured Task Assistant did not return a structured interpretation.") from exc
-    if not isinstance(payload, dict):
-        raise ManagerExecutionError("The configured Task Assistant did not return a structured interpretation.")
-    summary = str(payload.get("summary", "") or "").strip()
-    raw_items = payload.get("items")
-    if not summary or len(summary) > 4_000 or not isinstance(raw_items, list):
-        raise ManagerExecutionError("The configured Task Assistant returned an invalid structured interpretation.")
-    items: list[str] = []
-    for raw_item in raw_items:
-        item = str(raw_item or "").strip()
-        if item and item not in items:
-            items.append(item)
-    if not items or len(items) > 20 or any(len(item) > 1_000 for item in items):
-        raise ManagerExecutionError("The configured Task Assistant returned an invalid structured interpretation.")
-    return {"summary": summary, "items": items}
-
