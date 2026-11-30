@@ -36,7 +36,7 @@ flowchart TB
 
 项目创建和旧设置页共用角色配置写入逻辑。Manager 只有一个，可指定推理档位和附加提示词。普通 Worker 的实例数决定要建立多少个成员。Team 的一次读取对每种后端只探测一次，同一视图中的角色与成员共用该结果。再次读取时会重新探测。[项目配置](../src/goodteam_os/projects.py) · [Manager 创建与迁移用例](../tests/test_manager_runtime_config.py) · [角色可用性用例](../tests/test_role_runtime_source.py)
 
-在 Team 编辑角色的 Skill 时，保存请求携带打开草稿时的团队和绑定版本。需要捕获 Skill 的派工轨道会在任务启动时固定角色配置、Skill 版本和包摘要。Worker 快照引用这把任务锁，使用原方法重试时仍读取同一份配置。[角色编辑器](../frontend/src/features/team/RoleSkillsDialog.jsx) · [派工方法选择](../src/goodteam_os/dispatch_methods.py) · [任务锁与作业快照](../src/goodteam_os/skills/task_locks.py)
+在 Team 编辑角色的自定义 Skill 时，编辑器等当前请求读到可用版本后才允许保存。请求携带打开草稿时的团队和绑定版本，显式刷新可更新这两个版本。需要捕获 Skill 的派工轨道会在任务启动时固定角色配置、Skill 版本和包摘要。Worker 快照引用这把任务锁，使用原方法重试时仍读取同一份配置。[角色编辑器](../frontend/src/features/team/RoleSkillsDialog.jsx) · [派工方法选择](../src/goodteam_os/dispatch_methods.py) · [任务锁与作业快照](../src/goodteam_os/skills/task_locks.py)
 
 禁用角色会把该角色下活跃的 Worker 转为停用。角色事件记录发起人，每个成员的停用事件记录 `actor=system`、`cause=cascade`，沿用原决策编号与来源。旧项目首次迁移时，初始化事件共享迁移时间，每条事件有自己的编号。[Team 命令与审计](../src/goodteam_os/team_control_plane.py)
 
