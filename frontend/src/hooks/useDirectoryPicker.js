@@ -3,19 +3,15 @@ import DirectoryPickerModal from '../components/DirectoryPickerModal';
 import { chooseLocalPath as chooseLocalPathWithFallback } from '../utils/localPathPicker';
 
 export function useDirectoryPicker(defaultOnSelectDirectory, onError, options = {}) {
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerInitialPath, setPickerInitialPath] = useState('');
-  const [pickerOnSelect, setPickerOnSelect] = useState(() => defaultOnSelectDirectory);
-  const [pickerOptions, setPickerOptions] = useState({ mode: 'directory' });
+  const [picker, setPicker] = useState(null);
 
-  const openDirectoryPicker = (currentPath, onSelectDirectory = defaultOnSelectDirectory, options = {}) => {
-    setPickerInitialPath(currentPath || '');
-    setPickerOnSelect(() => onSelectDirectory);
-    setPickerOptions({
+  const openDirectoryPicker = (currentPath, onSelect = defaultOnSelectDirectory, options = {}) => {
+    setPicker({
+      initialPath: currentPath || '',
       mode: options.mode || 'directory',
       strings: options.strings,
+      onSelect,
     });
-    setPickerOpen(true);
   };
 
   const chooseLocalPath = ({
@@ -35,15 +31,10 @@ export function useDirectoryPicker(defaultOnSelectDirectory, onError, options = 
     fetchImpl,
   });
 
-  const directoryPickerModal =
-    pickerOpen &&
-    createElement(DirectoryPickerModal, {
-      initialPath: pickerInitialPath,
-      mode: pickerOptions.mode,
-      strings: pickerOptions.strings,
-      onClose: () => setPickerOpen(false),
-      onSelect: pickerOnSelect,
-    });
+  const directoryPickerModal = Boolean(picker) && createElement(DirectoryPickerModal, {
+    ...picker,
+    onClose: () => setPicker(null),
+  });
 
   return {
     chooseLocalPath,
