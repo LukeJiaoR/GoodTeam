@@ -13,7 +13,6 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 import fcntl
-import json
 import os
 from pathlib import Path
 from typing import Any
@@ -21,7 +20,7 @@ from uuid import uuid4
 
 from .bindings import normalize_binding, normalize_items
 from .filesystem import directory, open_lock_file, regular_file, subdirectory, write_new
-from .models import SkillConflict, SkillError, SkillScope, bounded_text, canonical_json, content_digest, identifier
+from .models import SkillConflict, SkillError, SkillScope, bounded_text, canonical_json, content_digest, decode_stored_object, identifier
 from .store import SkillStore
 
 LOCK_SCHEMA = "task_skill_lock.v1"
@@ -41,22 +40,8 @@ def _digest(value: Any) -> str:
 
 
 def _decode(data: bytes) -> dict[str, Any]:
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError("Duplicate key")
-            result[key] = value
-        return result
-
-    try:
-        value = json.loads(data, object_pairs_hook=pairs)
-        if not isinstance(value, dict):
-            raise ValueError("Expected object")
-        _digest(value)
-        return value
-    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
-        raise SkillError("snapshot_corrupt", "Stored Skill snapshot metadata is invalid.") from exc
+    return decode_stored_object(data, _digest, code="snapshot_corrupt",
+                                message="Stored Skill snapshot metadata is invalid.")
 
 
 @dataclass(frozen=True)

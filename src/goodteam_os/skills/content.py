@@ -9,13 +9,12 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 import fcntl
-import json
 import os
 from typing import Any, Protocol
 from uuid import uuid4
 
 from .filesystem import directory, open_lock_file, regular_file, write_new
-from .models import SkillConflict, SkillError, bounded_text, canonical_json, content_digest, identifier, resource_path
+from .models import SkillConflict, SkillError, bounded_text, canonical_json, content_digest, decode_stored_object, identifier, resource_path
 from .task_locks import TaskSkillIdentity
 from . import worker_requests as requests
 
@@ -86,21 +85,8 @@ def _bytes(value):
 
 
 def _decode(data):
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError("Duplicate key")
-            result[key] = value
-        return result
-    try:
-        value = json.loads(data, object_pairs_hook=pairs)
-        if not isinstance(value, dict):
-            raise ValueError("Expected object")
-        _bytes(value)
-        return value
-    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
-        raise SkillError("content_context_corrupt", "Stored content context is invalid.") from exc
+    return decode_stored_object(data, _bytes, code="content_context_corrupt",
+                                message="Stored content context is invalid.")
 
 
 def _publish_immutable(fd, name, data, *, code):

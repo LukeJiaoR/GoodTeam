@@ -10,7 +10,6 @@ from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
 import fcntl
-import json
 import os
 from pathlib import Path
 import re
@@ -21,7 +20,7 @@ from .availability import SkillAvailabilityStore
 from .filesystem import directory, open_lock_file, regular_file, subdirectory, write_new
 from .library import LOCAL_SCOPE_OWNER, SkillLibraryService
 from .pi_methods import METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, READONLY_CODEX_METHODS, RoleMethodInput
-from .models import SkillConflict, SkillError, SkillScope, canonical_json, content_digest
+from .models import SkillConflict, SkillError, SkillScope, canonical_json, content_digest, decode_stored_object
 from .task_context import task_skill_context, validate_task_skill_context
 from .task_locks import MAX_REGISTRY_BYTES, MAX_RESOURCE_BYTES, REGISTRY_SCHEMA, SNAPSHOT_SCHEMA, TaskSkillIdentity, TaskSkillLockStore
 from .worker_creation_lock import SKILL_JOB_STAGING_PREFIX
@@ -55,21 +54,8 @@ def _digest(value: object) -> str:
 
 
 def _json(data: bytes) -> dict[str, Any]:
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError("Duplicate key")
-            result[key] = value
-        return result
-    try:
-        result = json.loads(data, object_pairs_hook=pairs)
-        if not isinstance(result, dict):
-            raise ValueError("Expected object")
-        _digest(result)
-        return result
-    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
-        raise SkillError("worker_skill_input_invalid", "Persisted Worker Skill input is invalid.") from exc
+    return decode_stored_object(data, _digest, code="worker_skill_input_invalid",
+                                message="Persisted Worker Skill input is invalid.")
 
 
 def _services(store):

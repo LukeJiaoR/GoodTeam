@@ -1,6 +1,7 @@
 """Versioned Skill identities. These records never grant runtime authority."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -24,6 +25,27 @@ class SkillConflict(SkillError):
 
 def canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def decode_stored_object(
+    data: bytes, validate: Callable[[dict[str, Any]], object], *, code: str, message: str,
+) -> dict[str, Any]:
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate key")
+            result[key] = value
+        return result
+
+    try:
+        value = json.loads(data, object_pairs_hook=pairs)
+        if not isinstance(value, dict):
+            raise ValueError("Expected object")
+        validate(value)
+        return value
+    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
+        raise SkillError(code, message) from exc
 
 
 def content_digest(data: bytes) -> str:
