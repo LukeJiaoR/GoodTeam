@@ -247,12 +247,32 @@ def _published(receipt):
     return False
 
 
+def _remove_directory_at(parent_fd, name):
+    libc = ctypes.CDLL(None, use_errno=True)
+    unlinkat = getattr(libc, "unlinkat", None)
+    if unlinkat is None:
+        raise OSError(errno.ENOTSUP, "unlinkat is unavailable")
+    unlinkat.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int)
+    unlinkat.restype = ctypes.c_int
+    if unlinkat(parent_fd, os.fsencode(name), 0x200):  # AT_REMOVEDIR
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
 def _cleanup_staging(parent, attempt_id, identity):
-    # The final checkout is outside this private directory after publication.
+    # Keep the staging directory open while removing its private checkout.
+    # Never recursively reopen the staging path or remove a replacement.
     staging_name = ".goodteam-clone-" + attempt_id
     with suppress(OSError):
-        if shutil.rmtree.avoids_symlink_attacks and _directory_identity(parent, staging_name) == identity:
-            shutil.rmtree(staging_name, dir_fd=parent)
+        staging_fd = os.open(staging_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            if _identity(staging_fd) != identity:
+                return
+            if shutil.rmtree.avoids_symlink_attacks:
+                shutil.rmtree("checkout", dir_fd=staging_fd)
+            _remove_directory_at(parent, staging_name)
+        finally:
+            os.close(staging_fd)
 
 
 def _run(record, lease, receipt):
