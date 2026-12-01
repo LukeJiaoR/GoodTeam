@@ -507,7 +507,7 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
                 "role": arguments["role"], "confirmed": proposal["confirmed"], "run_id": proposal["run_id"]}
 
     def _queue_assignment(self, arguments, key, logical_ids):
-        from goodteam_os.assistant_intake import native_intake_sources, selected_workspace_reference
+        from goodteam_os.assistant_intake import native_intake_sources, selected_workspace_references
         from goodteam_os.manager_assignment import queue_assignment
         from goodteam_os.manager_execution import _parse_chat_turn
         from goodteam_os.task_assistant import TaskAssistantService
@@ -529,7 +529,7 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
         result = queue_assignment(service, store=self.store, root=self.runtime.root,
                                   message_id="native-tool:" + key, sources=sources,
                                   action=parsed["task_action"],
-                                  workspace_reference=selected_workspace_reference(session, sources))
+                                  workspace_references=selected_workspace_references(session, sources))
         return next(item for item in self.store.read()["queued_task_proposals"] if item["id"] == result["id"])
 
     def _control(self, arguments, key, session, logical_ids):

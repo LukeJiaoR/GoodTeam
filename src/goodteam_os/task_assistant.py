@@ -15,7 +15,7 @@ from typing import Any, Callable
 from goodteam_os import assistant_requests
 from goodteam_os.assistant_drafts import is_conversation_only, stage_draft
 from goodteam_os.assistant_intake import (
-    intake_source_messages, mark_draft_needs_clarification, resolve_intake_sources, selected_workspace_reference,
+    intake_source_messages, mark_draft_needs_clarification, resolve_intake_sources, selected_workspace_references,
 )
 from goodteam_os.assistant_runtime import runtime_view
 from goodteam_os.goals import GoalStore, goal_store_exists
@@ -356,7 +356,7 @@ class TaskAssistantService:
 
                 queued = queue_assignment(self, store=store, root=root, message_id=message_id,
                                           sources=draft_sources, action=task_action,
-                                          workspace_reference=selected_workspace_reference(store.read(), draft_sources))
+                                          workspace_references=selected_workspace_references(store.read(), draft_sources))
                 self._resolve_confident_mode(project_key, root, state, mode_hint)
                 chinese = bool(re.search(r"[\u4e00-\u9fff]", text))
                 session = store.append_event(

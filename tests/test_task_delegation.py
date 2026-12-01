@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from goodteam_os.assistant_requests import update_request
 from goodteam_os.dispatch import _create_track_job
 from goodteam_os.manager_execution import _parse_chat_turn, ManagerExecutionError
 from goodteam_os.manager_tools import ManagerTools
@@ -38,42 +39,68 @@ def test_delegated_contract_reaches_persisted_job_and_retains_source(tmp_path, m
     monkeypatch.setattr(service, '_readiness_state', lambda *_: {'project_mode': 'existing_project', 'lifecycle': 'ready'})
     monkeypatch.setattr(service, 'session', lambda *_, **kwargs: TaskAssistantSessionStore(tmp_path, 'DEMO').read())
     store = TaskAssistantSessionStore(tmp_path, 'DEMO')
-    store.bind_workspace_sources({
-        "scope": "workspace", "status": "pending", "workspace_session_id": "workspace-conversation",
-        "operation_id": "workspace-entry", "source_message_ids": ["original"],
-        "source_messages": [{"message_id": "original", "content": "Compare the configured providers.",
-                             "sequence": 1, "created_at": "2026-12-02T00:00:00Z", "attachments": []}],
-    })
+    def bind(operation_id, source_id, content):
+        store.bind_workspace_sources({
+            "scope": "workspace", "status": "pending", "workspace_session_id": "workspace-conversation",
+            "operation_id": operation_id, "source_message_ids": [source_id],
+            "source_messages": [{"message_id": source_id, "content": content, "sequence": 1,
+                                 "created_at": "2026-12-02T00:00:00Z", "attachments": []}],
+        })
+
+    bind("workspace-entry", "original", "Compare the configured providers.")
     request = dict(project_key='DEMO', root=root, text='开始', message_id='request')
     service.send_message(**request)
     answer = {**request, "text": "Check the local provider.", "message_id": "answer"}
+    expected_sources = [request, answer]
     if native:
+        bind("workspace-second", "additional", "Check the fallback provider too.")
+        second = {**request, "text": "Start", "message_id": "second"}
+        service.send_message(**second)
+        repeat = {**request, "text": "Continue the first handoff.", "message_id": "repeat"}
+        service.send_message(**repeat)
+        initial_reference = store.read()["assistant_requests"]["request"]["workspace_reference"]
+        update_request(store, "repeat", workspace_reference=initial_reference)
+        bind("workspace-unselected", "unselected", "X" * 32_000)
+        unrelated = {**request, "text": "Begin", "message_id": "unrelated"}
+        service.send_message(**unrelated)
         service.send_message(**answer)
         runtime = SimpleNamespace(store=store, workspace=tmp_path, root=root, config=config)
         tool = ManagerTools(runtime, logical_id="answer", background=False)
+        expected_sources = [second, request, repeat, answer]
         arguments = {**{key: value for key, value in action.items() if key != "kind"},
-                     "source_message_ids": ["request", "answer"]}
+                     "source_message_ids": [item["message_id"] for item in expected_sources]}
+        with pytest.raises(ValueError, match="Select fewer handoffs"):
+            tool._queue_assignment({**arguments, "source_message_ids": [*arguments["source_message_ids"], "unrelated"]},
+                                   "fixture-tool-too-large", ["answer"])
+        assert not LocalTaskStore(root, "DEMO").list_tasks()
         proposal = tool._queue_assignment(arguments, "fixture-tool-1", ["answer"])
         # Selecting only the answer must not pull an unrelated handoff into this assignment.
         without_handoff = tool._queue_assignment({**arguments, "source_message_ids": ["answer"]},
                                                  "fixture-tool-2", ["answer"])
-        assert "workspace_reference" not in LocalTaskStore(root, "DEMO").get_task(
-            without_handoff["project_task_id"])["delegation"]
+        answer_delegation = LocalTaskStore(root, "DEMO").get_task(without_handoff["project_task_id"])["delegation"]
+        assert not {"workspace_reference", "workspace_references"}.intersection(answer_delegation)
         session = store.read()
     else:
         service.manager_turn = lambda **_: _parse_chat_turn(json.dumps(turn))
         session = service.send_message(**answer)['session']
     proposal = session['queued_task_proposals'][0]
     task = LocalTaskStore(root, 'DEMO').get_task(proposal['project_task_id'])
-    assert proposal['exact_request'] == task['description'] == request['text'] + "\n\n" + answer["text"]
+    assert proposal['exact_request'] == task['description'] == "\n\n".join(item["text"] for item in expected_sources)
     assert task['delegation']['source_messages'] == [
-        {'message_id': item['message_id'], 'content': item['text']} for item in (request, answer)
+        {'message_id': item['message_id'], 'content': item['text']} for item in expected_sources
     ]
     assert project_task_intent(task)['delegation'] == task['delegation']
-    assert task['delegation']['workspace_reference'] == {
+    first_reference = {
         'workspace_session_id': 'workspace-conversation', 'operation_id': 'workspace-entry',
         'messages': [{'message_id': 'original', 'content': 'Compare the configured providers.'}],
     }
+    if native:
+        assert task['delegation']['workspace_references'] == [first_reference, {
+            'workspace_session_id': 'workspace-conversation', 'operation_id': 'workspace-second',
+            'messages': [{'message_id': 'additional', 'content': 'Check the fallback provider too.'}],
+        }]
+    else:
+        assert task['delegation']['workspace_reference'] == first_reference
     assert proposal['assignment']['delegation'] == action['delegation']
     track = _runtime_tracks(tmp_path, config, 'DEMO', root, [task], [proposal])[0]
     assert "already recorded the approval" in track["context"]
@@ -81,6 +108,11 @@ def test_delegated_contract_reaches_persisted_job_and_retains_source(tmp_path, m
     for part in [request['text'], *action['delegation'].values(), *action['acceptance_criteria']]:
         assert part in track['task']
     assert "[original] Compare the configured providers." in track["task"]
+    if native:
+        assert track["task"].count("[original]") == 1
+        assert track["task"].index("handoff workspace-entry") < track["task"].index("handoff workspace-second")
+        assert "[additional] Check the fallback provider too." in track["task"]
+        assert "workspace-unselected" not in track["task"]
     jobs = WorkerJobStore(root)
     job = _create_track_job(jobs, run_id='contract', track=track, constraints=[], project_key='DEMO', command_key='contract-1')
     assert job['role'] == 'research' and job['project_task_id'] == task['id']
