@@ -1363,6 +1363,20 @@ def _git_failed(result: _ProcessResult) -> RepositorySnapshotError:
     )
 
 
+_ORDINARY_STATUS_FIELDS = (
+    "xy", "submodule", "head_mode", "index_mode", "worktree_mode", "head_oid", "index_oid",
+)
+_TRACKED_STATUS = {
+    b"1 ": ("ordinary", _ORDINARY_STATUS_FIELDS),
+    b"2 ": ("renamed", (*_ORDINARY_STATUS_FIELDS, "score")),
+    b"u ": ("unmerged", (
+        "xy", "submodule", "stage1_mode", "stage2_mode", "stage3_mode", "worktree_mode",
+        "stage1_oid", "stage2_oid", "stage3_oid",
+    )),
+}
+_UNTRACKED_STATUS = {b"? ": "untracked", b"! ": "ignored"}
+
+
 def _parse_status(value: bytes) -> list[dict[str, object]]:
     fields = value.split(b"\0")
     records: list[dict[str, object]] = []
@@ -1372,107 +1386,41 @@ def _parse_status(value: bytes) -> list[dict[str, object]]:
         index += 1
         if not raw:
             continue
-        if raw.startswith(b"1 "):
-            parts = raw.split(b" ", 8)
-            if len(parts) != 9:
+        prefix = raw[:2]
+        if prefix in _TRACKED_STATUS:
+            kind, names = _TRACKED_STATUS[prefix]
+            parts = raw.split(b" ", len(names) + 1)
+            renamed = kind == "renamed"
+            if len(parts) != len(names) + 2 or (renamed and index >= len(fields)):
                 raise _status_invalid()
-            xy = parts[1]
-            path = _canonical_git_path(parts[8])
-            records.append(
-                _status_record(
-                    raw,
-                    path,
-                    xy,
-                    {
-                        "entry_kind": "ordinary",
-                        "xy": os.fsdecode(parts[1]),
-                        "submodule": os.fsdecode(parts[2]),
-                        "head_mode": os.fsdecode(parts[3]),
-                        "index_mode": os.fsdecode(parts[4]),
-                        "worktree_mode": os.fsdecode(parts[5]),
-                        "head_oid": os.fsdecode(parts[6]),
-                        "index_oid": os.fsdecode(parts[7]),
-                        "path": path,
-                    },
-                )
-            )
-        elif raw.startswith(b"2 "):
-            parts = raw.split(b" ", 9)
-            if len(parts) != 10 or index >= len(fields):
-                raise _status_invalid()
-            xy = parts[1]
-            path = _canonical_git_path(parts[9])
-            original = fields[index]
-            index += 1
-            original_path = _canonical_git_path(original)
-            item = _status_record(
-                raw + b"\0" + original,
-                path,
-                xy,
-                {
-                    "entry_kind": "renamed",
-                    "xy": os.fsdecode(parts[1]),
-                    "submodule": os.fsdecode(parts[2]),
-                    "head_mode": os.fsdecode(parts[3]),
-                    "index_mode": os.fsdecode(parts[4]),
-                    "worktree_mode": os.fsdecode(parts[5]),
-                    "head_oid": os.fsdecode(parts[6]),
-                    "index_oid": os.fsdecode(parts[7]),
-                    "score": os.fsdecode(parts[8]),
-                    "path": path,
-                    "original_path": original_path,
-                },
-            )
-            item["original_path"] = original_path
+            path = _canonical_git_path(parts[-1])
+            original_path = None
+            if renamed:
+                original = fields[index]
+                index += 1
+                original_path = _canonical_git_path(original)
+                raw += b"\0" + original
+            identity = {
+                "entry_kind": kind,
+                **{name: os.fsdecode(part) for name, part in zip(names, parts[1:-1], strict=True)},
+                "path": path,
+            }
+            if renamed:
+                identity["original_path"] = original_path
+            item = _status_record(raw, path, parts[1], identity)
+            if renamed:
+                item["original_path"] = original_path
             records.append(item)
-        elif raw.startswith(b"u "):
-            parts = raw.split(b" ", 10)
-            if len(parts) != 11:
-                raise _status_invalid()
-            xy = parts[1]
-            path = _canonical_git_path(parts[10])
-            records.append(
-                _status_record(
-                    raw,
-                    path,
-                    xy,
-                    {
-                        "entry_kind": "unmerged",
-                        "xy": os.fsdecode(parts[1]),
-                        "submodule": os.fsdecode(parts[2]),
-                        "stage1_mode": os.fsdecode(parts[3]),
-                        "stage2_mode": os.fsdecode(parts[4]),
-                        "stage3_mode": os.fsdecode(parts[5]),
-                        "worktree_mode": os.fsdecode(parts[6]),
-                        "stage1_oid": os.fsdecode(parts[7]),
-                        "stage2_oid": os.fsdecode(parts[8]),
-                        "stage3_oid": os.fsdecode(parts[9]),
-                        "path": path,
-                    },
-                )
-            )
-        elif raw.startswith(b"? "):
+        elif prefix in _UNTRACKED_STATUS:
+            kind = _UNTRACKED_STATUS[prefix]
             path = _canonical_git_path(raw[2:])
-            records.append(
-                {
-                    "kind": "untracked",
-                    "path": path,
-                    "worktree_changed": True,
-                    "record": os.fsdecode(raw),
-                    "identity": {"entry_kind": "untracked", "path": path},
-                }
-            )
-        elif raw.startswith(b"! "):
-            path = _canonical_git_path(raw[2:])
-            records.append(
-                {
-                    "kind": "ignored",
-                    "path": path,
-                    "worktree_changed": False,
-                    "record": os.fsdecode(raw),
-                    "identity": {"entry_kind": "ignored", "path": path},
-                }
-            )
+            records.append({
+                "kind": kind,
+                "path": path,
+                "worktree_changed": kind == "untracked",
+                "record": os.fsdecode(raw),
+                "identity": {"entry_kind": kind, "path": path},
+            })
         else:
             raise _status_invalid()
     return records
