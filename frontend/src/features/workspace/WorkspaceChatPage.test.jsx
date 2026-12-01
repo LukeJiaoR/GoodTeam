@@ -43,7 +43,8 @@ test('workspace chat preserves the idea and opens the empty-project entry action
   expect(screen.getByRole('dialog', { name: 'Create an empty project' })).toBeInTheDocument();
 });
 
-test('a lost create-and-start response can replay the original submission after reload', async () => {
+test.each(['tab storage', 'server receipt'])('create-and-start recovers after reload through %s', async recovery => {
+  const useServerReceipt = recovery === 'server receipt';
   const user = userEvent.setup();
   const original = { message_id: 'm1', actor: 'user', content: 'Only record inbound stock', created_at: '2026-12-02T00:00:00Z' };
   const initial = {
@@ -57,11 +58,18 @@ test('a lost create-and-start response can replay the original submission after 
   let snapshot = initial;
   vi.spyOn(workspaceApi, 'getWorkspaceConversation').mockImplementation(async () => snapshot);
   const submit = vi.spyOn(workspaceApi, 'createEmptyWorkspaceProject')
-    .mockImplementationOnce(async () => {
-      snapshot = { ...initial, timeline: [original, later], available_source_message_ids: ['m2'] };
+    .mockImplementationOnce(async request => {
+      snapshot = { ...initial, timeline: [original, later], available_source_message_ids: ['m2'],
+        entry_operations: { [request.operation_id]: { ...request, kind: 'create_empty_project',
+          status: 'completed', start_request_accepted: !useServerReceipt } } };
       throw new Error('Response lost after registration');
     })
-    .mockImplementation(async () => ({ accepted: true, session: snapshot }));
+    .mockImplementation(async request => ({
+      accepted: true,
+      session: { ...snapshot, entry_operations: { [request.operation_id]: {
+        ...snapshot.entry_operations[request.operation_id], start_request_accepted: true,
+      } } },
+    }));
 
   function mount() {
     const router = createMemoryRouter(createProductRoutes(), { initialEntries: ['/'] });
@@ -75,6 +83,7 @@ test('a lost create-and-start response can replay the original submission after 
   await user.click(screen.getByRole('button', { name: 'Create and start' }));
   await screen.findByRole('alert');
   first.unmount();
+  if (useServerReceipt) sessionStorage.clear();
 
   mount();
   await user.click(await screen.findByRole('button', { name: 'Resume project setup' }));
@@ -83,8 +92,35 @@ test('a lost create-and-start response can replay the original submission after 
   expect(submit.mock.calls[1][0]).toMatchObject({
     name: 'inventory', source_message_ids: ['m1'], start_message_id: 'm1',
   });
+  expect(screen.queryByRole('button', { name: 'Resume project setup' })).not.toBeInTheDocument();
   await user.click(await screen.findByRole('button', { name: 'Create an empty project' }));
   expect(screen.queryByRole('checkbox', { name: original.content })).not.toBeInTheDocument();
   expect(screen.getByRole('checkbox', { name: later.content })).toBeChecked();
-  expect(screen.queryByRole('button', { name: 'Resume project setup' })).not.toBeInTheDocument();
+});
+
+test('resubmitting an exact form without browser storage uses its empty-project receipt', async () => {
+  const user = userEvent.setup();
+  const fields = { parent: '/tmp', name: 'inventory', display_name: 'inventory',
+    source_message_ids: [], start_message_id: '' };
+  const recorded = (operation_id, kind, values = {}) => ({
+    ...fields, ...values, operation_id, kind, status: 'creating',
+  });
+  const initial = {
+    session_id: 'workspace-test', timeline: [], default_parent: '/tmp',
+    entry_operations: {
+      local: recorded('local', 'import_local_project'),
+      otherSource: recorded('other-source', 'create_empty_project', { source_message_ids: ['unrelated'] }),
+      original: recorded('original', 'create_empty_project'),
+    },
+  };
+  vi.spyOn(workspaceApi, 'getWorkspaceConversation').mockResolvedValue(initial);
+  const submit = vi.spyOn(workspaceApi, 'createEmptyWorkspaceProject')
+    .mockResolvedValue({ accepted: true, session: initial });
+
+  const router = createMemoryRouter(createProductRoutes(), { initialEntries: ['/'] });
+  render(<RouterProvider router={router} />);
+  await user.click(await screen.findByRole('button', { name: 'Create an empty project' }));
+  await user.type(screen.getByRole('textbox', { name: 'Project name' }), 'inventory');
+  await user.click(screen.getByRole('button', { name: 'Create and open' }));
+  expect(submit).toHaveBeenCalledExactlyOnceWith({ operation_id: 'original', ...fields });
 });

@@ -19,6 +19,10 @@ function newId(prefix) {
   return `${prefix}-${value}`;
 }
 
+function emptyProjectFields({ parent, name, display_name, source_message_ids, start_message_id = '' }) {
+  return { parent, name, display_name, source_message_ids, start_message_id };
+}
+
 export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
   const [snapshot, setSnapshot] = useState({ data: null, error: null, status: 'loading' });
   const [busy, setBusy] = useState('');
@@ -80,7 +84,18 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
   }, [api, busy, refresh]);
 
   const sessionId = snapshot.data?.session_id;
-  const emptyEntry = savedEmptyEntry?.sessionId === sessionId ? savedEmptyEntry : null;
+  const tabEntry = savedEmptyEntry?.sessionId === sessionId ? savedEmptyEntry : null;
+  const emptyOperations = Object.values(snapshot.data?.entry_operations || {})
+    .filter(operation => (operation.kind ?? 'create_empty_project') === 'create_empty_project');
+  const interrupted = emptyOperations
+    .filter(operation => operation.status === 'directory_created' ||
+      (operation.status === 'completed' && operation.start_message_id && !operation.start_request_accepted))
+    .sort((first, second) => second.updated_at.localeCompare(first.updated_at))[0];
+  const fromReceipt = operation => ({
+    sessionId,
+    request: { operation_id: operation.operation_id, ...emptyProjectFields(operation) },
+  });
+  const emptyEntry = tabEntry || (interrupted ? fromReceipt(interrupted) : null);
 
   const submitEmptyProject = useCallback(async entry => {
     if (busy || !sessionId) return false;
@@ -101,12 +116,10 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
   const createEmptyProject = ({ parent, name, displayName, sourceMessageIds, startMessageId = '' }) => {
     const fields = { parent, name, display_name: displayName,
       source_message_ids: sourceMessageIds, start_message_id: startMessageId };
-    if (emptyEntry) {
-      const { operation_id, ...savedFields } = emptyEntry.request;
-      if (operation_id && JSON.stringify(savedFields) === JSON.stringify(fields)) {
-        return submitEmptyProject(emptyEntry);
-      }
-    }
+    const matches = request => JSON.stringify(emptyProjectFields(request)) === JSON.stringify(fields);
+    if (tabEntry && matches(tabEntry.request)) return submitEmptyProject(tabEntry);
+    const recorded = emptyOperations.find(matches);
+    if (recorded) return submitEmptyProject(fromReceipt(recorded));
     return submitEmptyProject({ sessionId, request: { operation_id: newId('workspace-entry'), ...fields } });
   };
   const resumeEmptyProject = () => emptyEntry && submitEmptyProject(emptyEntry);
