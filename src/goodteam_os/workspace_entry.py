@@ -72,8 +72,8 @@ def _validate_name(value: object) -> str:
 
 def _source_rows(session: dict[str, object], source_message_ids: list[str]) -> list[dict[str, object]]:
     wanted = [str(item) for item in source_message_ids]
-    if not wanted or len(set(wanted)) != len(wanted):
-        raise WorkspaceEntryError("invalid_source_messages", "Choose at least one distinct workspace message.", status=409)
+    if len(set(wanted)) != len(wanted):
+        raise WorkspaceEntryError("invalid_source_messages", "Selected workspace messages must be distinct.", status=409)
     by_id = {
         str(item.get("message_id")): item
         for item in session.get("timeline", [])
@@ -275,8 +275,10 @@ class WorkspaceProjectEntryService:
     def _project_name(timeline: list[dict[str, object]]) -> str:
         text = " ".join(str(item.get("content", "")) for item in timeline if item.get("actor") == "user")
         lowered = text.lower()
-        if "库存" in text or "inventory" in lowered:
+        if "库存" in text:
             return "库存工具"
+        if "inventory" in lowered:
+            return "Inventory Tool"
         for token in ("project", "项目", "tool", "工具", "app", "应用"):
             if token in text:
                 candidate = text.split(token, 1)[0].strip(" ，,。.!！")
@@ -295,10 +297,16 @@ class WorkspaceProjectEntryService:
         if project_like:
             display_name = cls._project_name(all_messages)
             source_ids = [str(item.get("message_id")) for item in all_messages]
-            response = (
-                f"我记下了这个方向。当前需求共有 {len(source_ids)} 条原话，创建项目后会原样交给项目 Manager。"
-                "你可以继续补充第一版约束，也可以现在创建一个空项目。"
-            )
+            if any("\u3400" <= char <= "\u9fff" for char in all_text):
+                response = (
+                    f"我记下了这个方向。当前需求共有 {len(source_ids)} 条原话，创建项目后会原样交给项目 Manager。"
+                    "你可以继续补充第一版约束，也可以现在创建一个空项目。"
+                )
+            else:
+                response = (
+                    f"I have captured this direction. The project will receive all {len(source_ids)} original message(s) "
+                    "after it is created. Add any first-version constraints, or create an empty project now."
+                )
             return response, {
                 "entry_action": {
                     "kind": "create_empty_project",
@@ -307,8 +315,13 @@ class WorkspaceProjectEntryService:
                     "constraints": [str(item.get("content", "")) for item in all_messages],
                 }
             }
+        if any("\u3400" <= char <= "\u9fff" for char in all_text):
+            return (
+                "可以先说说想做什么、第一版需要包含什么。明确项目起点后，我会保留这些原话，再接到项目 Manager。"
+            ), {"entry_action": None}
         return (
-            "可以先说说想做什么、第一版需要包含什么。明确项目起点后，我会保留这些原话，再接到项目 Manager。"
+            "Tell me what you want to build and what the first version should include. I will keep the original words "
+            "and pass them to the project Manager once you choose a project start."
         ), {"entry_action": None}
 
     def send_message(self, *, message_id: str, text: str) -> dict[str, object]:
