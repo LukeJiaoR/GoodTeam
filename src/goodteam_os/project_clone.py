@@ -142,9 +142,9 @@ def clone_status(workspace: Path, request_id: str, *, cancel: bool = False, pers
             lease = _try_lease(fd)
             if lease is not None:
                 try:
-                    # Verifying is persisted only after the owned Git process
-                    # exited successfully. A restart can finish this receipt.
-                    if receipt["status"] == "verifying" and not (cancel or receipt["stop_requested"]):
+                    # A restart can recover a checkout already published.
+                    # A stop before publication leaves only private staging.
+                    if receipt["status"] == "verifying" and _published(receipt):
                         try:
                             receipt.update(_checkout_result(receipt))
                         except Exception:
@@ -197,8 +197,10 @@ def start_clone(workspace: Path, request_id: str, source: str, root: str, branch
                                "root_identity": None, "revision": None, "branch": None}
                 elif receipt["parent_identity"] != _identity(parent):
                     raise _error("clone_root_changed", "The selected parent directory has changed.")
+                elif receipt.get("staging_identity") is not None:
+                    _cleanup_staging(parent, receipt["attempt_id"], receipt["staging_identity"])
             receipt.update(status="starting", attempt_id=uuid4().hex, stop_requested=False, progress=None, error=None,
-                           root_identity=None, revision=None, branch=None)
+                           root_identity=None, staging_identity=None, revision=None, branch=None)
             _save(fd, receipt)
             thread = threading.Thread(target=_run, args=(record, lease, receipt), name="project-clone", daemon=True)
             thread.start()
@@ -237,6 +239,22 @@ def _directory_identity(parent, name):
     return {"device": stat.st_dev, "inode": stat.st_ino}
 
 
+def _published(receipt):
+    target = Path(receipt["root"])
+    with suppress(OSError):
+        info = target.stat(follow_symlinks=False)
+        return {"device": info.st_dev, "inode": info.st_ino} == receipt["root_identity"]
+    return False
+
+
+def _cleanup_staging(parent, attempt_id, identity):
+    # The final checkout is outside this private directory after publication.
+    staging_name = ".goodteam-clone-" + attempt_id
+    with suppress(OSError):
+        if shutil.rmtree.avoids_symlink_attacks and _directory_identity(parent, staging_name) == identity:
+            shutil.rmtree(staging_name, dir_fd=parent)
+
+
 def _run(record, lease, receipt):
     target = Path(receipt["root"])
     try:
@@ -262,7 +280,7 @@ def _run(record, lease, receipt):
                         dest = os.open("checkout", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=staging_fd)
                         opened.callback(os.close, dest)
                         identity = _identity(dest)
-                        _update(fd, status="cloning")
+                        _update(fd, status="cloning", staging_identity=staging_identity)
 
                         def observe(progress=None):
                             current = _update(fd, progress=progress) if progress is not None else _load(fd)
@@ -284,15 +302,10 @@ def _run(record, lease, receipt):
                             result.update(status="verifying", root_identity=identity)
                             _save(fd, result)
                             _rename_new(staging_fd, "checkout", parent, target.name)
-                            result.update(outcome)
+                            result.update(outcome, staging_identity=None)
                             _save(fd, result)
                     finally:
-                        # Remove only this private attempt's staging directory and
-                        # never recurse into a replaced path or the final checkout.
-                        with suppress(OSError):
-                            if (shutil.rmtree.avoids_symlink_attacks
-                                    and _directory_identity(parent, staging_name) == staging_identity):
-                                shutil.rmtree(staging_name, dir_fd=parent)
+                        _cleanup_staging(parent, receipt["attempt_id"], staging_identity)
             except Exception as exc:
                 code = exc.code if isinstance(exc, ProjectImportError) else "clone_verification_failed"
                 _update(fd, status="cancelled" if code == "clone_cancelled" else "failed", error=code)

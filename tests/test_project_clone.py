@@ -166,6 +166,21 @@ def test_restart_finishes_the_verified_transfer_without_a_second_clone(tmp_path)
     assert (recovered["status"], recovered["attempt_id"], recovered["revision"]) == ("cloned", first["attempt_id"], expected)
     assert verified_clone_root(ws, "restart") == target.resolve()
 
+    interrupted = start_clone(ws, "before-publication", str(source), str(tmp_path / "later"))
+    assert _settled(ws, "before-publication")["status"] == "cloned"
+    staging = tmp_path / (".goodteam-clone-" + interrupted["attempt_id"])
+    staging.mkdir()
+    (tmp_path / "later").rename(staging / "checkout")
+    with project_clone.directory(tmp_path) as parent, project_clone.directory(
+        project_clone._record_dir(ws, "before-publication")
+    ) as fd:
+        project_clone._update(fd, status="verifying", revision=None, branch=None,
+                              staging_identity=project_clone._directory_identity(parent, staging.name))
+    assert clone_status(ws, "before-publication")["status"] == "interrupted"
+    start_clone(ws, "before-publication", str(source), str(tmp_path / "later"), retry=True)
+    assert _settled(ws, "before-publication")["revision"] == expected
+    assert not staging.exists()
+
 
 def test_workspace_import_binds_only_selected_messages_and_opens_original_project(tmp_path, monkeypatch):
     from goodteam_os import workspace_bot
