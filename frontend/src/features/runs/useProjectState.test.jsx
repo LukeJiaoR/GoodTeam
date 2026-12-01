@@ -118,3 +118,46 @@ test('keeps a manual refresh current when an older poll settles', async () => {
     vi.useRealTimers();
   }
 });
+
+test('skips hidden refreshes, resumes idle projects, and waits for the original visibility read', async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const idle = { state: { run_id: 'idle' } };
+  const live = { active_run: true, state: { run_id: 'live' } };
+  const initial = deferred();
+  const returning = deferred();
+  const api = { getProjectState: vi.fn().mockReturnValueOnce(initial.promise)
+    .mockReturnValueOnce(returning.promise).mockResolvedValue(live) };
+  const { result, unmount } = renderHook(() => useProjectState('DEMO', { api }));
+  const visibilityChange = () => document.dispatchEvent(new Event('visibilitychange'));
+  try {
+    await act(async () => { await Promise.resolve(); });
+    hidden.mockReturnValue(false);
+    act(visibilityChange);
+    expect(api.getProjectState).toHaveBeenCalledTimes(1);
+    await act(async () => { initial.resolve(idle); await initial.promise; });
+    hidden.mockReturnValue(true);
+    act(visibilityChange);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(api.getProjectState).toHaveBeenCalledTimes(1);
+
+    hidden.mockReturnValue(false);
+    act(visibilityChange);
+    act(visibilityChange);
+    expect(api.getProjectState).toHaveBeenCalledTimes(2);
+    expect(result.current.data).toEqual(idle);
+    await act(async () => { returning.resolve(live); await returning.promise; });
+    expect(result.current.data).toEqual(live);
+
+    hidden.mockReturnValue(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(api.getProjectState).toHaveBeenCalledTimes(2);
+    hidden.mockReturnValue(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(api.getProjectState).toHaveBeenCalledTimes(3);
+  } finally {
+    unmount();
+    hidden.mockRestore();
+    vi.useRealTimers();
+  }
+});
