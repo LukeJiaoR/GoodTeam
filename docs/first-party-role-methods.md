@@ -23,15 +23,27 @@ the Skill Library. In Team, open the role's methods, choose a custom binding, an
 | Bundled Skill | Use | Upstream |
 | --- | --- | --- |
 | `file-search` | Locate a file or passage and cite its path and lines. Use native file tools or ripgrep. | [Netresearch File Search, CC BY-SA 4.0](https://github.com/netresearch/file-search-skill/blob/98652d008d1a5aed66c26dafc01e78b1be84a6cb/skills/file-search/SKILL.md) |
-| `markitdown` | Extract a local PDF or Office document and trace a finding to a heading, page or worksheet. | [K-Dense MarkItDown Skill, MIT](https://github.com/K-Dense-AI/scientific-agent-skills/blob/4c84072e38c381581b8217a314211d24cc20a4d3/skills/markitdown/SKILL.md) · [Microsoft MarkItDown, MIT](https://github.com/microsoft/markitdown/tree/ed178952a6672abdfd35b5f9e76a80b6cefc086e) |
-| `documentation-writer` | Turn evidence into a guide, reference or brief for a specific reader. | [GitHub Documentation Writer, MIT](https://github.com/github/awesome-copilot/blob/c6c7ee0fccacd621aa968a4aa2a486caafe6e794/skills/documentation-writer/SKILL.md) |
+| `markitdown` | Extract Office files and PDFs. For scans, OCR in the source language and cite the original page. | [K-Dense MarkItDown Skill, MIT](https://github.com/K-Dense-AI/scientific-agent-skills/blob/4c84072e38c381581b8217a314211d24cc20a4d3/skills/markitdown/SKILL.md) · [Microsoft MarkItDown, MIT](https://github.com/microsoft/markitdown/tree/ed178952a6672abdfd35b5f9e76a80b6cefc086e) · [OCRmyPDF](https://ocrmypdf.readthedocs.io/en/latest/cookbook.html) |
+| `documentation-writer` | Turn evidence into a guide or brief. Export and read back editable DOCX and PPTX deliverables. | [GitHub Documentation Writer, MIT](https://github.com/github/awesome-copilot/blob/c6c7ee0fccacd621aa968a4aa2a486caafe6e794/skills/documentation-writer/SKILL.md) · [Pandoc](https://pandoc.org/MANUAL.html) |
+| `evidence-research` | Extract article text and metadata from supplied HTML or authorized retrieval results and compare cited passages. | [Trafilatura](https://trafilatura.readthedocs.io/en/latest/usage-python.html) |
+| `duckdb-analysis` | Reconcile local data files, return the exact SQL and identify records that need investigation. | [DuckDB read-file and query Skills, MIT](https://github.com/duckdb/duckdb-skills/tree/44dfbbb414e54187964a2212eae28495f6ae21d9/skills) |
+| `testcontainers-postgres` | Run a project's existing database checks against a disposable PostgreSQL or pgvector instance. | [Testcontainers for Python](https://github.com/testcontainers/testcontainers-python) |
 | `verification-before-completion` | Select the project's own check, exercise the requested behavior, and report the observed result. | [Superpowers Verification Before Completion, MIT](https://github.com/obra/superpowers/blob/22f0b463e7a5e579904dd6211a520321035526f7/skills/verification-before-completion/SKILL.md) |
 
-These adaptations ship with their upstream revisions and licenses. The initial input contains the optional method descriptions.
+Adapted Skills include the upstream revision and license. The initial input contains the optional method descriptions.
 The Manager reads a selected body through `goodteam_skill_resource`. Workers with Role Skill input read it through their existing adapter.
-Other Workers receive the relevant procedure in the Manager's delegation. File tools, converters and test runners must be available in the assigned environment.
-The MarkItDown package includes a [requirements file](../src/goodteam_os/skills/builtin/markitdown/requirements.txt)
-for provisioning its local Office and PDF converters.
+Other Workers receive the relevant procedure in the Manager's delegation. Provision the chosen tool in the assigned environment.
+The [MarkItDown](../src/goodteam_os/skills/builtin/markitdown/requirements.txt), [DuckDB](../src/goodteam_os/skills/builtin/duckdb-analysis/requirements.txt), [Testcontainers](../src/goodteam_os/skills/builtin/testcontainers-postgres/requirements.txt) and [Trafilatura](../src/goodteam_os/skills/builtin/evidence-research/requirements-trafilatura.txt) packages provide optional pip requirements.
+OCR uses the host's OCRmyPDF, Tesseract language packs and a PDF reader. Office export uses the host's Pandoc.
+
+For GoodTeam's own database tests, run the packaged helper from an isolated checkout with Docker access.
+Set `test_image` to a compatible pgvector image (for example, a locally available `pgvector/pgvector:pg18`).
+If Docker Desktop exposes its socket through a CLI context, set `DOCKER_HOST` for the test process to that context's endpoint.
+
+```sh
+python src/goodteam_os/skills/builtin/testcontainers-postgres/scripts/run_postgres.py \
+  --image "$test_image" --url-env GOODTEAM_TEST_DATABASE_URL -- python -m pytest tests/test_postgres_manager.py -q -rs
+```
 
 To bundle another method, add its `SKILL.md` directory, declare its resources and role activations in the configuration, and exercise the relevant task.
 Existing task locks retain the original package bytes and activation settings.

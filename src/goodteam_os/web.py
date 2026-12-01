@@ -86,6 +86,7 @@ from goodteam_os.assistant_workspace import build_project_assistant
 from goodteam_os.assistant_queue import QUEUE_ACTIONS, handle_queue_action
 from goodteam_os.workers import BUILTIN_WORKER_MODES, CLI_BACKENDS, SESSION_BACKENDS, WorkerJobStore, discover_installed_agents
 from goodteam_os.cross_project_memory import retrieve_report as retrieve_cross_project_memory
+from goodteam_os.workspace_entry import WorkspaceEntryError, WorkspaceProjectEntryService
 
 if TYPE_CHECKING:
     from goodteam_os.skills.codex_runtime import CodexReviewAdmission
@@ -2037,6 +2038,8 @@ def handle_project_api_get(
 
     if path in _PERSONAL_SKILL_PATHS:
         return _personal_skill_response(workspace, path)
+    if path == "/api/workspace/chat":
+        return 200, WorkspaceProjectEntryService(workspace).session()
     if path == "/api/providers":
         from goodteam_os.providers import ProviderStore
         return 200, ProviderStore().view()
@@ -2152,6 +2155,33 @@ def handle_project_api_post(
 
     if path in _PERSONAL_SKILL_PATHS:
         return _personal_skill_response(workspace, path, request)
+    if path == "/api/workspace/chat/messages":
+        try:
+            return 200, WorkspaceProjectEntryService(workspace).send_message(
+                message_id=str(request.get("message_id", "")),
+                text=str(request.get("text", "")),
+                attachment_ids=request.get("attachments"),
+            )
+        except WorkspaceEntryError as exc:
+            raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
+    if path == "/api/workspace/chat/attachments":
+        return 201, {"attachment": WorkspaceProjectEntryService(workspace).upload_attachment(request)}
+    if path == "/api/workspace/projects":
+        try:
+            defaults = read_workspace_product_settings(workspace)
+            return 201, WorkspaceProjectEntryService(workspace).create_empty_project(
+                operation_id=str(request.get("operation_id", "")),
+                parent=str(request.get("parent", "")),
+                name=str(request.get("name", "")),
+                display_name=str(request.get("display_name", "")),
+                start_message_id=str(request.get("start_message_id") or ""),
+                source_message_ids=[str(item) for item in request.get("source_message_ids", [])]
+                if isinstance(request.get("source_message_ids", []), list) else [],
+                default_model_profile=defaults["model_profile"],
+                default_worker_mode=defaults["worker_backend"],
+            )
+        except WorkspaceEntryError as exc:
+            raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
     if path in {"/api/providers", "/api/providers/models", "/api/providers/test"}:
         from goodteam_os.providers import ProviderStore, ProviderError
         try:
@@ -2651,8 +2681,13 @@ def _is_skill_api_post_path(path: str) -> bool:
     return path in {"/api/skills/local/preview", "/api/skills/local/install"}
 
 
+def _local_workspace_path(path):
+    return path.startswith("/api/workspace/")
+
+
 def _check_local_settings_request(handler, path, *, read=False):
-    if path not in _PERSONAL_SKILL_PATHS and path not in {"/api/providers", "/api/providers/models", "/api/providers/test"}:
+    if (path not in _PERSONAL_SKILL_PATHS and not _local_workspace_path(path)
+            and path not in {"/api/providers", "/api/providers/models", "/api/providers/test"}):
         return
     client = ipaddress.ip_address(str(handler.client_address[0]))
     if not client.is_loopback or not _protected_execution_origin_is_trusted(
@@ -2660,18 +2695,21 @@ def _check_local_settings_request(handler, path, *, read=False):
         server_host=str(handler.server.server_address[0]), server_port=handler.server.server_port,
         fetch_site=str(handler.headers.get("Sec-Fetch-Site", "")),
     ):
-        message = ("Open Personal Skill from the local GoodTeam origin." if path in _PERSONAL_SKILL_PATHS
+        message = ("Open Workspace chat from the local GoodTeam origin." if _local_workspace_path(path) else
+                   "Open Personal Skill from the local GoodTeam origin." if path in _PERSONAL_SKILL_PATHS
                    else "Configure providers from the local GoodTeam origin.")
         raise ProjectApiError("same_origin_required", message, 403)
     if not read and str(handler.headers.get("Content-Type", "")).split(";", 1)[0].strip().lower() != "application/json":
-        message = ("Personal Skill requests require application/json." if path in _PERSONAL_SKILL_PATHS
+        message = ("Workspace requests require application/json." if _local_workspace_path(path) else
+                   "Personal Skill requests require application/json." if path in _PERSONAL_SKILL_PATHS
                    else "Provider requests require application/json.")
         raise ProjectApiError("json_content_type_required", message, 415)
 
 
 def _is_project_api_post_path(path: str) -> bool:
     return bool(
-        path in _PERSONAL_SKILL_PATHS or path in {"/api/projects/import", "/api/settings", "/api/providers",
+        path in _PERSONAL_SKILL_PATHS or path in {"/api/workspace/chat/messages", "/api/workspace/chat/attachments", "/api/workspace/projects",
+                 "/api/projects/import", "/api/settings", "/api/providers",
                  "/api/providers/models", "/api/providers/test"}
         or re.fullmatch(
             r"/api/projects/[^/]+/(remove|mode|readiness/(start|input|retry|cancel)|task-assistant/(messages|actions|attachments)|team/commands)",
@@ -2966,13 +3004,17 @@ def _persist_context_sources(project_config: Path, sources: list[dict[str, str]]
 
 def _send_chat_attachment(handler, workspace, path):
     match = re.fullmatch(r"/api/projects/([^/]+)/task-assistant/attachments/([0-9a-f]{64})", path)
-    if not match:
+    workspace_match = re.fullmatch(r"/api/workspace/chat/attachments/([0-9a-f]{64})", path)
+    if not match and not workspace_match:
         return False
     from goodteam_os.conversation_attachments import read_attachment
 
     try:
-        key, _target, root = _project_target_and_root(workspace, _decode_project_api_key(match.group(1)))
-        metadata, original, _text = read_attachment(workspace, key, root, match.group(2))
+        if workspace_match:
+            metadata, original, _text = WorkspaceProjectEntryService(workspace).read_attachment(workspace_match.group(1))
+        else:
+            key, _target, root = _project_target_and_root(workspace, _decode_project_api_key(match.group(1)))
+            metadata, original, _text = read_attachment(workspace, key, root, match.group(2))
         body = original.read_bytes()
         handler.send_response(200)
         handler.send_header("Content-Type", metadata["media_type"])
@@ -3664,7 +3706,7 @@ def serve(
     class DashboardHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
-            if parsed.path in _PERSONAL_SKILL_PATHS:
+            if parsed.path in _PERSONAL_SKILL_PATHS or _local_workspace_path(parsed.path):
                 try:
                     _check_local_settings_request(self, parsed.path, read=True)
                 except ProjectApiError as exc:
@@ -3929,7 +3971,7 @@ def serve(
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
-                if urlparse(self.path).path in _PERSONAL_SKILL_PATHS:
+                if urlparse(self.path).path in _PERSONAL_SKILL_PATHS or _local_workspace_path(urlparse(self.path).path):
                     self.send_header("Cache-Control", "no-store")
                 _send_cors_headers(self, host=host, port=port)
                 self.end_headers()

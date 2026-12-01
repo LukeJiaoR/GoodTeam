@@ -42,6 +42,7 @@ A historical document can explain *why* a decision was made, but it must not sil
 
 ## Current orientation
 
+- [`plans/2026-12-01-chat-first-project-entry.md`](plans/2026-12-01-chat-first-project-entry.md): product-plan handoff for a chat-first Bot that creates or opens projects and preserves the original requirements. Planned behavior; not implemented acceptance.
 - [`status.md`](status.md): short-lived current product surface, current control-plane model, and active-design boundary. Update it when the current product shape changes; do not use it as an append-only progress log.
 - [`plans/2026-11-07-compact-ui-alignment.md`](plans/2026-11-07-compact-ui-alignment.md): UI handoff for the implemented #674 workbench baseline and cross-page changes integrated in #727. [#419](https://github.com/LukeJiaoR/GoodTeam/issues/419) owns the remaining browser verification transferred from #677.
 

@@ -76,6 +76,7 @@ export default function SettingsPage() {
   const { projectKey = '' } = useParams();
   const [params] = useSearchParams();
   const selected = params.get('section');
+  const returnTo = params.get('return') || '';
   const section = sections.some(([id]) => id === selected) ? selected : 'general';
   const { t, preferences } = useOutletContext();
   let panel;
@@ -88,7 +89,8 @@ export default function SettingsPage() {
 
   return (
     <main id="main-content" className="studio-settings-page settings-compact">
-      <PageHeading compact eyebrow={projectKey || undefined} title={t('product.studio.settings')} />
+      <PageHeading compact eyebrow={projectKey || undefined} title={t('product.studio.settings')}
+        actions={returnTo ? <Link className="settings-return-link" to={returnTo}>{t('settings.returnToChat')}</Link> : null} />
       <div className="settings-layout">
         <nav className="settings-sections" aria-label={t('settings.sections')}>
           {sections.map(([id, Icon]) => {

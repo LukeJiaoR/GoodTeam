@@ -516,7 +516,8 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
         if (not isinstance(ids, list) or not all(isinstance(item, str) for item in ids)
                 or len(set(ids)) != len(ids) or not set(ids).intersection(logical_ids)):
             raise ValueError("Delegation must include an accepted user message from the current turn.")
-        by_id = {item["message_id"]: item for item in native_intake_sources(self.store.read(), logical_ids)}
+        session = self.store.read()
+        by_id = {item["message_id"]: item for item in native_intake_sources(session, logical_ids)}
         if any(identifier not in by_id for identifier in ids):
             raise ValueError("Delegation sources must be original user messages in this turn's intake view.")
         action = {"kind": "queue_task", **{field: value for field, value in arguments.items()
@@ -526,7 +527,9 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
         service = TaskAssistantService(self.runtime.workspace, project_config=self.runtime.config)
         result = queue_assignment(service, store=self.store, root=self.runtime.root,
                                   message_id="native-tool:" + key, sources=[by_id[item] for item in ids],
-                                  action=parsed["task_action"])
+                                  action=parsed["task_action"],
+                                  workspace_reference=session.get("assistant_requests", {}).get(logical_ids[-1], {})
+                                      .get("workspace_reference"))
         return next(item for item in self.store.read()["queued_task_proposals"] if item["id"] == result["id"])
 
     def _control(self, arguments, key, session, logical_ids):

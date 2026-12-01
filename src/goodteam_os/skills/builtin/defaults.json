@@ -6,17 +6,23 @@
       "file-search": "on_demand",
       "markitdown": "on_demand",
       "documentation-writer": "on_demand",
+      "evidence-research": "on_demand",
+      "duckdb-analysis": "on_demand",
+      "testcontainers-postgres": "on_demand",
       "verification-before-completion": "on_demand"
     },
     "implementation": {
       "bounded-work": "required",
       "file-search": "on_demand",
       "documentation-writer": "on_demand",
+      "duckdb-analysis": "on_demand",
+      "testcontainers-postgres": "on_demand",
       "verification-before-completion": "on_demand"
     },
     "research": {
       "bounded-work": "required",
       "evidence-research": "required",
+      "duckdb-analysis": "on_demand",
       "file-search": "on_demand",
       "markitdown": "on_demand",
       "documentation-writer": "on_demand"
@@ -36,10 +42,12 @@
     "review": {"design-review": "required", "file-search": "on_demand"},
     "ui": {"interface-design": "required"},
     "frontend": {"frontend-delivery": "required", "file-search": "on_demand", "verification-before-completion": "on_demand"},
-    "backend": {"backend-delivery": "required", "file-search": "on_demand", "verification-before-completion": "on_demand"},
+    "backend": {"backend-delivery": "required", "file-search": "on_demand", "verification-before-completion": "on_demand", "testcontainers-postgres": "on_demand"},
     "qa": {
       "qa-browser-evidence": "required",
       "acceptance-testing": "required",
+      "duckdb-analysis": "on_demand",
+      "testcontainers-postgres": "on_demand",
       "file-search": "on_demand",
       "markitdown": "on_demand",
       "verification-before-completion": "on_demand"
@@ -51,12 +59,14 @@
   "resources": {
     "bounded-work": ["references/handoff.md"],
     "manager-coordination": ["references/continuation.md"],
-    "evidence-research": ["references/evidence.md"],
+    "evidence-research": ["references/evidence.md", "references/article-extraction.md", "requirements-trafilatura.txt"],
     "planning-handoff": ["references/plan-review.md"],
     "qa-browser-evidence": ["references/screenshots.md"],
     "file-search": ["LICENSE.txt"],
-    "markitdown": ["LICENSE.txt", "requirements.txt"],
-    "documentation-writer": ["LICENSE.txt"],
+    "markitdown": ["LICENSE.txt", "requirements.txt", "references/scanned-pdf.md"],
+    "documentation-writer": ["LICENSE.txt", "references/office-export.md"],
+    "duckdb-analysis": ["LICENSE.txt", "requirements.txt"],
+    "testcontainers-postgres": ["requirements.txt", "scripts/run_postgres.py"],
     "verification-before-completion": ["LICENSE.txt"]
   }
 }

@@ -30,19 +30,31 @@ def test_delegated_contract_reaches_persisted_job_and_retains_source(tmp_path, m
     service = TaskAssistantService(tmp_path, project_config=config, manager_turn=lambda **_: _parse_chat_turn(json.dumps(turn)))
     monkeypatch.setattr(service, '_readiness_state', lambda *_: {'project_mode': 'existing_project', 'lifecycle': 'ready'})
     monkeypatch.setattr(service, 'session', lambda *_, **kwargs: TaskAssistantSessionStore(tmp_path, 'DEMO').read())
-    request = dict(project_key='DEMO', root=root, text='Check the configured provider.', message_id='request')
+    store = TaskAssistantSessionStore(tmp_path, 'DEMO')
+    store.bind_workspace_sources({
+        "scope": "workspace", "status": "pending", "workspace_session_id": "workspace-conversation",
+        "operation_id": "workspace-entry", "source_message_ids": ["original"],
+        "source_messages": [{"message_id": "original", "content": "Compare the configured providers.",
+                             "sequence": 1, "created_at": "2026-12-02T00:00:00Z", "attachments": []}],
+    })
+    request = dict(project_key='DEMO', root=root, text='开始', message_id='request')
     session = service.send_message(**request)['session']
     proposal = session['queued_task_proposals'][0]
     task = LocalTaskStore(root, 'DEMO').get_task(proposal['project_task_id'])
     assert proposal['exact_request'] == request['text'] == task['description']
     assert task['delegation']['source_messages'] == [{'message_id': 'request', 'content': request['text']}]
     assert project_task_intent(task)['delegation'] == task['delegation']
+    assert task['delegation']['workspace_reference'] == {
+        'workspace_session_id': 'workspace-conversation', 'operation_id': 'workspace-entry',
+        'messages': [{'message_id': 'original', 'content': 'Compare the configured providers.'}],
+    }
     assert proposal['assignment']['delegation'] == action['delegation']
     track = _runtime_tracks(tmp_path, config, 'DEMO', root, [task], [proposal])[0]
     assert "already recorded the approval" in track["context"]
     assert track['role'] == 'research' and track['execution_policy'] == 'read_only'
     for part in [request['text'], *action['delegation'].values(), *action['acceptance_criteria']]:
         assert part in track['task']
+    assert "[original] Compare the configured providers." in track["task"]
     jobs = WorkerJobStore(root)
     job = _create_track_job(jobs, run_id='contract', track=track, constraints=[], project_key='DEMO', command_key='contract-1')
     assert job['role'] == 'research' and job['project_task_id'] == task['id']
