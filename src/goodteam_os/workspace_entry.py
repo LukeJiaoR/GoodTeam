@@ -20,7 +20,7 @@ from uuid import uuid4
 
 from goodteam_os import state_documents, workspace_bot
 from goodteam_os._project_files import descriptor_identity, entry_identity, open_directory_at
-from goodteam_os.conversation_attachments import read_attachment, resolve_attachments, upload_attachment
+from goodteam_os.conversation_attachments import MAX_ATTACHMENTS, read_attachment, resolve_attachments, upload_attachment
 from goodteam_os.project_clone import clone_parameters, clone_status, start_clone, verified_clone_root
 from goodteam_os.project_import import ProjectImportError, import_project
 from goodteam_os.project_runtime import normalize_project_key
@@ -280,9 +280,10 @@ class WorkspaceConversationStore:
 class WorkspaceProjectEntryService:
     """Bind the workspace discussion to a selected project."""
 
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path, *, register_project=None):
         self.workspace = Path(workspace)
         self.store = WorkspaceConversationStore(self.workspace)
+        self._register_project = register_project or import_project
 
     def session(self):
         session = self.store.ensure()
@@ -301,10 +302,32 @@ class WorkspaceProjectEntryService:
                                  directory=self.store.path.parent / "workspace-attachments",
                                  url_prefix="/api/workspace/chat/attachments")
 
-    def read_attachment(self, identifier):
+    def read_attachment(self, identifier, *, include_image_bytes=False):
         session_id, root = self._attachment_scope()
         return read_attachment(self.workspace, session_id, root, identifier,
-                               directory=self.store.path.parent / "workspace-attachments")
+                               directory=self.store.path.parent / "workspace-attachments",
+                               include_image_bytes=include_image_bytes)
+
+    def _turn_attachments(self, history):
+        references = {}
+        for message in reversed(history):
+            if message["actor"] != "user":
+                continue
+            for item in message.get("attachments", []):
+                if item["id"] in references:
+                    continue
+                source = {"id": item["id"], "message_id": message["message_id"], "name": item["name"]}
+                try:
+                    metadata, _, text, image = self.read_attachment(item["id"], include_image_bytes=True)
+                    source.update(status=metadata["status"], media_type=metadata["media_type"],
+                                  text=text[:4000], excerpt_truncated=len(text) > 4000 or metadata["status"] == "partial",
+                                  image=image)
+                except ValueError:
+                    source["status"] = "unavailable"
+                references[item["id"]] = source
+                if len(references) == MAX_ATTACHMENTS:
+                    return list(references.values())
+        return list(references.values())
 
     def send_message(self, *, message_id, text, attachment_ids=None):
         identifier = _message_id(message_id)
@@ -323,10 +346,10 @@ class WorkspaceProjectEntryService:
             history = [item for item in source_window(saved) if item["sequence"] <= position]
             if not history:
                 raise WorkspaceEntryError("workspace_source_closed", "This message belongs to an earlier project entry.")
-            references = [{"name": item["name"], "text": self.read_attachment(item["id"])[2][:4000]}
-                          for item in attachments]
+            turn_history = workspace_bot.conversation_window(history)
+            references = self._turn_attachments(turn_history)
             try:
-                response = workspace_bot.run_workspace_turn(history, references)
+                response = workspace_bot.run_workspace_turn(turn_history, references)
             except workspace_bot.WorkspaceBotError as exc:
                 raise WorkspaceEntryError(exc.code, str(exc), status=503,
                                           recovery=["retry_workspace_message", "open_agent_settings"]) from exc
@@ -401,7 +424,7 @@ class WorkspaceProjectEntryService:
                     project = latest["project"]
                     created = False
                 else:
-                    imported = import_project(
+                    imported = self._register_project(
                         self.workspace, str(target), display_name=project_display_name,
                         requested_key=project_display_name, default_model_profile=default_model_profile,
                         default_worker_mode=default_worker_mode,
@@ -476,7 +499,7 @@ class WorkspaceProjectEntryService:
             with self._pinned_import_root(root, expected_identity):
                 created = False
                 if project is None:
-                    result = import_project(
+                    result = self._register_project(
                         self.workspace, str(root), display_name=operation["display_name"],
                         requested_key=operation["display_name"], expected_root_identity=expected_identity, **defaults,
                     )

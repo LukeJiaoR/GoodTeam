@@ -9,7 +9,7 @@ from goodteam_os.assistant_queue import project_task_proposal
 from goodteam_os.tasks import LocalTaskStore
 
 
-def queue_assignment(service, *, store, root, message_id, sources, action, workspace_reference=None):
+def queue_assignment(service, *, store, root, message_id, sources, action, workspace_references=()):
     if "worker_id" in action:
         raise ValueError("Manager assignments select a Role; execution handles are returned after job creation.")
     from goodteam_os.project_iteration import normalize_write_domains
@@ -45,8 +45,10 @@ def queue_assignment(service, *, store, root, message_id, sources, action, works
 
         delegation = {**validate_delegation(action["delegation"]),
                       "source_messages": [{"message_id": item["message_id"], "content": item["content"]} for item in sources]}
-        if workspace_reference:
-            delegation["workspace_reference"] = workspace_reference
+        if len(workspace_references) == 1:
+            delegation["workspace_reference"] = workspace_references[0]
+        elif workspace_references:
+            delegation["workspace_references"] = workspace_references
     identity = sha256(f"{store.project_key}:{message_id}".encode()).hexdigest()
     proposal_id = identity[:32]
     reference = "manager-message:" + identity

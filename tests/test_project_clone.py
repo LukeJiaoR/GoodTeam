@@ -246,3 +246,55 @@ def test_workspace_import_binds_only_selected_messages_and_opens_original_projec
     with pytest.raises(web.ProjectApiError) as error:
         post("projects/git-entry/complete", {})
     assert error.value.code == "project_root_changed"
+
+
+def test_workspace_entries_respect_external_active_and_removed_registrations(tmp_path):
+    from goodteam_os.project_registry import ProjectRegistry
+    from goodteam_os.projects import build_registered_project_config
+
+    workspace = tmp_path / "operator"
+    configs = tmp_path / "external"
+    configs.mkdir()
+    registry = ProjectRegistry()
+
+    def external_config(key, root, *, removed=False):
+        config = configs / f"{key.lower()}.local.yaml"
+        config.write_text(build_registered_project_config(key, key.title(), root), encoding="utf-8")
+        registry.register_project(config, root=root, key=key)
+        if removed:
+            registry.set_configs_removed([config], removed=True)
+        return config
+
+    def submit(entry, action, **fields):
+        return web.handle_project_api_post(workspace, "/api/workspace/projects", {
+            "operation_id": entry, "action": action, **fields,
+        })
+
+    local = tmp_path / "local"
+    local.mkdir()
+    local_config = external_config("LOCAL", local)
+    local_contents = local_config.read_bytes()
+    status, reimported = submit("local-existing", "import_local_project", root=str(local), display_name="Different")
+    assert status == 200 and reimported["project"]["config_path"] == str(local_config)
+    assert not (workspace / "projects").exists()
+
+    source = tmp_path / "source"
+    checkout = tmp_path / "checkout"
+    _seed(source)
+    assert submit("clone-existing", "clone_git_project", source=str(source), destination=str(checkout))[0] == 202
+    assert _settled(workspace, "clone-existing")["status"] == "cloned"
+    # Resolve the shared registry at completion, after the user approved the transfer.
+    removed_config = external_config("CHECKOUT", checkout, removed=True)
+    removed_contents = removed_config.read_bytes()
+    assert removed_config not in registry.list_registered_configs()
+    status, completed = web.handle_project_api_post(workspace, "/api/workspace/projects/clone-existing/complete", {})
+    assert status == 200 and completed["project"]["config_path"] == str(removed_config)
+    assert removed_config in registry.list_registered_configs()
+
+    other = tmp_path / "other"
+    other.mkdir()
+    second_key = external_config("LOCAL-2", tmp_path / "unrelated", removed=True)
+    status, imported = submit("local-new", "import_local_project", root=str(other), display_name="Local")
+    assert status == 201 and imported["project"]["project_key"] == "LOCAL-3"
+    assert second_key not in registry.list_registered_configs()
+    assert local_config.read_bytes() == local_contents and removed_config.read_bytes() == removed_contents

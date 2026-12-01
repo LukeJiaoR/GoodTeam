@@ -21,7 +21,7 @@ This file is the short-lived current-state entry point for contributors and agen
 Workspace chat → Projects → Work / Team / Knowledge
 ```
 
-- `/` opens a local workspace chat before a project is selected. The Bot uses a saved Codex connection or native login and can suggest starting an empty project. The user chooses which messages to carry into the project conversation.
+- `/` opens a workspace chat using a saved Codex connection or native login. From the conversation, the user can create an empty project, clone a Git repository, import a local directory, or reopen a registered project. The user chooses which messages to carry into the project. Choosing “Create and start” also sends the selected request to the project Manager. See the [product plan and acceptance record](plans/2026-12-01-chat-first-project-entry.md).
 - `/projects` imports, opens or removes projects. Removal preserves the local repository and GoodTeam history. Adding the same directory restores the project.
 - `/projects/<PROJECT_KEY>/work` is the primary Task Assistant / 任务助手 conversation for understanding, work intake, clarification, progress and explicit recovery.
 - Work keeps project/task identity and one next step visible. The context action locates existing controls; it does not independently approve or execute work.

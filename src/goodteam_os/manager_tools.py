@@ -507,7 +507,7 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
                 "role": arguments["role"], "confirmed": proposal["confirmed"], "run_id": proposal["run_id"]}
 
     def _queue_assignment(self, arguments, key, logical_ids):
-        from goodteam_os.assistant_intake import native_intake_sources
+        from goodteam_os.assistant_intake import native_intake_sources, selected_workspace_references
         from goodteam_os.manager_assignment import queue_assignment
         from goodteam_os.manager_execution import _parse_chat_turn
         from goodteam_os.task_assistant import TaskAssistantService
@@ -525,11 +525,11 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
         parsed = _parse_chat_turn(json.dumps({"intent": "work_request", "response": "Queued task request.",
             "task_action": action, "task_intake": {"ready": True, "missing_decisions": [], "source_message_ids": ids}}))
         service = TaskAssistantService(self.runtime.workspace, project_config=self.runtime.config)
+        sources = [by_id[item] for item in ids]
         result = queue_assignment(service, store=self.store, root=self.runtime.root,
-                                  message_id="native-tool:" + key, sources=[by_id[item] for item in ids],
+                                  message_id="native-tool:" + key, sources=sources,
                                   action=parsed["task_action"],
-                                  workspace_reference=session.get("assistant_requests", {}).get(logical_ids[-1], {})
-                                      .get("workspace_reference"))
+                                  workspace_references=selected_workspace_references(session, sources))
         return next(item for item in self.store.read()["queued_task_proposals"] if item["id"] == result["id"])
 
     def _control(self, arguments, key, session, logical_ids):

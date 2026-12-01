@@ -168,12 +168,14 @@ function WorkspaceMessage({ item, t }) {
 export default function WorkspaceChatPage() {
   const { t, language } = useOutletContext();
   const navigate = useNavigate();
-  const { data, error, status, busy, pendingText, send, createEmptyProject, importProject, git, gitError, changeGit,
+  const { data, error, status, busy, pendingText, send, createEmptyProject, pendingEmptyProjectName,
+    resumeEmptyProject, importProject, git, gitError, changeGit,
     refresh } = useWorkspaceConversation();
   const [draft, setDraft] = useState(pendingText);
   const attachments = useConversationAttachments({ projectKey: 'workspace', draftKey: 'workspace-entry', t,
     uploadAttachment: uploadWorkspaceAttachment, fileUrl: workspaceAttachmentUrl });
   const [dialogAction, setDialogAction] = useState(null);
+  const [resumeError, setResumeError] = useState(null);
   const timeline = useMemo(() => data?.timeline || [], [data?.timeline]);
   const userMessages = timeline.filter(item => item.actor === 'user'
     && (!data?.available_source_message_ids || data.available_source_message_ids.includes(item.message_id)));
@@ -207,6 +209,14 @@ export default function WorkspaceChatPage() {
     const result = await (payload.action ? importProject(payload) : createEmptyProject(payload));
     if (result?.accepted) setDialogAction(null);
     openProject(result);
+  };
+  const resumeProject = async () => {
+    setResumeError(null);
+    try {
+      openProject(await resumeEmptyProject());
+    } catch (caught) {
+      setResumeError(caught);
+    }
   };
   const gitActive = ['starting', 'cloning', 'verifying'].includes(git?.clone?.status);
   const changeClone = async (id, actionName) => {
@@ -246,6 +256,15 @@ export default function WorkspaceChatPage() {
           {timeline.map(item => <WorkspaceMessage key={item.message_id} item={item} t={t} />)}
         </div>
         {error ? <ProductError error={error} onRetry={draft.trim() ? sendDraft : refresh} t={t} /> : null}
+        {pendingEmptyProjectName && !dialogAction ? (
+          <InlineNotice title={t('workspaceEntry.resume.title')} role="status"
+            action={<Button type="button" onClick={resumeProject} disabled={Boolean(busy)}>
+              {t('workspaceEntry.resume.action')}
+            </Button>}>
+            {t('workspaceEntry.resume.description', { name: pendingEmptyProjectName })}
+          </InlineNotice>
+        ) : null}
+        {resumeError && !dialogAction ? <ProductError error={resumeError} t={t} /> : null}
         {action ? (
           <div className="workspace-entry-action">
             <div>

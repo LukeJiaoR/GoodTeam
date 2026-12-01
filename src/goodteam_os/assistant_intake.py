@@ -12,6 +12,8 @@ _INTAKE_BOUNDARIES = {
     "task_confirmed", "queued_task_batch_confirmed",
     "queued_task_selected",
 }
+MAX_INTAKE_MESSAGES = 24
+MAX_INTAKE_CHARS = 32_000
 
 
 def intake_source_messages(session, *, current_message_id=""):
@@ -24,7 +26,7 @@ def intake_source_messages(session, *, current_message_id=""):
         if item.get("actor") != "user" or item.get("run_id") or item.get("event"):
             continue
         content = item.get("content", "")
-        if len(messages) >= 24 or size + len(content) > 32_000:
+        if len(messages) >= MAX_INTAKE_MESSAGES or size + len(content) > MAX_INTAKE_CHARS:
             break
         messages.append({"message_id": item["message_id"], "content": content})
         size += len(content)
@@ -32,7 +34,7 @@ def intake_source_messages(session, *, current_message_id=""):
     if current_message_id and not any(item["message_id"] == current_message_id for item in messages):
         current = next((item for item in session.get("timeline", []) if item.get("message_id") == current_message_id
                         and item.get("actor") == "user" and not item.get("run_id") and not item.get("event")), None)
-        if current and len(current.get("content", "")) <= 32_000:
+        if current and len(current.get("content", "")) <= MAX_INTAKE_CHARS:
             messages.append({"message_id": current_message_id, "content": current["content"]})
     return messages
 
@@ -48,6 +50,26 @@ def native_intake_sources(session, logical_ids):
                                             current_message_id=item["message_id"])
             return [row for row in sources if row["message_id"] not in session.get("external_inputs", {})]
     return []
+
+
+def selected_workspace_references(session, sources):
+    """Resolve distinct accepted handoffs in project conversation order."""
+    selected = {item["message_id"]: item["content"] for item in sources}
+    requests = session.get("assistant_requests", {})
+    references = {}
+    for item in session.get("timeline", []):
+        identifier = item["message_id"]
+        if identifier in selected:
+            request = requests.get(identifier, {})
+            reference = request.get("workspace_reference")
+            if request.get("text") == selected[identifier] and reference:
+                key = (reference["workspace_session_id"], reference["operation_id"])
+                if key in references:
+                    if reference != references[key]:
+                        raise ValueError("The selected workspace handoff has conflicting original messages.")
+                    continue
+                references[key] = reference
+    return list(references.values())
 
 
 def resolve_intake_sources(session, message_id, intake):

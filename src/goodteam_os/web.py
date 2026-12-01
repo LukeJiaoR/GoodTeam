@@ -1768,6 +1768,15 @@ def _partition_project_configs(workspace: Path) -> tuple[list[Path], list[Path]]
     return sorted(active, key=lambda path: path.name.lower()), sorted(removed, key=lambda path: path.name.lower())
 
 
+def _register_project_from_web(workspace: Path, root: str, **options) -> dict:
+    active_configs, removed_configs = _partition_project_configs(workspace)
+    result = import_project(workspace, root, existing_configs=active_configs + removed_configs, **options)
+    config = Path(str(result["project"]["config_path"]))
+    if config.resolve() in removed_configs:
+        ProjectRegistry().set_configs_removed([config], removed=False)
+    return result
+
+
 def discover_project_configs(workspace: Path) -> list[Path]:
     active, _removed = _partition_project_configs(workspace)
     return active
@@ -2175,7 +2184,7 @@ def handle_project_api_post(
     if path == "/api/workspace/projects":
         try:
             defaults = read_workspace_product_settings(workspace)
-            service = WorkspaceProjectEntryService(workspace)
+            service = WorkspaceProjectEntryService(workspace, register_project=_register_project_from_web)
             kind = request.get("action") or "create_empty_project"
             common = {"operation_id": str(request.get("operation_id", "")),
                       "source_message_ids": request.get("source_message_ids", [])}
@@ -2213,8 +2222,8 @@ def handle_project_api_post(
             if entry_action[2] == "complete":
                 defaults = read_workspace_product_settings(workspace)
                 options = {"default_model_profile": defaults["model_profile"], "default_worker_mode": defaults["worker_backend"]}
-            return 200, WorkspaceProjectEntryService(workspace).git_entry(
-                unquote_to_bytes(entry_action[1]).decode(), action=entry_action[2], **options)
+            service = WorkspaceProjectEntryService(workspace, register_project=_register_project_from_web)
+            return 200, service.git_entry(unquote_to_bytes(entry_action[1]).decode(), action=entry_action[2], **options)
         except WorkspaceEntryError as exc:
             raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
     if path in {"/api/providers", "/api/providers/models", "/api/providers/test"}:
@@ -2239,13 +2248,11 @@ def handle_project_api_post(
                 recovery=["choose_another_directory"],
             )
         defaults = read_workspace_product_settings(workspace)
-        active_configs, removed_configs = _partition_project_configs(workspace)
-        result = import_project(
+        result = _register_project_from_web(
             workspace,
             root,
             display_name=str(request.get("display_name", "")),
             requested_key=str(request.get("project_key", "")),
-            existing_configs=active_configs + removed_configs,
             default_model_profile=defaults["model_profile"],
             default_worker_mode=defaults["worker_backend"],
         )
@@ -2253,9 +2260,6 @@ def handle_project_api_post(
         imported_key = normalize_project_key(str(imported_project.get("project_key", "")))
         imported_root = Path(str(imported_project.get("root", "")))
         readiness = ProjectReadinessExecutor(workspace).status(imported_key, imported_root)
-        config = Path(str(imported_project["config_path"]))
-        if config.resolve() in removed_configs:
-            ProjectRegistry().set_configs_removed([config], removed=False)
         result["readiness"] = readiness
         result["capabilities"] = build_capabilities(readiness)
         return (201 if result["created"] else 200), result
