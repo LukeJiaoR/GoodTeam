@@ -47,9 +47,10 @@ export default function ProductLayout() {
   const settingsDestination = projectKey ? routes.projectSettings(projectKey) : '/settings';
   useEffect(() => { rememberProjectLocation(pathname, search); }, [pathname, search]);
   const isProjectsRoute = pathname === '/projects';
+  const isWorkspaceRoute = pathname === '/';
   const currentSection = pathname.match(/^\/projects\/[^/]+\/(work|team|knowledge|settings)(?:\/|$)/)?.[1];
   const isWorkRoute = Boolean(projectKey);
-  const sectionTitle = t(PROJECT_PAGE_LABELS[pathname === '/settings' ? 'settings' : currentSection] || 'product.studio.projects');
+  const sectionTitle = t(isWorkspaceRoute ? 'product.studio.chat' : (PROJECT_PAGE_LABELS[pathname === '/settings' ? 'settings' : currentSection] || 'product.studio.projects'));
   const workRoute = currentSection === 'work';
   const sidebarLabel = t(sidebarExpanded ? 'work.navigation.collapse' : 'work.navigation.expand');
   const closeProjectNavigation = () => {

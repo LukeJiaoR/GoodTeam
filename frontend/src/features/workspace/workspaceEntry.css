@@ -1,0 +1,297 @@
+.workspace-entry-page {
+  width: min(100% - 3rem, 1040px);
+  margin-inline: auto;
+  padding: 3rem 0 4rem;
+}
+
+.workspace-entry-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 2rem;
+  margin-bottom: 1.5rem;
+}
+
+.workspace-entry-header h1,
+.workspace-entry-header p,
+.workspace-entry-card h2,
+.workspace-entry-message p,
+.workspace-entry-action p,
+.workspace-entry-dialog h2,
+.workspace-entry-dialog p {
+  margin: 0;
+}
+
+.workspace-entry-header h1 {
+  margin-top: .35rem;
+  color: var(--product-text);
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  letter-spacing: -.055em;
+  line-height: 1;
+}
+
+.workspace-entry-header > div > p:last-child {
+  max-width: 42rem;
+  margin-top: .85rem;
+  color: var(--product-text-muted);
+  font-size: 1.04rem;
+}
+
+.workspace-entry-eyebrow {
+  color: var(--product-accent-strong);
+  font-size: .75rem;
+  font-weight: 750;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.workspace-entry-projects-link,
+.workspace-entry-settings-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  color: var(--product-accent-strong);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.workspace-entry-projects-link:hover,
+.workspace-entry-projects-link:focus-visible,
+.workspace-entry-settings-link:hover,
+.workspace-entry-settings-link:focus-visible {
+  text-decoration: underline;
+}
+
+.workspace-entry-card {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--product-border);
+  border-radius: 18px;
+  background: var(--product-surface);
+  box-shadow: 0 14px 35px color-mix(in srgb, var(--product-text) 8%, transparent);
+}
+
+.workspace-entry-card__topline,
+.workspace-entry-composer__footer,
+.workspace-entry-action,
+.workspace-entry-path-row,
+.workspace-entry-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.workspace-entry-card__topline h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  font-size: 1rem;
+}
+
+.workspace-entry-scope {
+  color: var(--product-text-muted);
+  font-size: .78rem;
+}
+
+.workspace-entry-settings-link {
+  flex: none;
+  font-size: .85rem;
+}
+
+.workspace-entry-timeline {
+  display: grid;
+  gap: .8rem;
+  min-height: 18rem;
+  max-height: 52vh;
+  padding: .3rem;
+  overflow: auto;
+  scroll-padding-block: 1rem;
+}
+
+.workspace-entry-empty {
+  display: grid;
+  min-height: 16rem;
+  place-items: center;
+  color: var(--product-text-muted);
+  text-align: center;
+}
+
+.workspace-entry-message {
+  width: min(88%, 44rem);
+  padding: .85rem 1rem;
+  border: 1px solid var(--product-border);
+  border-radius: 14px 14px 14px 4px;
+  background: var(--product-surface-muted);
+}
+
+.workspace-entry-message--user {
+  justify-self: end;
+  border-color: color-mix(in srgb, var(--product-accent) 34%, var(--product-border));
+  border-radius: 14px 14px 4px 14px;
+  background: color-mix(in srgb, var(--product-accent) 12%, var(--product-surface));
+}
+
+.workspace-entry-message__meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: .35rem;
+  color: var(--product-text-muted);
+  font-size: .74rem;
+  font-weight: 700;
+}
+
+.workspace-entry-message p {
+  white-space: pre-wrap;
+}
+
+.workspace-entry-action {
+  padding: .9rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--product-accent) 35%, var(--product-border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--product-accent) 9%, var(--product-surface));
+}
+
+.workspace-entry-action p {
+  margin-top: .22rem;
+  color: var(--product-text-muted);
+  font-size: .85rem;
+}
+
+.workspace-entry-composer {
+  display: grid;
+  gap: .55rem;
+  padding-top: .5rem;
+  border-top: 1px solid var(--product-border);
+}
+
+.workspace-entry-composer label,
+.workspace-entry-field label {
+  color: var(--product-text);
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.workspace-entry-composer textarea,
+.workspace-entry-field input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: .75rem .8rem;
+  color: var(--product-text);
+  background: var(--product-surface);
+  border: 1px solid var(--product-border);
+  border-radius: 10px;
+  font: inherit;
+  font-size: max(1rem, 1em);
+  resize: vertical;
+}
+
+.workspace-entry-composer textarea:focus-visible,
+.workspace-entry-field input:focus-visible,
+.workspace-entry-dialog__close:focus-visible,
+.workspace-entry-projects-link:focus-visible,
+.workspace-entry-settings-link:focus-visible {
+  outline: 3px solid var(--product-focus);
+  outline-offset: 2px;
+}
+
+.workspace-entry-composer__footer {
+  color: var(--product-text-muted);
+  font-size: .75rem;
+}
+
+.workspace-entry-dialog-backdrop {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: color-mix(in srgb, #161310 55%, transparent);
+}
+
+.workspace-entry-dialog {
+  width: min(100%, 38rem);
+  max-height: min(90dvh, 44rem);
+  overflow: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--product-border);
+  border-radius: 18px;
+  background: var(--product-surface);
+  box-shadow: 0 20px 50px color-mix(in srgb, #161310 25%, transparent);
+}
+
+.workspace-entry-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.2rem;
+}
+
+.workspace-entry-dialog h2 {
+  margin-top: .3rem;
+  font-size: 1.35rem;
+  letter-spacing: -.03em;
+}
+
+.workspace-entry-dialog__header > div > p:last-child,
+.workspace-entry-field p {
+  margin-top: .3rem;
+  color: var(--product-text-muted);
+  font-size: .82rem;
+}
+
+.workspace-entry-dialog__close {
+  padding: .35rem .5rem;
+  color: var(--product-text-muted);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.workspace-entry-dialog__form {
+  display: grid;
+  gap: 1rem;
+}
+
+.workspace-entry-field {
+  display: grid;
+  gap: .35rem;
+}
+
+.workspace-entry-path-row input {
+  min-width: 0;
+}
+
+.workspace-entry-shortcut {
+  display: flex;
+  justify-content: flex-start;
+}
+
+@media (max-width: 720px) {
+  .workspace-entry-page {
+    width: min(100% - 1.25rem, 1040px);
+    padding-top: 1.5rem;
+  }
+
+  .workspace-entry-header,
+  .workspace-entry-action,
+  .workspace-entry-path-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .workspace-entry-header {
+    gap: 1rem;
+  }
+
+  .workspace-entry-action .product-button,
+  .workspace-entry-path-row .product-button {
+    width: 100%;
+  }
+}

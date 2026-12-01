@@ -86,6 +86,7 @@ from goodteam_os.assistant_workspace import build_project_assistant
 from goodteam_os.assistant_queue import QUEUE_ACTIONS, handle_queue_action
 from goodteam_os.workers import BUILTIN_WORKER_MODES, CLI_BACKENDS, SESSION_BACKENDS, WorkerJobStore, discover_installed_agents
 from goodteam_os.cross_project_memory import retrieve_report as retrieve_cross_project_memory
+from goodteam_os.workspace_entry import WorkspaceEntryError, WorkspaceProjectEntryService
 
 if TYPE_CHECKING:
     from goodteam_os.skills.codex_runtime import CodexReviewAdmission
@@ -2037,6 +2038,8 @@ def handle_project_api_get(
 
     if path in _PERSONAL_SKILL_PATHS:
         return _personal_skill_response(workspace, path)
+    if path == "/api/workspace/chat":
+        return 200, WorkspaceProjectEntryService(workspace).session()
     if path == "/api/providers":
         from goodteam_os.providers import ProviderStore
         return 200, ProviderStore().view()
@@ -2152,6 +2155,29 @@ def handle_project_api_post(
 
     if path in _PERSONAL_SKILL_PATHS:
         return _personal_skill_response(workspace, path, request)
+    if path == "/api/workspace/chat/messages":
+        try:
+            return 200, WorkspaceProjectEntryService(workspace).send_message(
+                message_id=str(request.get("message_id", "")),
+                text=str(request.get("text", "")),
+            )
+        except WorkspaceEntryError as exc:
+            raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
+    if path == "/api/workspace/projects":
+        try:
+            defaults = read_workspace_product_settings(workspace)
+            return 201, WorkspaceProjectEntryService(workspace).create_empty_project(
+                operation_id=str(request.get("operation_id", "")),
+                parent=str(request.get("parent", "")),
+                name=str(request.get("name", "")),
+                display_name=str(request.get("display_name", "")),
+                source_message_ids=[str(item) for item in request.get("source_message_ids", [])]
+                if isinstance(request.get("source_message_ids", []), list) else [],
+                default_model_profile=defaults["model_profile"],
+                default_worker_mode=defaults["worker_backend"],
+            )
+        except WorkspaceEntryError as exc:
+            raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
     if path in {"/api/providers", "/api/providers/models", "/api/providers/test"}:
         from goodteam_os.providers import ProviderStore, ProviderError
         try:
@@ -2671,7 +2697,8 @@ def _check_local_settings_request(handler, path, *, read=False):
 
 def _is_project_api_post_path(path: str) -> bool:
     return bool(
-        path in _PERSONAL_SKILL_PATHS or path in {"/api/projects/import", "/api/settings", "/api/providers",
+        path in _PERSONAL_SKILL_PATHS or path in {"/api/workspace/chat/messages", "/api/workspace/projects",
+                 "/api/projects/import", "/api/settings", "/api/providers",
                  "/api/providers/models", "/api/providers/test"}
         or re.fullmatch(
             r"/api/projects/[^/]+/(remove|mode|readiness/(start|input|retry|cancel)|task-assistant/(messages|actions|attachments)|team/commands)",

@@ -54,6 +54,7 @@ class TaskAssistantSessionStore:
         content: str,
         run_id: str = "",
         attachments: list[dict] | None = None,
+        source: dict[str, object] | None = None,
     ) -> dict[str, object]:
         identifier = str(message_id).strip()
         if not identifier or actor not in {"user", "task_assistant", "system"} or not str(content).strip():
@@ -62,7 +63,23 @@ class TaskAssistantSessionStore:
         fields = {"actor": actor, "content": str(content), "run_id": str(run_id)}
         if attachments is not None:
             fields["attachments"] = attachments
+        if source is not None:
+            fields["source"] = dict(source)
         return self._append_entry(identifier, fields)
+
+    def set_workspace_binding(self, binding: dict[str, object] | None) -> dict[str, object]:
+        value = None if binding is None else dict(binding)
+        return self._mutate(lambda session: {**session, "workspace_binding": value})
+
+    def update_workspace_binding(self, **values) -> dict[str, object]:
+        def mutate(session):
+            binding = dict(session.get("workspace_binding") or {})
+            if not binding:
+                return session
+            binding.update(values)
+            session["workspace_binding"] = binding
+            return session
+        return self._mutate(mutate)
 
     def initialize_context(self, mode_hint: dict[str, object]) -> dict[str, object]:
         mode = str(mode_hint.get("mode", "unconfirmed"))
@@ -298,6 +315,7 @@ class TaskAssistantSessionStore:
             "pending_team_decision": None,
             "project_mode_hint": None,
             "suggestions": [],
+            "workspace_binding": None,
         }
 
 
@@ -351,4 +369,5 @@ def initial_task_assistant_session(
         "pending_team_decision": None,
         "project_mode_hint": dict(mode_hint),
         "suggestions": [{"id": item} for item in suggestions],
+        "workspace_binding": None,
     }

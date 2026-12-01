@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -29,6 +30,15 @@ from goodteam_os.team_control_plane import (
     preview_team_commands,
     role_label,
 )
+
+
+_WORKSPACE_START_COMMANDS = {
+    "开始", "开始吧", "先做第一步", "start", "begin", "go ahead", "let's start", "lets start",
+}
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
 
 
 _WORK_TERMS = (
@@ -163,10 +173,16 @@ class TaskAssistantService:
         self, *, project_key: str, root: Path, text: str, message_id: str, context_run_id: str = "",
         attachments: list[str] | None = None,
     ) -> dict[str, object]:
-        return assistant_requests.execute_message(
+        result = assistant_requests.execute_message(
             self, project_key=project_key, root=root, text=text, message_id=message_id, context_run_id=context_run_id,
             attachments=attachments,
         )
+        if str(text).strip().lower() in _WORKSPACE_START_COMMANDS:
+            store = TaskAssistantSessionStore(self.workspace, project_key)
+            binding = dict(store.read().get("workspace_binding") or {})
+            if binding.get("status") == "pending":
+                store.update_workspace_binding(status="started", handoff_message_id=str(message_id), started_at=_now())
+        return result
 
     def attachment_context(self, project_key, root, session, message_id):
         from goodteam_os.conversation_attachments import attachment_context

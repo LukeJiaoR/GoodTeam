@@ -34,6 +34,9 @@ export default function ProjectSidebar({ projectKey, workRoute, destinations, se
         <NavLink className="studio-navigation__link" to="/projects" end aria-label={t('product.studio.projects')} title={t('product.studio.projects')} onClick={onNavigate}>
           <FolderKanban size={16} aria-hidden="true" /><span>{t('product.studio.projects')}</span>
         </NavLink>
+        <NavLink className="studio-navigation__link" to="/" end aria-label={t('product.studio.chat')} title={t('product.studio.chat')} onClick={onNavigate}>
+          <MessageSquare size={16} aria-hidden="true" /><span>{t('product.studio.chat')}</span>
+        </NavLink>
         {projectKey ? <nav className="studio-navigation" aria-label={t('product.navigation.projectLabel')}>
           <p className="studio-project-tools-label">{t('product.studio.projectTools')}</p>
           {PAGES.map(([key, Icon, label]) => <NavLink className="studio-navigation__link" to={destinations[key]} key={key}
