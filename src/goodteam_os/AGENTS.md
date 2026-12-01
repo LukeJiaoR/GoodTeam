@@ -26,7 +26,7 @@ codex_app_server.py: Codex app-server 的 JSONL 双向传输；回调交给 Mana
 codex_permissions.py: Codex 只读和工作区写入模式的联网配置。
 context.py: 项目上下文条目与代码骨架，核对来源清单的完整性与内容摘要。
 context_continuity.py: Bounded, deterministic context projections, never a second task authority.
-conversation_attachments.py: Project-scoped, immutable reference files for chat; never execution authority.
+conversation_attachments.py: 项目和工作区附件的内容身份、提取和来源校验。
 conversation_projection.py: 稳定排序并投影项目会话。
 cross_project_memory.py: 跨项目记忆检索与报告。
 database.py: 共享 PostgreSQL 配置与 Manager 检查点；进程退出前关闭连接池。
@@ -134,6 +134,7 @@ worker_output_context.py: Bounded, invocation-bound Worker output. Never a contr
 worker_setup.py: Read optional project setup context for ordinary Planner/Worker tasks.
 worker_routing.py: 绑定已选 Worker 的执行器、模型与作业输入。
 workers.py: Worker 作业、运行时、结果持久化与各后端的本地就绪报告。
+workspace_bot.py: 在独立目录中复用原生 Codex，处理建项前的对话回复。
 workspace_entry.py: 工作空间无项目对话、空项目幂等登记回执与原始需求来源绑定。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md
