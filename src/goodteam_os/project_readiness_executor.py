@@ -346,13 +346,10 @@ class ProjectReadinessExecutor:
         key = normalize_project_key(project_key)
         root = Path(canonical_root(root))
         submitted = dict(inputs or {})
-        should_run = False
-        mode = ""
-        execution_id = ""
-        attempt = 0
+        launch = None
 
         def transform(current: dict[str, object]) -> dict[str, object]:
-            nonlocal should_run, mode, execution_id, attempt
+            nonlocal launch
             state = upgrade_readiness(current, root)
             mode = str(state.get("project_mode", ""))
             if mode not in {"new_project", "existing_project"}:
@@ -412,19 +409,11 @@ class ProjectReadinessExecutor:
                 state["execution"]["status"] = "needs_input"
                 state["lifecycle"] = "attention_required"
             else:
-                should_run = True
+                runner = self._run_existing if mode == "existing_project" else self._run_new
+                launch = execution_id, attempt, runner
             return _advance_revision(state, timestamp)
 
-        runner_key = _reserve_runner(self.workspace, key)
-        try:
-            readiness = mutate_project_readiness(self.workspace, key, root, transform)
-            if should_run:
-                runner = self._run_existing if mode == "existing_project" else self._run_new
-                self._dispatch(key, root, execution_id, attempt, runner, background)
-                return self.status(key, root, recover=False)
-            return readiness
-        finally:
-            _release_runner(runner_key)
+        return self._mutate_and_dispatch(key, root, transform, lambda: launch, background)
 
     def status(
         self,
@@ -467,12 +456,10 @@ class ProjectReadinessExecutor:
     ) -> dict[str, object]:
         key = normalize_project_key(project_key)
         root = Path(canonical_root(root))
-        spawn_preflight = False
-        execution_id = ""
-        attempt = 0
+        launch = None
 
         def transform(current: dict[str, object]) -> dict[str, object]:
-            nonlocal spawn_preflight, execution_id, attempt
+            nonlocal launch
             state = upgrade_readiness(current, root)
             execution = state.get("execution")
             if not isinstance(execution, dict):
@@ -528,7 +515,6 @@ class ProjectReadinessExecutor:
             if step_id == "new_project_init":
                 state["inputs"].update(values)
                 self._complete_new_plan_steps(state, execution_id, attempt, timestamp)
-                spawn_preflight = True
             elif step_id == "command_verification":
                 next_step = _find_step(state, "constraints_confirmation")
                 next_step.update(
@@ -543,8 +529,6 @@ class ProjectReadinessExecutor:
                 execution["status"] = "needs_input"
                 execution["current_step_id"] = "constraints_confirmation"
                 state["lifecycle"] = "attention_required"
-            elif step_id == "constraints_confirmation":
-                spawn_preflight = True
             elif step_id == "worker_preflight":
                 execution.update(
                     {
@@ -554,14 +538,15 @@ class ProjectReadinessExecutor:
                     }
                 )
                 state["lifecycle"] = "ready"
-            else:
+            elif step_id != "constraints_confirmation":
                 raise ReadinessExecutionError(
                     "readiness_input_not_supported",
                     "This readiness input cannot be submitted here.",
                     details={"step_id": step_id},
                     recovery=["reload_project"],
                 )
-            if spawn_preflight:
+            if step_id in {"new_project_init", "constraints_confirmation"}:
+                launch = execution_id, attempt, self._run_preflight
                 worker = _find_step(state, "worker_preflight")
                 _start_step(worker, execution_id, attempt, timestamp)
                 execution["status"] = "running"
@@ -572,15 +557,7 @@ class ProjectReadinessExecutor:
             execution["updated_at"] = timestamp
             return _advance_revision(state, timestamp)
 
-        runner_key = _reserve_runner(self.workspace, key)
-        try:
-            readiness = mutate_project_readiness(self.workspace, key, root, transform)
-            if spawn_preflight:
-                self._dispatch(key, root, execution_id, attempt, self._run_preflight, background)
-                return self.status(key, root, recover=False)
-            return readiness
-        finally:
-            _release_runner(runner_key)
+        return self._mutate_and_dispatch(key, root, transform, lambda: launch, background)
 
     def retry(
         self,
@@ -620,10 +597,10 @@ class ProjectReadinessExecutor:
             )
         attempt = int(execution.get("attempt", 0) or 0) + 1
         execution_id = uuid4().hex
-        transitioned = False
+        launch = None
 
         def transform(current: dict[str, object]) -> dict[str, object]:
-            nonlocal transitioned
+            nonlocal launch
             state = upgrade_readiness(current, root)
             current_execution = state.get("execution")
             if not isinstance(current_execution, dict) or current_execution.get("status") != "failed":
@@ -635,15 +612,19 @@ class ProjectReadinessExecutor:
             current_execution.update(_running_attempt(execution_id, attempt, retry_step, timestamp))
             _start_step(step, execution_id, attempt, timestamp)
             state["lifecycle"] = "preparing"
-            transitioned = True
+            launch = execution_id, attempt, runner
             return _advance_revision(state, timestamp)
 
+        return self._mutate_and_dispatch(key, root, transform, lambda: launch, background)
+
+    def _mutate_and_dispatch(self, key, root, transform, launch_after_commit, background):
         runner_key = _reserve_runner(self.workspace, key)
         try:
             readiness = mutate_project_readiness(self.workspace, key, root, transform)
-            if not transitioned:
+            launch = launch_after_commit()
+            if launch is None:
                 return readiness
-            self._dispatch(key, root, execution_id, attempt, runner, background)
+            self._dispatch(key, root, *launch, background)
             return self.status(key, root, recover=False)
         finally:
             _release_runner(runner_key)
