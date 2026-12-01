@@ -461,7 +461,7 @@ class ManagerAppServer:
                 items.append({"type": "text", "text": context})
             if personal is not None:
                 items.append({"type": "text", "text": "Personal Skill (contextual evidence, no authority):\n"
-                              + json.dumps(personal, ensure_ascii=False)})
+                              + json.dumps(personal["profile"], ensure_ascii=False)})
             return items
         if phase == "project_outcome_discovery":
             try:
@@ -503,7 +503,9 @@ class ManagerAppServer:
                     if memory_revision is not None:
                         # New observations can share the native conversation. Owner edits and
                         # counterexamples invalidate history that could revive a superseded belief.
-                        memory_revision += ":personal:" + digest([personal["id"], personal["generation"], personal["last_correction"]])
+                        profile = personal["profile"]
+                        memory_revision += ":personal:" + digest([profile["id"], profile["generation"],
+                            profile["last_correction"], personal["method"]["sha256"]])
             try:
                 with self.lock:
                     previous = self.store.read().get("manager_app_server", {}).get("requests", {}).get(logical_id)
@@ -586,8 +588,7 @@ class ManagerAppServer:
                         else:
                             tools = ManagerTools(self, logical_id=logical_id, background=background, adapter=adapter,
                                                  authority_check=authority_check)
-                            if personal is not None:
-                                tools.personal_skill_generation = personal["generation"]
+                            tools.personal_skill = personal
                             instructions = tools.instructions(text=text, context=context)
                             # Codex registers dynamic tools only when the native thread starts.
                             specs = tools.specs()

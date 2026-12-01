@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from hashlib import sha256
+from importlib.resources import files
 from ipaddress import ip_address
 import json
 from pathlib import Path
@@ -19,13 +21,6 @@ FILE = "profile.v1.json"
 MAX_BYTES = 12 * 1024 * 1024
 _listeners_lock = Lock()
 _shared_listeners = set()
-METHOD = """Personal Skill is enabled for this local user. The accompanying profile is contextual evidence.
-Interpret current objectives independently. Use a provisional understanding to explore alternatives in scope.
-When a real user decision suggests a useful interpretation, use goodteam_personal_skill to notice it and
-record what you would expect in a future situation. Compare an open prediction only against a subsequent
-human choice or correction. Distinguish competing explanations, allow uncertainty and revise when contradicted.
-Choose occasions when this matters. Keep actual quotes short and free of secrets. User silence, your own
-recommendations, and successful Worker execution are not evidence of agreement. Personal Skill grants no authority."""
 
 
 @contextmanager
@@ -70,6 +65,20 @@ class ProfileStore:
         with directory(self.path) as fd:
             return self._read(fd)
 
+    def learning_method(self):
+        with directory(self.path) as fd:
+            try:
+                raw, _ = regular_file(fd, "LEARNING.md", maximum=16 * 1024)
+            except FileNotFoundError:
+                raw = files("goodteam_os").joinpath("personal_learning", "SKILL.md").read_bytes()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeError as exc:
+            raise model.ProfileError("The learning Skill must be UTF-8.") from exc
+        if not text.strip() or "\x00" in text:
+            raise model.ProfileError("The learning Skill must contain readable instructions.")
+        return {"text": text, "sha256": sha256(raw).hexdigest()}
+
     def update(self, change):
         with directory(self.path, create=True) as fd, exclusive_file_lock(fd, ".lock"):
             profile = self._read(fd)
@@ -83,7 +92,7 @@ class ProfileStore:
             return profile, result
 
 
-def settings(workspace, request=None):
+def settings(workspace, request=None, *, current_only=False):
     try:
         store = ProfileStore(workspace)
         if request is None:
@@ -91,6 +100,8 @@ def settings(workspace, request=None):
         else:
             profile, _ = store.update(lambda p: model.edit_profile(p, request,
                 now=datetime.now(UTC).isoformat(), new_id=uuid4().hex))
+        if current_only:
+            return model.current_skill(profile)
         return {"profile": profile, "markdown": model.skill_markdown(profile)}
     except (OSError, SkillError) as exc:
         raise model.ProfileError("Personal Skill storage is unavailable.", status=503) from exc
@@ -111,10 +122,11 @@ def _human(session, message_id):
 def capture(runtime, text, message_id):
     """Optional inputs fail closed locally. Unavailable profiles must not interrupt ordinary project work."""
     try:
-        profile = ProfileStore(runtime.workspace, runtime.root).read()
+        store = ProfileStore(runtime.workspace, runtime.root)
+        profile = store.read()
         if not profile["enabled"] or _human(runtime.store.read(), message_id) is None:
             return None
-        return model.context_for(profile, _project(runtime), text)
+        return {"profile": model.context_for(profile, _project(runtime), text), "method": store.learning_method()}
     except (model.ProfileError, SkillError, OSError):
         return None
 
@@ -124,22 +136,25 @@ def learning_spec():
     return {"type": "function", "name": "goodteam_personal_skill",
             "description": "Record a provisional understanding and a prospective trial. notice needs quote, understanding, "
                 "situation and prediction. try needs entry_id and prediction. compare needs entry_id, trial_id, "
-                "quote, reading and reason, with optional refinement. Quote the exact current human message.",
+                "quote, reading and reason, with optional refinement. clarify needs entry_id and an exact quote "
+                "in which the user explicitly corrects their preference. Each quote must come from this user turn.",
             "inputSchema": {"type": "object", "additionalProperties": False, "required": ["action"],
-                "properties": {"action": {"type": "string", "enum": ["notice", "try", "compare"]},
+                "properties": {"action": {"type": "string", "enum": ["notice", "try", "compare", "clarify"]},
                     "reading": {"type": "string", "enum": list(model.READINGS)},
                     **{k: text for k in ("entry_id", "trial_id", "quote", "understanding", "situation",
                                          "prediction", "reason", "refinement")}}}}
 
 
-def record(runtime, session, message_id, data, generation):
+def record(runtime, session, message_id, data, generation, *, method_digest=None):
     row = _human(session, message_id)
     if row is None:
         raise model.ProfileError("A direct user message is required for personal learning.")
     try:
         store = ProfileStore(runtime.workspace, runtime.root)
-        _, result = store.update(lambda p: model.learn(p, data, project=_project(runtime),
-            source={"id": message_id, "content": row["content"], "at": row["created_at"]},
+        source = {"id": message_id, "content": row["content"], "at": row["created_at"]}
+        if method_digest:
+            source["method_digest"] = method_digest
+        _, result = store.update(lambda p: model.learn(p, data, project=_project(runtime), source=source,
             now=datetime.now(UTC).isoformat(), generation=generation))
         return result
     except (OSError, SkillError) as exc:

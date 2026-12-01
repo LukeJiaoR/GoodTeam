@@ -62,17 +62,22 @@ for line in sys.stdin:
         threads[thread].append(turn)
         send({"id":request["id"],"result":{"turn":turns[turn]}})
         send({"method":"turn/started","params":{"threadId":thread,"turn":turns[turn]}})
-        if text in ("Pause the marketplace until delivery works.", "Now reuse is the bottleneck."):
+        if text in ("Pause the marketplace until delivery works.", "Now reuse is the bottleneck.",
+                    "I meant protecting existing users takes priority."):
             profile = json.loads(next(item["text"].split("\n", 1)[1] for item in params["input"]
                                       if item["text"].startswith("Personal Skill (")))
             if not profile["entries"]:
                 args = {"action":"notice","quote":text,"understanding":"Prefer deepening delivery.",
                         "situation":"Choosing a strategic investment","prediction":"Will defer reuse even after delivery works."}
-            else:
+            elif text == "Now reuse is the bottleneck.":
                 entry = profile["entries"][0]
                 args = {"action":"compare","entry_id":entry["id"],"trial_id":entry["open_trial"]["id"],
                         "quote":text,"reading":"challenges","reason":"The bottleneck changed.",
                         "refinement":"Invest in the current constraint."}
+            else:
+                entry = profile["entries"][0]
+                assert entry["open_trial"] is None
+                args = {"action":"clarify","entry_id":entry["id"],"quote":text}
             send({"id":"personal-"+turn,"method":"item/tool/call","params":{
                 "threadId":thread,"turnId":turn,"callId":"personal-"+turn,"tool":"goodteam_personal_skill","arguments":args}})
             reply = json.loads(sys.stdin.readline())
@@ -159,15 +164,26 @@ def test_personal_skill_trials_revise_a_later_decision_and_pause_at_the_next_tur
     first = say("first", "Pause the marketplace until delivery works.")
     profile = settings(native.workspace)["profile"]
     assert len(profile["entries"]) == 1 and profile["entries"][0]["trials"][0]["feedback"] is None
+    assert settings(native.workspace, current_only=True)["entries"] == []
     followup = say("second", "Now reuse is the bottleneck.")
     profile = settings(native.workspace)["profile"]
     insight = profile["entries"][0]
     assert first["personal_skill_ref"] != followup["personal_skill_ref"]
     assert insight["trials"][0]["feedback"]["quote"] == "Now reuse is the bottleneck."
     assert insight["understanding"] == "Invest in the current constraint." and not insight["user_edited"]
+    assert settings(native.workspace, current_only=True)["entries"][0]["understanding"] == insight["understanding"]
+    correction = "I meant protecting existing users takes priority."
+    say("third", correction)
+    next_turn = say("fourth", "What investment fits this project?")
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    inputs = [call["params"]["input"] for call in calls if call.get("method") == "turn/start"][-1]
+    context = json.loads(next(item["text"].split("\n", 1)[1] for item in inputs if item["text"].startswith("Personal Skill (")))
+    assert context["entries"][0]["understanding"] == correction
+    profile = settings(native.workspace)["profile"]
+    assert len(profile["entries"][0]["trials"]) == 1 and settings(native.workspace, current_only=True)["entries"][0]["understanding"] == correction
     settings(native.workspace, {"action": "toggle", "enabled": False, "expected_revision": profile["revision"]})
     paused = say("paused", "What should the team do now?")
-    assert paused["thread_id"] != followup["thread_id"] and "personal_skill_ref" not in paused
+    assert paused["thread_id"] != next_turn["thread_id"] and "personal_skill_ref" not in paused
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     final_thread = [c["params"] for c in calls if c.get("method") == "thread/start"][-1]
     assert "goodteam_personal_skill" not in {tool["name"] for tool in final_thread["dynamicTools"]}

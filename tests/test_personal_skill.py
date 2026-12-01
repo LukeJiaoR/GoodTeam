@@ -51,10 +51,22 @@ def test_human_evidence_is_prospective_project_scoped_and_correctable(tmp_path):
     assert shared["standing"] == "owner" and shared["last_comparison"] is None and shared["open_trial"] is None
     next_trial = host.record(runtime, later, "later", {"action": "try", "entry_id": ids["entry_id"],
         "prediction": "Revisit the investment if user retention becomes the bottleneck."}, data["generation"])
-    data = edit("respond", **next_trial, reading="unclear", comment="That depends on which users are leaving.")
+    wording = "For this project, focus on the users who are leaving."
+    correction = say("correction", wording, datetime.now(UTC).isoformat())
+    command = {"action": "clarify", "entry_id": ids["entry_id"], "quote": wording}
+    host.record(runtime, correction, "correction", command, data["generation"])
+    data = host.settings(workspace)["profile"]
+    host.record(runtime, correction, "correction", command, data["generation"])
+    assert host.settings(workspace)["profile"] == data
     context = skill.context_for(data, host._project(runtime), "Planning")["entries"][0]
-    assert context["last_comparison"]["kind"] == "owner"
-    assert context["last_comparison"]["quote"] == "That depends on which users are leaving."
+    assert context["project_clarification"] == wording and context["open_trial"] is None
+    assert context["last_comparison"]["quote"] == "Expand now"
+    assert "project_clarification" not in skill.context_for(data, other, "Planning")["entries"][0]
+    with pytest.raises(skill.ProfileError, match="clarified"):
+        host.record(runtime, correction, "correction", {**comparison, **next_trial, "quote": wording}, data["generation"])
+    compact = host.settings(workspace, current_only=True)["entries"][0]
+    assert compact["local_wording"] == [{"project_id": host._project(runtime)["id"], "project": runtime.key, "understanding": wording}]
+    assert "trials" not in compact
     assert "Hold expansion" not in skill.skill_markdown(data)
     with pytest.raises(skill.ProfileError, match="changed"):
         host.settings(workspace, {"action": "toggle", "enabled": False, "expected_revision": 0})

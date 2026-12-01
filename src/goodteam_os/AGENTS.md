@@ -67,6 +67,7 @@ operator_github.py: 校验仓库身份并读取 Issue 快照。
 operator_manager_intake.py: 按来源版本写入输入并交给 Manager。
 personal_skill.py: 只依赖 Python 标准库的个人 Skill v1 格式、尝试、修订和导出。
 personal_skill_host.py: 单机用户的独立存储、设置和前台 Manager 适配。
+personal_learning/SKILL.md: 仅在用户开启学习时载入的默认方法，可用本机独立文件替换。
 parallel_capacity.py: One bounded default for real simultaneous Worker execution.
 pi_read_only.mjs: Pi Worker 的只读工具策略。
 pi_read_only.py: Explicit Pi tool-level read-only policy, NOT an OS sandbox admission.
