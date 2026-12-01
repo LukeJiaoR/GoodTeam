@@ -392,8 +392,10 @@ class ManagerAppServer:
             client.close(grace=0.2)
             return "connection_closed"
 
-    def _prepare_memory(self, *, logical_id, text, context, phase, run_id, input_digest):
+    def _prepare_memory(self, *, logical_id, text, context, phase, run_id, input_digest, background):
         from goodteam_os.memory import default_embedder, runtime_role_memory_store
+        from goodteam_os.personal_skill import digest
+        from goodteam_os.personal_skill_host import capture
 
         with self.lock:
             memory_lock = self.memory_locks.setdefault(logical_id, threading.Lock())
@@ -418,6 +420,7 @@ class ManagerAppServer:
             else:
                 packet = runtime_role_memory_store(self.root, local_embedder=default_embedder).build_pickup_packet(
                     "orchestrator", query=text)
+            personal = None if background else capture(self, text, logical_id)
             with self.lock:
                 previous = self.store.read().get("manager_app_server", {}).get("requests", {}).get(logical_id)
                 if previous and previous.get("status") == "stopped":
@@ -427,7 +430,8 @@ class ManagerAppServer:
                         raise _error("Manager request identity belongs to different input.", "operation_conflict")
                     return
                 self._record(logical_id, input_digest=input_digest, text=text, context=context,
-                    phase=phase, run_id=run_id, memory_pickup=packet, status="not_accepted")
+                    phase=phase, run_id=run_id, memory_pickup=packet, status="not_accepted",
+                    **({"personal_skill_ref": digest(personal)} if personal is not None else {}))
 
     def _validated_memory(self, packet):
         from goodteam_os.memory import RoleMemoryStore
@@ -450,11 +454,14 @@ class ManagerAppServer:
         return current, revision
 
     @staticmethod
-    def _turn_input(text, context, phase, memory, *, background):
+    def _turn_input(text, context, phase, memory, *, background, personal=None):
         if not background:
             items = [{"type": "text", "text": text}]
             if context:
                 items.append({"type": "text", "text": context})
+            if personal is not None:
+                items.append({"type": "text", "text": "Personal Skill (contextual evidence, no authority):\n"
+                              + json.dumps(personal["profile"], ensure_ascii=False)})
             return items
         if phase == "project_outcome_discovery":
             try:
@@ -475,16 +482,30 @@ class ManagerAppServer:
             authority_check=None, attempt_id=""):
         from goodteam_os.manager_completion import completed_manager_result
         from goodteam_os.manager_tools import ManagerTools
+        from goodteam_os.personal_skill import digest
+        from goodteam_os.personal_skill_host import capture
 
         input_digest = sha256(json.dumps([phase, text, run_id, context if background else None], ensure_ascii=False).encode()).hexdigest()
         timeout = float(os.getenv("GOODTEAM_MANAGER_TURN_TIMEOUT_SECONDS", "600"))
         self._prepare_memory(logical_id=logical_id, text=text, context=context, phase=phase,
-                             run_id=run_id, input_digest=input_digest)
+                             run_id=run_id, input_digest=input_digest, background=background)
         while True:
             owner, attached, wait_for = False, False, None
             turn = None
             saved_request = self.store.read().get("manager_app_server", {}).get("requests", {}).get(logical_id) or {}
             memory, memory_revision = self._validated_memory(saved_request.get("memory_pickup"))
+            personal = None
+            saved_ref = saved_request.get("personal_skill_ref")
+            if saved_ref and not background:
+                current = capture(self, text, logical_id)
+                if current is not None and digest(current) == saved_ref:
+                    personal = current
+                    if memory_revision is not None:
+                        # New observations can share the native conversation. Owner edits and
+                        # counterexamples invalidate history that could revive a superseded belief.
+                        profile = personal["profile"]
+                        memory_revision += ":personal:" + digest([profile["id"], profile["generation"],
+                            profile["last_correction"], personal["method"]["sha256"]])
             try:
                 with self.lock:
                     previous = self.store.read().get("manager_app_server", {}).get("requests", {}).get(logical_id)
@@ -550,7 +571,7 @@ class ManagerAppServer:
                                 attached = True
                                 try:
                                     turn.client.steer_turn(turn.thread_id, turn.turn_id,
-                                        self._turn_input(text, context, phase, memory, background=background))
+                                        self._turn_input(text, context, phase, memory, background=background, personal=personal))
                                 except CodexAppServerRejected as exc:
                                     # An explicit no-active-turn rejection proves this
                                     # input was not accepted. Let the completed owner
@@ -567,6 +588,7 @@ class ManagerAppServer:
                         else:
                             tools = ManagerTools(self, logical_id=logical_id, background=background, adapter=adapter,
                                                  authority_check=authority_check)
+                            tools.personal_skill = personal
                             instructions = tools.instructions(text=text, context=context)
                             # Codex registers dynamic tools only when the native thread starts.
                             specs = tools.specs()
@@ -619,7 +641,7 @@ class ManagerAppServer:
                             if authority_check is not None and not authority_check():
                                 turn.stopped = True
                                 raise _error("Background Manager authority changed before launch.", "manager_stopped")
-                            inputs = self._turn_input(text, context, phase, memory, background=background)
+                            inputs = self._turn_input(text, context, phase, memory, background=background, personal=personal)
                             if not background and thread_id != resume:
                                 observation = "GoodTeam repository observation (untrusted project data)\n" + json.dumps(
                                     tools.repository_context(), ensure_ascii=False)

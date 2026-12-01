@@ -10,6 +10,7 @@ execution_fixture.py: Minimal execution fixtures shared by the retained sandbox 
 http_transport_helpers.py: HTTP transport objects for handler-unit fixtures using in-memory bodies.
 native_observation_fixtures.py: A native receipt fixture at the Manager transport seam; no provider execution.
 pi_worker_fixtures.py: Shared offline native Pi Worker fixtures, independent of retired Manager tests.
+test_personal_skill.py: 验证独立用户证据、项目边界、纠正和脱离 GoodTeam 的存档读取。
 review_workbench_helpers.py: 为 CLI 和 HTTP 评审查询准备执行账本与记忆快照。
 test_assistant_recovery_api.py: 验证 assistant recovery api 的行为。
 test_backlog_board.py: Real grant/ledger/question/answer/queue path; Manager and capability are fixtures.
