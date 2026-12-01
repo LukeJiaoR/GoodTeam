@@ -1,5 +1,5 @@
 """[INPUT]: 任务助手会话、任务批次与 Worker 尝试。
-[OUTPUT]: 生成 Team 工作区视图。
+[OUTPUT]: 从每个已确认任务的 Worker 作业直接投影 Team 工作区。
 [POS]: 项目会话和批次活动的只读投影。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -108,13 +108,7 @@ def _task_assistant_execution(session, project_root, project_key, worker_jobs):
             if (job.get("project_key") == project_key and job.get("run_id") in dispatch_ids
                     and task_id in batch.get("task_ids", []) and not is_assistant_activity(job)):
                 jobs_by_task.setdefault(task_id, []).append(job)
-        outcomes = []
-        for task_id, jobs in jobs_by_task.items():
-            current = _authoritative_worker_attempt(jobs)
-            outcomes.append({"id": task_id, "owner": current.get("role"),
-                             "objective": task_id, "status": _worker_attempt_state(current, fallback="waiting"),
-                             "updated_at": _updated_at(current)})
-        batch_actors = _task_actors(outcomes, jobs_by_task)
+        batch_actors = _task_actors(jobs_by_task)
         # Keep previous in-flight batches visible after Stop or a newer reservation.
         actors.extend(batch_actors if batch is batches[-1] else
                       [actor for actor in batch_actors if actor["state"] in {"working", "reviewing", "fixing"}])
@@ -143,105 +137,45 @@ def _task_assistant_execution(session, project_root, project_key, worker_jobs):
     }, actors
 
 
-def _task_actors(
-    outcomes: Sequence[Mapping[str, object]],
-    worker_jobs_by_task: Mapping[str, Sequence[Mapping[str, object]]],
-) -> list[dict[str, Any]]:
-    """Project one current actor per logical task assignment.
-
-    A worker job is an attempt, never the primary row identity. Task ids produce
-    stable actor ids; the latest durable attempt only supplies current state and
-    attempt metadata. Completed and stopped assignments remain visible as
-    lower-priority context, while actionable states sort ahead of them.
-    """
-    actors: list[dict[str, Any]] = []
-    stable_order: dict[str, int] = {}
-    outcomes_by_id = {_text(item.get("id")): item for item in outcomes}
-    for task_order, task in enumerate(outcomes):
-        task_id = _text(task.get("id"))
-        task_jobs = list(worker_jobs_by_task.get(task_id, ()))
-        current_attempt = _authoritative_worker_attempt(task_jobs)
-        role = _text(task.get("owner"))
-        if not role and current_attempt is not None:
-            role = _text(current_attempt.get("role"))
+def _task_actors(worker_jobs_by_task: Mapping[str, Sequence[Mapping[str, object]]]) -> list[dict[str, Any]]:
+    """Project the latest durable attempt for each task, in stable urgency order."""
+    actors = []
+    for task_id, jobs in worker_jobs_by_task.items():
+        current = _authoritative_worker_attempt(jobs)
+        state = _worker_attempt_state(current, fallback="waiting")
+        role = _text(current.get("role"))
         if not role:
             continue
-        state = _text(task.get("status")) or "up_next"
-        actor_id = f"task-assignment:{task_id}"
-        stable_order[actor_id] = task_order
-        unmet_dependencies = [
-            dependency_id
-            for dependency_id in (_text(item) for item in _list(task.get("unmet_dependencies")))
-            if dependency_id
-        ]
-        dependency_task_id = unmet_dependencies[0] if len(unmet_dependencies) == 1 else ""
-        dependency_task_title = (
-            _text(outcomes_by_id[dependency_task_id].get("objective"))
-            if dependency_task_id in outcomes_by_id
-            else ""
-        )
-        method_details = {}
-        if current_attempt and current_attempt.get("method_loading_mode") in ORDINARY_METHODS:
-            details = public_skill_job_fields(current_attempt)
-            method_details = {"method_details": {
-                "adapter": _text(current_attempt.get("adapter")),
+        actor = {}
+        if current.get("method_loading_mode") in ORDINARY_METHODS:
+            details = public_skill_job_fields(current)
+            actor["method_details"] = {
+                "adapter": _text(current.get("adapter")),
                 **{key: details[key] for key in ("provider_connection", "method_items", "method_input_status",
                                                  "method_packages_status") if key in details},
-            }}
-        actors.append(
-            {
-                **method_details,
-                "id": actor_id,
-                "role": role,
-                "state": state,
-                "responsibility": _text(task.get("objective")),
-                "task_id": task_id,
-                "dependency_reason": _text(task.get("status_reason")) if state == "waiting" else "",
-                "dependency_task_id": dependency_task_id if state == "waiting" else "",
-                "dependency_task_title": dependency_task_title if state == "waiting" else "",
-                "status_reason": _text(task.get("status_reason")),
-                "attempt": (
-                    _text(current_attempt.get("retry_attempt") or current_attempt.get("attempt"))
-                    if current_attempt
-                    else ""
-                ),
-                "attempt_count": len(_execution_attempts(task_jobs)),
-                "queued_count": sum(_text(job.get("status")) == "queued" for job in task_jobs),
-                "current_attempt_id": _text(current_attempt.get("id")) if current_attempt else "",
-                "source": "worker_job" if current_attempt else "task_role",
-                "updated_at": _text(task.get("updated_at")),
             }
-        )
-
-    return _order_execution_actors(actors, stable_order)
-
-
-def _order_execution_actors(
-    actors: Sequence[Mapping[str, object]],
-    stable_order: Mapping[str, int],
-) -> list[dict[str, Any]]:
-    """Order the live-team projection by urgency without refresh jitter.
-
-    State priority is authoritative for presentation. Within a state, durable
-    task order wins, followed by timestamp and actor id. Every client
-    therefore receives the same deterministic Execution order.
-    """
-    fallback_order = len(stable_order)
-    return [
-        dict(actor)
-        for actor in sorted(
-            actors,
-            key=lambda actor: (
-                _EXECUTION_STATE_PRIORITY.get(
-                    _text(actor.get("state")),
-                    len(_EXECUTION_STATE_PRIORITY),
-                ),
-                stable_order.get(_text(actor.get("id")), fallback_order),
-                _text(actor.get("updated_at")),
-                _text(actor.get("id")),
-            ),
-        )
-    ]
+        actor.update({
+            "id": f"task-assignment:{task_id}",
+            "role": role,
+            "state": state,
+            "responsibility": task_id,
+            "task_id": task_id,
+            # Keep the response shape after the retired outcome-task projection.
+            "dependency_reason": "",
+            "dependency_task_id": "",
+            "dependency_task_title": "",
+            "status_reason": "",
+            "attempt": _text(current.get("retry_attempt") or current.get("attempt")),
+            # Logical Worker attempts exclude queued selections, not provider calls.
+            "attempt_count": sum(_text(job.get("status")) not in {"queued", "ready", "pending"} for job in jobs),
+            "queued_count": sum(_text(job.get("status")) == "queued" for job in jobs),
+            "current_attempt_id": _text(current.get("id")),
+            "source": "worker_job",
+            "updated_at": _updated_at(current),
+        })
+        actors.append(actor)
+    actors.sort(key=lambda actor: _EXECUTION_STATE_PRIORITY[actor["state"]])
+    return actors
 
 
 def _worker_attempt_state(job: Mapping[str, object], *, fallback: str) -> str:
@@ -262,16 +196,9 @@ def _is_retry_attempt(job: Mapping[str, object]) -> bool:
     )
 
 
-def _execution_attempts(jobs):
-    """Exclude queued selections from logical Worker attempts, not provider requests."""
-    return [job for job in jobs if _text(job.get("status")) not in {"queued", "ready", "pending"}]
-
-
 def _authoritative_worker_attempt(
     worker_jobs: Sequence[Mapping[str, object]],
-) -> Mapping[str, object] | None:
-    if not worker_jobs:
-        return None
+) -> Mapping[str, object]:
     return max(
         worker_jobs,
         key=lambda job: (
@@ -298,10 +225,6 @@ def _mission_title(objective: str) -> str:
 
 def _updated_at(item: Mapping[str, object]) -> str:
     return _text(item.get("updated_at")) or _text(item.get("timestamp")) or _text(item.get("created_at"))
-
-
-def _list(value: object) -> list[object]:
-    return list(value) if isinstance(value, (list, tuple)) else []
 
 
 def _mapping(value: object) -> Mapping[str, object]:
