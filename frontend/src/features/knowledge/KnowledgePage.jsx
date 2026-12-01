@@ -97,6 +97,15 @@ function OverviewView({ home, language, overview, t }) {
   );
 }
 
+function readMemory(load, onResult, onError) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  load(signal).then(result => { if (!signal.aborted) onResult(result); }).catch(error => {
+    if (!signal.aborted && error.name !== 'AbortError') onError(error, signal);
+  });
+  return () => controller.abort();
+}
+
 function MemoryView({ projectKey, search, setSearch, language, t }) {
   const [memory, setMemory] = useState(null);
   const [eventResponse, setEventResponse] = useState(null);
@@ -165,26 +174,19 @@ function MemoryView({ projectKey, search, setSearch, language, t }) {
       else searchInput.current?.focus();
     });
   };
-  useEffect(() => {
-    const controller = new AbortController();
-    knowledgeApi.getMemory(projectKey, { signal: controller.signal }).then((payload) => {
-      if (controller.signal.aborted) return;
-      setMemory(payload);
-      setReadErrors(current => ({ ...current, overview: null }));
-    }).catch((caught) => { if (!controller.signal.aborted && caught.name !== 'AbortError') setReadErrors(current => ({ ...current, overview: { key: projectKey, value: caught, signal: controller.signal } })); });
-    return () => controller.abort();
-  }, [projectKey, readRevision]);
-  useEffect(() => {
-    const controller = new AbortController();
-    knowledgeApi.getKnowledgeProjects({ signal: controller.signal }).then((payload) => {
-      if (controller.signal.aborted) return;
+  useEffect(() => readMemory(
+    signal => knowledgeApi.getMemory(projectKey, { signal }),
+    payload => { setMemory(payload); setReadErrors(current => ({ ...current, overview: null })); },
+    (value, signal) => setReadErrors(current => ({ ...current, overview: { key: projectKey, value, signal } })),
+  ), [projectKey, readRevision]);
+  useEffect(() => readMemory(
+    signal => knowledgeApi.getKnowledgeProjects({ signal }),
+    payload => {
       setProjects((payload.projects || []).map((item) => item.project?.project_key).filter(Boolean));
       setCatalogResponse({ key: catalogKey, error: null });
-    }).catch((caught) => {
-      if (!controller.signal.aborted && caught.name !== 'AbortError') setCatalogResponse({ key: catalogKey, error: caught });
-    });
-    return () => controller.abort();
-  }, [catalogKey]);
+    },
+    error => setCatalogResponse({ key: catalogKey, error }),
+  ), [catalogKey]);
   useEffect(() => {
     queryTimer.current = globalThis.setTimeout(() => {
       if (draftQuery !== query) {
@@ -195,30 +197,26 @@ function MemoryView({ projectKey, search, setSearch, language, t }) {
     return () => globalThis.clearTimeout(queryTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftQuery, query, search]);
-  useEffect(() => {
-    if (!selected) return undefined;
-    const controller = new AbortController();
-    knowledgeApi.getMemoryEvents(projectKey, selected, query, { signal: controller.signal, includeExecution }).then((payload) => {
-      if (controller.signal.aborted) return;
+  useEffect(() => selected ? readMemory(
+    signal => knowledgeApi.getMemoryEvents(projectKey, selected, query, { signal, includeExecution }),
+    payload => {
       setEventResponse({ key: eventsKey, events: payload.events || [] });
       setReadErrors(current => ({ ...current, events: null }));
-    }).catch((caught) => { if (!controller.signal.aborted && caught.name !== 'AbortError') setReadErrors(current => ({ ...current, events: { key: eventsKey, value: caught, signal: controller.signal } })); });
-    return () => controller.abort();
-  }, [projectKey, query, selected, includeExecution, eventsKey]);
-  useEffect(() => {
-    if (!eventId || !validEvent || !selected || !sourceAllowed) return undefined;
-    const controller = new AbortController();
-    knowledgeApi.getMemoryEvent(eventProject, eventId, { signal: controller.signal }).then((event) => {
-      if (controller.signal.aborted) return;
+    },
+    (value, signal) => setReadErrors(current => ({ ...current, events: { key: eventsKey, value, signal } })),
+  ) : undefined, [projectKey, query, selected, includeExecution, eventsKey]);
+  useEffect(() => eventId && validEvent && selected && sourceAllowed ? readMemory(
+    signal => knowledgeApi.getMemoryEvent(eventProject, eventId, { signal }),
+    event => {
       if (event?.id !== eventId || event.role !== selected
           || (event.project_key && event.project_key !== eventProject)) {
         throw Object.assign(new Error('Memory source does not match the selected event and role.'), { code: 'memory_identity_mismatch' });
       }
       setDetailResponse({ key: detailKey, event });
       setReadErrors(current => ({ ...current, detail: null }));
-    }).catch((caught) => { if (!controller.signal.aborted && caught.name !== 'AbortError') setReadErrors(current => ({ ...current, detail: { key: detailKey, value: caught, signal: controller.signal } })); });
-    return () => controller.abort();
-  }, [eventId, eventProject, selected, validEvent, sourceAllowed, detailKey]);
+    },
+    (value, signal) => setReadErrors(current => ({ ...current, detail: { key: detailKey, value, signal } })),
+  ) : undefined, [eventId, eventProject, selected, validEvent, sourceAllowed, detailKey]);
   useEffect(() => () => {
     if (crossRequest.current?.key === crossKey) crossRequest.current.controller.abort();
   }, [crossKey]);

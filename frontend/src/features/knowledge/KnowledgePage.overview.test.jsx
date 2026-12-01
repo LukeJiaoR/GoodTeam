@@ -17,8 +17,8 @@ function Layout() {
     <Outlet context={{ language: 'en', t: key => key }} /></>;
 }
 
-function open() {
-  return render(<MemoryRouter initialEntries={['/projects/FIRST/knowledge?view=overview']}>
+function open(view = 'view=overview') {
+  return render(<MemoryRouter initialEntries={[`/projects/FIRST/knowledge?${view}`]}>
     <Routes><Route element={<Layout />}><Route path="/projects/:projectKey/knowledge" element={<KnowledgePage />} /></Route></Routes>
   </MemoryRouter>);
 }
@@ -176,4 +176,32 @@ test('reads a serialized repository overview and groups historical command kinds
   await screen.findByText('Fixture stack');
   expect(screen.getByRole('heading', { name: 'Other' }).parentElement).toHaveTextContent('fixture migrate');
   expect(screen.getByRole('heading', { name: 'Check' }).parentElement).toHaveTextContent('fixture check');
+});
+
+test('changing roles ignores late memory details but still rejects a current identity mismatch', async () => {
+  const old = pending();
+  vi.spyOn(knowledgeApi, 'getMemory').mockResolvedValue({ roles: [{ role: 'Reviewer' }, { role: 'Builder' }] });
+  vi.spyOn(knowledgeApi, 'getKnowledgeProjects').mockResolvedValue({ projects: [] });
+  vi.spyOn(knowledgeApi, 'getMemoryEvents').mockImplementation(async (_project, role) => ({
+    events: role === 'Builder' ? [{ id: 'mem:builder', body: 'Builder record' }] : [],
+  }));
+  const current = pending();
+  const detail = vi.spyOn(knowledgeApi, 'getMemoryEvent').mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise).mockResolvedValueOnce({
+    id: 'mem:builder', role: 'Reviewer', project_key: 'FIRST', text: 'Wrong role detail',
+  });
+  open('view=memory&role=Reviewer&event=mem:review');
+  const builder = await screen.findByRole('button', { name: /^Builder/ });
+  expect(detail).toHaveBeenCalledWith('FIRST', 'mem:review', { signal: expect.any(AbortSignal) });
+  const { signal } = detail.mock.calls[0][2];
+  fireEvent.click(builder);
+  expect(signal.aborted).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
+  expect(detail).toHaveBeenCalledTimes(2);
+  await act(async () => old.resolve({ id: 'mem:review', role: 'Reviewer', project_key: 'FIRST', text: 'Stale Reviewer detail' }));
+  expect(screen.queryByText('Stale Reviewer detail')).not.toBeInTheDocument();
+  expect(screen.queryByText('knowledge.memory.identityMismatch')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Browser forward' }));
+  fireEvent.click(await screen.findByText('Builder record'));
+  await screen.findByText('knowledge.memory.identityMismatch');
+  expect(screen.queryByText('Wrong role detail')).not.toBeInTheDocument();
 });
