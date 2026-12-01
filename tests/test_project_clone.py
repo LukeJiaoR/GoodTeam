@@ -67,6 +67,17 @@ def test_clone_conflict_preserves_foreign_directory(tmp_path):
     assert (target / "keep").read_text() == "owner"
 
 
+def test_clone_keeps_separately_configured_operator_inputs_outside_its_destination(tmp_path, monkeypatch):
+    inputs = tmp_path / "operator-inputs"
+    inputs.mkdir()
+    monkeypatch.setenv("GOODTEAM_TASK_INPUT_STATE_DIR", str(inputs))
+    workspace = tmp_path / "workspace"
+    with pytest.raises(ProjectImportError) as error:
+        start_clone(workspace, "operator-inputs", str(tmp_path / "source"), str(inputs / "checkout"))
+    assert error.value.code == "project_workspace_not_isolated"
+    assert not list(inputs.iterdir()) and not workspace.exists()
+
+
 def test_cancel_owns_the_live_git_process_and_retry_reuses_the_directory(tmp_path, monkeypatch):
     # Hold an actual Git HTTPS connection during its TLS handshake.
     # The socket sends no data and uses neither user credentials nor an external network.

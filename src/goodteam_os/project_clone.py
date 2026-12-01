@@ -24,7 +24,9 @@ from uuid import uuid4
 
 from ._trusted_system_executable import open_verified_executable, resolve_trusted_system_git
 from .project_import import ProjectImportError
+from .project_registry import get_default_registry_path
 from .repository_snapshot import RepositorySnapshotError, inspect_repository_git
+from .service import service_state_dir, task_input_state_dir
 from .skills.filesystem import directory, exclusive_file_lock, open_lock_file, regular_file, replace_file
 
 
@@ -75,7 +77,10 @@ def _target(workspace: Path, value: str) -> Path:
         target = path.parent.resolve(strict=True) / path.name
     except (OSError, RuntimeError):
         raise _error("invalid_clone_root", "The destination parent directory is unavailable.") from None
-    control_roots = [workspace.resolve(), Path(os.getenv("GOODTEAM_HOME") or Path.home() / ".goodteam").resolve()]
+    control_roots = {
+        workspace.resolve(), Path(os.getenv("GOODTEAM_HOME") or Path.home() / ".goodteam").expanduser().resolve(),
+        service_state_dir().resolve(), task_input_state_dir().resolve(), get_default_registry_path(),
+    }
     if any(target.is_relative_to(control) or control.is_relative_to(target) for control in control_roots):
         raise _error("project_workspace_not_isolated", "Choose a destination outside GoodTeam's control directories.")
     return target
