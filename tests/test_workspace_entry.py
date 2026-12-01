@@ -1,31 +1,58 @@
+import base64
+
 from pathlib import Path
 
 import pytest
 
+from goodteam_os.assistant_intake import native_intake_sources
+from goodteam_os.conversation_attachments import read_attachment
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.workspace_entry import WorkspaceEntryError, WorkspaceProjectEntryService
 
 
-def test_workspace_chat_binds_original_messages_and_replays_empty_project_entry(tmp_path):
+@pytest.fixture
+def offline_bot(monkeypatch):
+    from goodteam_os import workspace_bot
+
+    observed = []
+
+    def reply(messages, references):
+        observed.append((messages, references))
+        return {"text": "Which fields does an inventory receipt need?", "project_name": "Stockroom",
+                "thread_id": "test-thread", "turn_id": "test-turn"}
+
+    monkeypatch.setattr(workspace_bot, "run_workspace_turn", reply)
+    return observed
+
+
+def test_workspace_chat_binds_original_messages_and_replays_empty_project_entry(tmp_path, offline_bot):
     workspace = tmp_path / "workspace"
     parent = tmp_path / "projects"
     workspace.mkdir()
     parent.mkdir()
     service = WorkspaceProjectEntryService(workspace)
 
-    first = service.send_message(message_id="workspace-message-1", text="想做库存工具")
+    file = service.upload_attachment({"name": "fields.txt", "data": base64.b64encode(b"SKU, quantity").decode()})
+    first = service.send_message(message_id="workspace-message-1", text="想做库存工具", attachment_ids=[file["id"]])
     second = service.send_message(message_id="workspace-message-2", text="第一版只记入库")
     action = next(item["details"]["entry_action"] for item in reversed(second["session"]["timeline"])
                   if item.get("details", {}).get("entry_action"))
     assert action["source_message_ids"] == ["workspace-message-1", "workspace-message-2"]
     assert first["session"]["session_id"] == second["session"]["session_id"]
+    assert [item["content"] for item in offline_bot[1][0]] == [
+        "想做库存工具", "Which fields does an inventory receipt need?", "第一版只记入库",
+    ]
+    with pytest.raises(WorkspaceEntryError, match="different input"):
+        service.send_message(message_id="workspace-message-2", text="修改原话")
+    service.send_message(message_id="workspace-message-2", text="第一版只记入库")
+    assert len(offline_bot) == 2
 
     created = service.create_empty_project(
         operation_id="workspace-entry-1",
         parent=str(parent),
         name="stockroom",
         display_name="Stockroom",
-        source_message_ids=action["source_message_ids"],
+        source_message_ids=list(reversed(action["source_message_ids"])),
         default_worker_mode="fake",
     )
     project = created["project"]
@@ -35,7 +62,19 @@ def test_workspace_chat_binds_original_messages_and_replays_empty_project_entry(
 
     session = TaskAssistantSessionStore(workspace, project["project_key"]).read()
     source_messages = [item for item in session["timeline"] if item.get("actor") == "user"]
-    assert [item["message_id"] for item in source_messages] == action["source_message_ids"]
+    assert [item["source"]["message_id"] for item in source_messages] == action["source_message_ids"]
+    assert [item["content"] for item in source_messages] == ["想做库存工具", "第一版只记入库"]
+    copied = source_messages[0]["attachments"][0]
+    assert copied["source_attachment_id"] == file["id"]
+    assert copied["id"] != file["id"]
+    assert read_attachment(workspace, project["project_key"], Path(project["root"]), copied["id"])[2] == "SKU, quantity"
+    assert created["session"]["available_source_message_ids"] == []
+    store = TaskAssistantSessionStore(workspace, project["project_key"])
+    store.append_message("accepted-start", "user", "开始")
+    store.mark_workspace_start("开始", "accepted-start")
+    assert native_intake_sources(store.read(), ["accepted-start"]) == [
+        {"message_id": "accepted-start", "content": "开始"},
+    ]
     assert all(item["source"]["workspace_session_id"] == first["session"]["session_id"] for item in source_messages)
     assert session["workspace_binding"]["status"] == "pending"
 
@@ -49,11 +88,15 @@ def test_workspace_chat_binds_original_messages_and_replays_empty_project_entry(
     )
     assert replay["project"]["project_key"] == project["project_key"]
     assert replay["operation"]["status"] == "completed"
+    assert store.read()["workspace_binding"]["handoff_message_id"] == "accepted-start"
+    with pytest.raises(WorkspaceEntryError, match="no longer available"):
+        service.create_empty_project(operation_id="second-project", parent=str(parent), name="other",
+                                     source_message_ids=["workspace-message-1"])
     assert len([item for item in TaskAssistantSessionStore(workspace, project["project_key"]).read()["timeline"]
                 if item.get("event") == "workspace_project_bound"]) == 1
 
 
-def test_workspace_entry_does_not_overwrite_an_unclaimed_directory(tmp_path):
+def test_workspace_entry_does_not_overwrite_an_unclaimed_directory(tmp_path, offline_bot):
     workspace = tmp_path / "workspace"
     parent = tmp_path / "projects"
     workspace.mkdir()
@@ -62,13 +105,45 @@ def test_workspace_entry_does_not_overwrite_an_unclaimed_directory(tmp_path):
     service = WorkspaceProjectEntryService(workspace)
     service.send_message(message_id="m1", text="想做库存工具")
 
-    with pytest.raises(WorkspaceEntryError) as failure:
-        service.create_empty_project(
-            operation_id="workspace-entry-conflict",
-            parent=str(parent),
-            name="stockroom",
-            source_message_ids=["m1"],
-            default_worker_mode="fake",
-        )
-    assert failure.value.code == "project_directory_conflict"
+    for _ in range(2):
+        with pytest.raises(WorkspaceEntryError) as failure:
+            service.create_empty_project(
+                operation_id="workspace-entry-conflict",
+                parent=str(parent),
+                name="stockroom",
+                source_message_ids=["m1"],
+                default_worker_mode="fake",
+            )
+        assert failure.value.code == "project_directory_conflict"
     assert (parent / "stockroom").is_dir()
+
+
+def test_resume_directory_receipt_after_registration_interruption(tmp_path, monkeypatch):
+    from goodteam_os import workspace_entry
+
+    workspace = tmp_path / "operator"
+    parent = tmp_path / "projects"
+    parent.mkdir()
+    actual_import = workspace_entry.import_project
+    service = WorkspaceProjectEntryService(workspace)
+
+    def fail_before_registration(*args, **kwargs):
+        raise workspace_entry.ProjectImportError("registration_interrupted", "Test interruption")
+
+    monkeypatch.setattr(workspace_entry, "import_project", fail_before_registration)
+    request = {"operation_id": "stable-entry", "parent": str(parent), "name": "stockroom",
+               "source_message_ids": [], "default_worker_mode": "fake"}
+    with pytest.raises(WorkspaceEntryError, match="Test interruption"):
+        service.create_empty_project(**request)
+    target = parent / "stockroom"
+    identity = target.stat().st_ino
+
+    monkeypatch.setattr(workspace_entry, "import_project", actual_import)
+    receipt = WorkspaceProjectEntryService(workspace).create_empty_project(**request)
+    assert receipt["project"]["root"] == str(target.resolve())
+    assert target.stat().st_ino == identity
+
+    target.rename(parent / "changed-stockroom")
+    target.mkdir()
+    with pytest.raises(WorkspaceEntryError, match="saved directory changed"):
+        service.create_empty_project(**request)

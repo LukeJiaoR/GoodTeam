@@ -9,6 +9,9 @@ export const sendWorkspaceMessage = (body, options) => postJson('/api/workspace/
 
 export const createEmptyWorkspaceProject = (body, options) => postJson('/api/workspace/projects', body, options);
 
+export const uploadWorkspaceAttachment = (_scope, body, options) => postJson('/api/workspace/chat/attachments', body, options);
+export const workspaceAttachmentUrl = (_scope, id) => `/api/workspace/chat/attachments/${id}`;
+
 export const workspaceApi = {
   getWorkspaceConversation,
   sendWorkspaceMessage,

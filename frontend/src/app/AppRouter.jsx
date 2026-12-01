@@ -21,10 +21,10 @@ export function createProductRoutes({
   TeamComponent = TeamPage,
 } = {}) {
   return [
-    { path: '/', element: <WorkspaceChatPage /> },
     {
       element: <ProductLayout />,
       children: [
+        { path: '/', element: <WorkspaceChatPage /> },
         { path: '/projects', element: <ProjectsComponent /> },
         { path: '/settings', element: <SettingsPage /> },
         { path: '/projects/:projectKey/team', element: <TeamComponent /> },

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import threading
@@ -24,6 +25,7 @@ SCHEMA_VERSION = "task_assistant_session.v2"
 _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 _NO_TEAM_CONFIRMATION = object()
+_WORKSPACE_START_COMMANDS = {"开始", "开始吧", "先做第一步", "start", "begin", "go ahead", "let's start", "lets start"}
 
 
 class TaskAssistantSessionStore:
@@ -67,17 +69,38 @@ class TaskAssistantSessionStore:
             fields["source"] = dict(source)
         return self._append_entry(identifier, fields)
 
-    def set_workspace_binding(self, binding: dict[str, object] | None) -> dict[str, object]:
-        value = None if binding is None else dict(binding)
-        return self._mutate(lambda session: {**session, "workspace_binding": value})
+    def mark_workspace_start(self, text, message_id):
+        if text.strip().lower().rstrip("。.!！") not in _WORKSPACE_START_COMMANDS:
+            return
 
-    def update_workspace_binding(self, **values) -> dict[str, object]:
         def mutate(session):
-            binding = dict(session.get("workspace_binding") or {})
-            if not binding:
+            binding = session.get("workspace_binding")
+            if binding and binding.get("status") == "pending":
+                binding.update(status="started", handoff_message_id=message_id, started_at=_now())
+            return session
+        self._mutate(mutate)
+
+    def bind_workspace_sources(self, binding):
+        def mutate(session):
+            operation_id = binding["operation_id"]
+            binding_event = f"workspace-bind:{operation_id}"
+            timeline = session["timeline"]
+            if any(item["message_id"] == binding_event for item in timeline):
                 return session
-            binding.update(values)
             session["workspace_binding"] = binding
+            for item in binding["source_messages"]:
+                source_id = item["message_id"]
+                digest = hashlib.sha256(f"{binding['workspace_session_id']}:{source_id}".encode()).hexdigest()
+                if any(entry["message_id"] == f"workspace-reference:{digest}" for entry in timeline):
+                    continue
+                timeline.append({"message_id": f"workspace-reference:{digest}", "actor": "user",
+                    "event": "workspace_reference", "run_id": "", "content": item["content"],
+                    "created_at": item["created_at"], "attachments": item["attachments"],
+                    "source": {"scope": "workspace", "workspace_session_id": binding["workspace_session_id"],
+                               "message_id": source_id, "sequence": item["sequence"], "operation_id": operation_id}})
+            timeline.append({"message_id": binding_event, "actor": "system", "event": "workspace_project_bound",
+                             "content": "Workspace requirements are available in this project conversation.",
+                             "run_id": "", "created_at": _now()})
             return session
         return self._mutate(mutate)
 

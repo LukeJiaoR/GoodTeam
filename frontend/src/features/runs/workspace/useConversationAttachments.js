@@ -7,13 +7,14 @@ const MAX_FILES = 6;
 const MAX_BYTES = 5 * 1024 * 1024;
 const attachmentUrl = (projectKey, id) => `/api/projects/${encodeURIComponent(projectKey)}/task-assistant/attachments/${id}`;
 
-export function useConversationAttachments({ projectKey, draftKey, acceptedMessage, t }) {
+export function useConversationAttachments({ projectKey, draftKey, acceptedMessage, t,
+  uploadAttachment = uploadConversationAttachment, fileUrl = attachmentUrl }) {
   const storageKey = draftKey ? `goodteam:conversation-files:${draftKey}` : '';
   const [files, setFiles] = useState(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey));
       return Array.isArray(saved) ? saved.filter(item => /^[0-9a-f]{64}$/.test(item?.id) && typeof item.name === 'string')
-        .slice(0, MAX_FILES).map(item => ({ ...item, localId: item.id, upload: 'ready', url: attachmentUrl(projectKey, item.id) })) : [];
+        .slice(0, MAX_FILES).map(item => ({ ...item, localId: item.id, upload: 'ready', url: fileUrl(projectKey, item.id) })) : [];
     } catch { return []; }
   });
   const [error, setError] = useState('');
@@ -47,7 +48,7 @@ export function useConversationAttachments({ projectKey, draftKey, acceptedMessa
         reader.onerror = () => reject(new Error(t('work.attachments.readFailed')));
         reader.readAsDataURL(item.file);
       });
-      const result = await uploadConversationAttachment(projectKey, { name: item.name, data: encoded }, { signal: controller.signal });
+      const result = await uploadAttachment(projectKey, { name: item.name, data: encoded }, { signal: controller.signal });
       if (!controller.signal.aborted) setFiles(current => {
         if (current.some(file => file.localId !== item.localId && file.id === result.attachment.id)) {
           return current.filter(file => file.localId !== item.localId);

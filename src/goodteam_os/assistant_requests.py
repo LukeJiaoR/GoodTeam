@@ -258,6 +258,7 @@ def execute_message(service, *, project_key, root, text, message_id, expected_at
         if attempt is not None:
             store.initialize_context(assess_project_mode(root))
             store.append_message(message_id, "user", text, attachments=files if files else None)
+            store.mark_workspace_start(text, message_id)
             update_request(store, message_id, text=text, attachments=attachment_ids,
                            attempt=attempt, status="running", phase="model", error=None,
                            started_at=datetime.now(UTC).isoformat(), stop_requested=False,

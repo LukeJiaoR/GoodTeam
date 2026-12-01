@@ -6,16 +6,21 @@ execution continue to live in their existing project stores.
 """
 from __future__ import annotations
 
+import base64
 import fcntl
+import hashlib
 import json
 import os
 import threading
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
-from goodteam_os import state_documents
+from goodteam_os import state_documents, workspace_bot
+from goodteam_os._project_files import descriptor_identity, entry_identity, open_directory_at
+from goodteam_os.conversation_attachments import read_attachment, resolve_attachments, upload_attachment
 from goodteam_os.project_import import ProjectImportError, import_project
 from goodteam_os.project_runtime import normalize_project_key
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
@@ -70,13 +75,18 @@ def _validate_name(value: object) -> str:
     return name
 
 
-def _source_rows(session: dict[str, object], source_message_ids: list[str]) -> list[dict[str, object]]:
+def source_window(session):
+    boundary = session.get("source_boundary", 0)
+    return [item for item in session.get("timeline", []) if item.get("sequence", 0) > boundary]
+
+
+def _source_rows(session: dict[str, object], source_message_ids: list[str], *, replay=False) -> list[dict[str, object]]:
     wanted = [str(item) for item in source_message_ids]
     if len(set(wanted)) != len(wanted):
         raise WorkspaceEntryError("invalid_source_messages", "Selected workspace messages must be distinct.", status=409)
     by_id = {
         str(item.get("message_id")): item
-        for item in session.get("timeline", [])
+        for item in (session.get("timeline", []) if replay else source_window(session))
         if item.get("actor") == "user" and item.get("message_id")
     }
     missing = [identifier for identifier in wanted if identifier not in by_id]
@@ -88,7 +98,7 @@ def _source_rows(session: dict[str, object], source_message_ids: list[str]) -> l
             details={"missing_message_ids": missing},
             recovery=["reload_workspace_chat"],
         )
-    return [dict(by_id[identifier]) for identifier in wanted]
+    return sorted((dict(by_id[identifier]) for identifier in wanted), key=lambda item: item["sequence"])
 
 
 class WorkspaceConversationStore:
@@ -158,34 +168,43 @@ class WorkspaceConversationStore:
     def _same_entry(existing: dict[str, object], fields: dict[str, object]) -> bool:
         return all(existing.get(key) == value for key, value in fields.items())
 
-    def append_exchange(self, message_id: str, text: str, reply: str, *, details: dict[str, object]) -> dict[str, object]:
-        identifier = _message_id(message_id)
-        content = _text(text, label="Workspace message")
-        assistant_id = f"reply:{identifier}"
-        reply_text = _text(reply, label="Workspace reply")
+    @contextmanager
+    def operation_lock(self, scope, identifier, *, blocking=True):
+        key = hashlib.sha256(f"{scope}:{identifier}".encode()).hexdigest()
+        directory = self.path.parent / "workspace-operation-locks"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = directory / key
+        with path.open("a", encoding="utf-8") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            except BlockingIOError as exc:
+                raise WorkspaceEntryError("workspace_busy", "A workspace request is still running.",
+                                          recovery=["reload_workspace_chat"]) from exc
+            yield
 
+    def save_message(self, identifier, content, attachments):
         def mutate(session):
-            timeline = list(session.get("timeline", []))
-            user_fields = {"actor": "user", "event": "message", "content": content, "details": {"scope": "workspace"}}
-            existing_user = next((item for item in timeline if item.get("message_id") == identifier), None)
-            if existing_user is None:
-                timeline.append({"message_id": identifier, **user_fields, "sequence": len(timeline) + 1, "created_at": _now()})
-            elif not self._same_entry(existing_user, user_fields):
-                raise WorkspaceEntryError("message_id_conflict", "This workspace message ID already contains different content.", status=409,
-                                          recovery=["retry_with_new_message_id"])
-
-            assistant_fields = {"actor": "assistant", "event": "reply", "content": reply_text,
-                                "details": details, "run_id": ""}
-            existing_reply = next((item for item in timeline if item.get("message_id") == assistant_id), None)
-            if existing_reply is None:
-                timeline.append({"message_id": assistant_id, **assistant_fields, "sequence": len(timeline) + 1, "created_at": _now()})
-            elif not self._same_entry(existing_reply, assistant_fields):
-                raise WorkspaceEntryError("workspace_reply_conflict", "The saved workspace reply does not match this request.", status=409,
-                                          recovery=["reload_workspace_chat"])
-            session["timeline"] = timeline
-            session["status"] = "ready"
+            timeline = session["timeline"]
+            fields = {"actor": "user", "event": "message", "content": content,
+                      "details": {"scope": "workspace"}}
+            if attachments:
+                fields["attachments"] = attachments
+            previous = next((item for item in timeline if item["message_id"] == identifier), None)
+            if previous is None:
+                timeline.append({"message_id": identifier, **fields, "sequence": len(timeline) + 1,
+                                 "created_at": _now()})
+            elif not self._same_entry(previous, fields) or previous.get("attachments", []) != attachments:
+                raise WorkspaceEntryError("message_id_conflict", "This workspace message ID has different input.")
             return session
+        return self._mutate(mutate)
 
+    def save_reply(self, identifier, reply, details):
+        def mutate(session):
+            timeline = session["timeline"]
+            timeline.append({"message_id": f"reply:{identifier}", "actor": "assistant", "event": "reply",
+                             "content": reply, "details": details, "sequence": len(timeline) + 1,
+                             "created_at": _now()})
+            return session
         return self._mutate(mutate)
 
     def begin_entry(self, operation_id: str, *, parent: Path, name: str,
@@ -199,7 +218,8 @@ class WorkspaceConversationStore:
             current = operations.get(identifier)
             if current is not None:
                 if (current.get("parent") != str(parent_path) or current.get("name") != name
-                        or current.get("source_message_ids") != list(source_message_ids)):
+                        or current.get("source_message_ids") != list(source_message_ids)
+                        or current.get("display_name") != display_name):
                     raise WorkspaceEntryError("entry_operation_conflict", "This entry operation was already used for another project.", status=409,
                                               recovery=["start_new_project_entry"])
                 return session
@@ -226,9 +246,15 @@ class WorkspaceConversationStore:
             if operation is None:
                 raise WorkspaceEntryError("entry_operation_missing", "The project-entry operation is unavailable.", status=409,
                                           recovery=["reload_workspace_chat"])
+            was_complete = operation.get("status") == "completed"
             operation.update(values, updated_at=_now())
-            if values.get("status") == "completed" and values.get("project"):
+            if not was_complete and values.get("status") == "completed" and values.get("project"):
                 session["active_project"] = dict(values["project"])
+                selected = set(operation.get("source_message_ids", []))
+                sequences = [item["sequence"] for item in session["timeline"]
+                             if item["message_id"] in selected or item["message_id"].removeprefix("reply:") in selected]
+                if sequences:
+                    session["source_boundary"] = max(session.get("source_boundary", 0), max(sequences))
             return session
 
         return self._mutate(mutate)
@@ -241,100 +267,63 @@ class WorkspaceProjectEntryService:
         self.workspace = Path(workspace)
         self.store = WorkspaceConversationStore(self.workspace)
 
-    @staticmethod
-    def _runtime_view() -> dict[str, object]:
-        try:
-            from goodteam_os.providers import ProviderStore
-
-            settings = ProviderStore().view()
-            configured = bool(settings.get("active"))
-            return {
-                "scope": "workspace",
-                "provider_status": "configured" if configured else "available_via_native_login_or_settings",
-                "configured": configured,
-                "agent_settings_url": "/settings?section=agents&return=%2F",
-            }
-        except Exception:
-            return {
-                "scope": "workspace",
-                "provider_status": "settings_unavailable",
-                "configured": False,
-                "agent_settings_url": "/settings?section=agents&return=%2F",
-            }
-
-    def session(self) -> dict[str, object]:
+    def session(self):
         session = self.store.ensure()
-        return {
-            **session,
-            "runtime": self._runtime_view(),
-            "default_parent": str(Path.home().resolve()),
-            "available_actions": ["create_empty_project", "open_projects"],
-        }
+        return {**session, "runtime": workspace_bot.runtime_view(),
+                "default_parent": str(Path.home().resolve()),
+                "available_actions": ["create_empty_project", "open_projects"],
+                "available_source_message_ids": [item["message_id"] for item in source_window(session)
+                                                 if item["actor"] == "user"]}
 
-    @staticmethod
-    def _project_name(timeline: list[dict[str, object]]) -> str:
-        text = " ".join(str(item.get("content", "")) for item in timeline if item.get("actor") == "user")
-        lowered = text.lower()
-        if "库存" in text:
-            return "库存工具"
-        if "inventory" in lowered:
-            return "Inventory Tool"
-        for token in ("project", "项目", "tool", "工具", "app", "应用"):
-            if token in text:
-                candidate = text.split(token, 1)[0].strip(" ，,。.!！")
-                if candidate:
-                    return candidate[-24:]
-        return "新项目"
+    def _attachment_scope(self):
+        return self.store.ensure()["session_id"], self.store.path
 
-    @classmethod
-    def _reply_for(cls, session: dict[str, object], text: str, message_id: str) -> tuple[str, dict[str, object]]:
-        user_messages = [item for item in session.get("timeline", []) if item.get("actor") == "user"]
-        current = {"message_id": message_id, "content": text, "actor": "user"}
-        all_messages = [*user_messages, current]
-        all_text = " ".join(str(item.get("content", "")) for item in all_messages)
-        lowered = all_text.lower()
-        project_like = any(term in all_text for term in ("项目", "工具", "系统", "应用", "库存")) or "inventory" in lowered
-        if project_like:
-            display_name = cls._project_name(all_messages)
-            source_ids = [str(item.get("message_id")) for item in all_messages]
-            if any("\u3400" <= char <= "\u9fff" for char in all_text):
-                response = (
-                    f"我记下了这个方向。当前需求共有 {len(source_ids)} 条原话，创建项目后会原样交给项目 Manager。"
-                    "你可以继续补充第一版约束，也可以现在创建一个空项目。"
-                )
-            else:
-                response = (
-                    f"I have captured this direction. The project will receive all {len(source_ids)} original message(s) "
-                    "after it is created. Add any first-version constraints, or create an empty project now."
-                )
-            return response, {
-                "entry_action": {
-                    "kind": "create_empty_project",
-                    "display_name": display_name,
-                    "source_message_ids": source_ids,
-                    "constraints": [str(item.get("content", "")) for item in all_messages],
-                }
-            }
-        if any("\u3400" <= char <= "\u9fff" for char in all_text):
-            return (
-                "可以先说说想做什么、第一版需要包含什么。明确项目起点后，我会保留这些原话，再接到项目 Manager。"
-            ), {"entry_action": None}
-        return (
-            "Tell me what you want to build and what the first version should include. I will keep the original words "
-            "and pass them to the project Manager once you choose a project start."
-        ), {"entry_action": None}
+    def upload_attachment(self, request):
+        session_id, root = self._attachment_scope()
+        return upload_attachment(self.workspace, session_id, root, request,
+                                 directory=self.store.path.parent / "workspace-attachments",
+                                 url_prefix="/api/workspace/chat/attachments")
 
-    def send_message(self, *, message_id: str, text: str) -> dict[str, object]:
+    def read_attachment(self, identifier):
+        session_id, root = self._attachment_scope()
+        return read_attachment(self.workspace, session_id, root, identifier,
+                               directory=self.store.path.parent / "workspace-attachments")
+
+    def send_message(self, *, message_id, text, attachment_ids=None):
         identifier = _message_id(message_id)
+        if identifier.startswith("reply:"):
+            raise WorkspaceEntryError("invalid_workspace_message", "Reserved workspace message ID.", status=400)
         content = _text(text, label="Workspace message")
-        current = self.store.ensure()
-        existing = next((item for item in current.get("timeline", []) if item.get("message_id") == f"reply:{identifier}"), None)
-        if existing is not None:
-            return {"accepted": True, "message_id": identifier, "session": self.session()}
-        reply, details = self._reply_for(current, content, identifier)
-        updated = self.store.append_exchange(identifier, content, reply, details=details)
-        return {"accepted": True, "message_id": identifier, "session": {**updated, "runtime": self._runtime_view(),
-                "default_parent": str(Path.home().resolve()), "available_actions": ["create_empty_project", "open_projects"]}}
+        session_id, root = self._attachment_scope()
+        attachments = resolve_attachments(self.workspace, session_id, root,
+                                         [] if attachment_ids is None else attachment_ids,
+                                         directory=self.store.path.parent / "workspace-attachments")
+        with self.store.operation_lock("chat", session_id, blocking=False):
+            saved = self.store.save_message(identifier, content, attachments)
+            if any(item["message_id"] == f"reply:{identifier}" for item in saved["timeline"]):
+                return {"accepted": True, "message_id": identifier, "session": self.session()}
+            position = next(item["sequence"] for item in saved["timeline"] if item["message_id"] == identifier)
+            history = [item for item in source_window(saved) if item["sequence"] <= position]
+            if not history:
+                raise WorkspaceEntryError("workspace_source_closed", "This message belongs to an earlier project entry.")
+            references = [{"name": item["name"], "text": self.read_attachment(item["id"])[2][:4000]}
+                          for item in attachments]
+            try:
+                response = workspace_bot.run_workspace_turn(history, references)
+            except workspace_bot.WorkspaceBotError as exc:
+                raise WorkspaceEntryError(exc.code, str(exc), status=503,
+                                          recovery=["retry_workspace_message", "open_agent_settings"]) from exc
+            reply = _text(response["text"], label="Workspace reply")
+            action = None
+            if response["project_name"].strip():
+                # The model can suggest opening the form. All paths, message IDs,
+                # confirmations and operations are selected and checked by the host.
+                action = {"kind": "create_empty_project", "display_name": response["project_name"].strip()[:120],
+                          "source_message_ids": [item["message_id"] for item in history if item["actor"] == "user"]}
+            self.store.save_reply(identifier, reply, {"entry_action": action, "native_turn": {
+                "thread_id": response["thread_id"], "turn_id": response["turn_id"],
+            }})
+        return {"accepted": True, "message_id": identifier, "session": self.session()}
 
     def create_empty_project(self, *, operation_id: str, parent: str, name: str,
                              source_message_ids: list[str], display_name: str = "",
@@ -354,92 +343,131 @@ class WorkspaceProjectEntryService:
             raise WorkspaceEntryError("project_parent_not_directory", "The project location is not a directory.", status=400,
                                       recovery=["choose_project_parent"])
         project_name = _validate_name(name)
+        from goodteam_os.service import service_state_dir, task_input_state_dir
+
+        target = parent_path / project_name
+        if any(target.is_relative_to(root) or root.is_relative_to(target)
+               for root in (self.workspace.resolve(), service_state_dir().resolve(), task_input_state_dir().resolve())):
+            raise WorkspaceEntryError("project_root_not_isolated", "Choose a location outside GoodTeam's state directories.")
         session = self.store.ensure()
-        sources = _source_rows(session, source_message_ids)
+        with self.store.operation_lock("entry", session["session_id"]):
+            return self._create_empty_project(identifier, parent_path, project_name, source_message_ids,
+                                              display_name, default_model_profile, default_worker_mode)
+
+    def _create_empty_project(self, identifier, parent_path, project_name, source_message_ids,
+                              display_name, default_model_profile, default_worker_mode):
+        session = self.store.read()
+        existing = (session.get("entry_operations") or {}).get(identifier)
+        sources = _source_rows(session, source_message_ids, replay=bool(existing))
         project_display_name = str(display_name or project_name).strip() or project_name
-        existing_operation = identifier in dict(session.get("entry_operations") or {})
         self.store.begin_entry(identifier, parent=parent_path, name=project_name,
                                source_message_ids=[str(item["message_id"]) for item in sources],
                                display_name=project_display_name)
         latest = self.store.read()["entry_operations"][identifier]
         target = Path(str(latest["target_path"]))
         try:
-            if target.exists():
-                if not existing_operation:
-                    self.store.update_entry(identifier, status="conflict", error={"code": "project_directory_conflict",
-                                                                                   "message": "A directory with this name already exists."})
-                    raise WorkspaceEntryError("project_directory_conflict", "A directory with this name already exists.", status=409,
-                                              details={"path": str(target)}, recovery=["choose_project_name", "choose_project_parent"])
-            else:
-                target.mkdir()
-            self.store.update_entry(identifier, status="directory_created", target_path=str(target.resolve()))
-            imported = import_project(
-                self.workspace,
-                str(target),
-                display_name=project_display_name,
-                requested_key=project_display_name,
-                default_model_profile=default_model_profile,
-                default_worker_mode=default_worker_mode,
-            )
-        except FileExistsError as exc:
-            raise WorkspaceEntryError("project_directory_conflict", "A directory with this name already exists.", status=409,
-                                      details={"path": str(target)}, recovery=["choose_project_name", "choose_project_parent"]) from exc
+            with self._claimed_directory(parent_path, project_name, identifier, latest):
+                if latest.get("status") == "completed":
+                    project = latest["project"]
+                    created = False
+                else:
+                    imported = import_project(
+                        self.workspace, str(target), display_name=project_display_name,
+                        requested_key=project_display_name, default_model_profile=default_model_profile,
+                        default_worker_mode=default_worker_mode,
+                        expected_root_identity=tuple(self.store.read()["entry_operations"][identifier]["target_identity"]),
+                    )
+                    project = imported["project"]
+                    created = bool(imported.get("created"))
+                    self._bind_sources(identifier, project["project_key"], target, sources, project_display_name)
+                    self.store.update_entry(identifier, status="completed", project=project, error=None)
         except ProjectImportError as exc:
-            self.store.update_entry(identifier, status="directory_created", error={"code": exc.code, "message": str(exc), "details": exc.details})
-            raise WorkspaceEntryError(exc.code, str(exc), status=409, details={**exc.details, "operation_id": identifier,
+            raise WorkspaceEntryError(exc.code, str(exc), details={**exc.details, "operation_id": identifier,
                                       "path": str(target)}, recovery=["retry_project_entry", "return_to_workspace"]) from exc
         except OSError as exc:
-            self.store.update_entry(identifier, status="directory_created", error={"code": "project_directory_unavailable", "message": str(exc)})
-            raise WorkspaceEntryError("project_directory_unavailable", "The project directory could not be created.", status=409,
-                                      details={"operation_id": identifier, "path": str(target)}, recovery=["retry_project_entry", "choose_project_parent"]) from exc
+            raise WorkspaceEntryError("project_directory_unavailable", "The project directory could not be verified.",
+                                      details={"operation_id": identifier, "path": str(target)},
+                                      recovery=["retry_project_entry", "choose_project_parent"]) from exc
 
-        project = dict(imported.get("project", {}) or {})
-        key = normalize_project_key(str(project.get("project_key", "")))
-        root = Path(str(project.get("root", target)))
-        self._bind_sources(identifier, key, root, sources, project_display_name)
-        self.store.update_entry(identifier, status="completed", project=project, error=None)
-        operation = self.store.read()["entry_operations"][identifier]
+        key = normalize_project_key(str(project["project_key"]))
         return {
-            "accepted": True,
-            "created": bool(imported.get("created")),
-            "operation": operation,
-            "project": project,
+            "accepted": True, "created": created,
+            "operation": self.store.read()["entry_operations"][identifier], "project": project,
             "source_message_ids": [str(item["message_id"]) for item in sources],
-            "home_url": f"/projects/{key}/work",
-            "session": self.session(),
+            "home_url": f"/projects/{key}/work", "session": self.session(),
         }
+
+    @contextmanager
+    def _claimed_directory(self, parent, name, identifier, receipt):
+        parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        path = parent / name
+
+        def conflict(message):
+            return WorkspaceEntryError("project_directory_conflict", message, details={"path": str(path)},
+                                       recovery=["choose_project_name", "choose_project_parent"])
+
+        try:
+            parent_identity = list(descriptor_identity(parent_fd))
+            if receipt.get("parent_identity") is not None and receipt.get("parent_identity") != parent_identity:
+                raise conflict("The parent directory changed. Select a location and start a new operation.")
+            if receipt.get("status") == "conflict":
+                raise conflict("This operation found an existing directory. Choose a different location or name.")
+            if receipt.get("parent_identity") is None:
+                receipt = self.store.update_entry(identifier, parent_identity=parent_identity)["entry_operations"][identifier]
+            if receipt.get("target_identity") is None:
+                try:
+                    os.mkdir(name, dir_fd=parent_fd)
+                except FileExistsError as exc:
+                    self.store.update_entry(identifier, status="conflict")
+                    raise conflict("A directory with this name already exists.") from exc
+                target_fd = open_directory_at(parent_fd, name, create=False)
+                if target_fd is None:
+                    raise conflict("The new directory changed before it could be registered.")
+                try:
+                    target_identity = list(descriptor_identity(target_fd))
+                    receipt = self.store.update_entry(identifier, status="directory_created",
+                        parent_identity=parent_identity, target_identity=target_identity)["entry_operations"][identifier]
+                finally:
+                    os.close(target_fd)
+
+            def verify():
+                try:
+                    real_parent = parent.stat(follow_symlinks=False)
+                    matches = ((real_parent.st_dev, real_parent.st_ino) == tuple(parent_identity)
+                               and entry_identity(parent_fd, name) == tuple(receipt["target_identity"]))
+                except FileNotFoundError:
+                    matches = False
+                if not matches:
+                    raise conflict("The saved directory changed. Select a location and start a new operation.")
+
+            verify()
+            yield
+            verify()
+        finally:
+            os.close(parent_fd)
 
     def _bind_sources(self, operation_id: str, project_key: str, root: Path,
-                      sources: list[dict[str, object]], display_name: str) -> None:
+                      sources: list[dict[str, object]], display_name: str, *, mode="new_project") -> None:
+        if not sources:
+            return
         store = TaskAssistantSessionStore(self.workspace, project_key)
-        store.initialize_context({"mode": "new_project", "confidence": "high", "evidence": ["workspace_entry"]})
-        session_id = str(self.store.read().get("session_id", ""))
+        session_id = self.store.read()["session_id"]
+        source_messages = []
         for source in sources:
             source_id = str(source["message_id"])
-            store.append_message(
-                source_id,
-                "user",
-                str(source.get("content", "")),
-                attachments=list(source.get("details", {}).get("attachments", []) or []),
-                source={"scope": "workspace", "workspace_session_id": session_id,
-                        "sequence": source.get("sequence"), "operation_id": operation_id},
-            )
-        binding = {
-            "scope": "workspace",
-            "status": "pending",
-            "workspace_session_id": session_id,
-            "operation_id": operation_id,
-            "source_message_ids": [str(item["message_id"]) for item in sources],
-            "source_messages": [{"message_id": str(item["message_id"]), "content": str(item.get("content", "")),
-                                 "sequence": item.get("sequence"), "created_at": item.get("created_at")} for item in sources],
-            "display_name": display_name,
-            "bound_at": _now(),
-        }
-        store.set_workspace_binding(binding)
-        store.append_event(
-            f"workspace-bind:{operation_id}",
-            "workspace_project_bound",
-            content="Workspace requirements are available in this project conversation.",
-            details={"operation_id": operation_id, "workspace_session_id": session_id,
-                     "source_message_ids": binding["source_message_ids"], "status": "pending"},
-        )
+            files = []
+            for reference in source.get("attachments", []):
+                original, path, _ = self.read_attachment(reference["id"])
+                destination = upload_attachment(self.workspace, project_key, root, {
+                    "name": original["name"], "data": base64.b64encode(path.read_bytes()).decode("ascii"),
+                })
+                files.append({**destination, "source_attachment_id": original["id"]})
+            source_messages.append({"message_id": source_id, "content": source["content"],
+                "sequence": source["sequence"], "created_at": source["created_at"], "attachments": files})
+
+        store.initialize_context({"mode": mode, "confidence": "high", "evidence": ["workspace_entry"]})
+        store.bind_workspace_sources({
+            "scope": "workspace", "status": "pending", "workspace_session_id": session_id,
+            "operation_id": operation_id, "source_message_ids": [item["message_id"] for item in source_messages],
+            "source_messages": source_messages, "display_name": display_name, "bound_at": _now(),
+        })

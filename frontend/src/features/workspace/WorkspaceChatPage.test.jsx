@@ -1,19 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, expect, test, vi } from 'vitest';
-import { translate } from '../../i18n';
-import WorkspaceChatPage from './WorkspaceChatPage';
+import { createProductRoutes } from '../../app/AppRouter';
 import { workspaceApi } from './workspaceApi';
-
-function Layout() {
-  return <Outlet context={{ language: 'en', t: (key, params) => translate('en', key, params) }} />;
-}
-
-function Location() {
-  const location = useLocation();
-  return <output aria-label="current location">{location.pathname}</output>;
-}
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -27,6 +17,7 @@ test('workspace chat preserves the idea and opens the empty-project entry action
   };
   vi.spyOn(workspaceApi, 'getWorkspaceConversation').mockResolvedValue(initial);
   vi.spyOn(workspaceApi, 'sendWorkspaceMessage').mockResolvedValue({
+    accepted: true,
     session: {
       ...initial,
       timeline: [
@@ -38,18 +29,13 @@ test('workspace chat preserves the idea and opens the empty-project entry action
     },
   });
 
-  render(<MemoryRouter initialEntries={['/']}>
-    <Routes>
-      <Route element={<Layout />}>
-        <Route path="/" element={<WorkspaceChatPage />} />
-        <Route path="/projects/:projectKey/work" element={<Location />} />
-      </Route>
-    </Routes>
-  </MemoryRouter>);
+  const router = createMemoryRouter(createProductRoutes(), { initialEntries: ['/'] });
+  render(<RouterProvider router={router} />);
 
   await screen.findByRole('heading', { name: 'Start with the idea' });
   await user.type(screen.getByRole('textbox', { name: 'Message' }), '想做库存工具');
   await user.click(screen.getByRole('button', { name: 'Send' }));
-  await screen.findByRole('button', { name: 'Create empty project' });
-  expect(screen.getByText('想做库存工具')).toBeInTheDocument();
+  await user.click(await screen.findByRole('button', { name: 'Create empty project' }));
+  expect(screen.getByRole('checkbox', { name: '想做库存工具' })).toBeChecked();
+  expect(screen.getByRole('dialog', { name: 'Create an empty project' })).toBeInTheDocument();
 });

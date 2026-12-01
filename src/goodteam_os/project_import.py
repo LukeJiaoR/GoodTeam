@@ -69,6 +69,7 @@ def import_project(
     existing_configs: list[Path] | None = None,
     default_model_profile: str = "balanced",
     default_worker_mode: str = "codex",
+    *, expected_root_identity: FileIdentity | None = None,
 ) -> dict[str, object]:
     raw_root = str(root_value)
     unresolved_root = Path(raw_root)
@@ -92,6 +93,7 @@ def import_project(
                 existing_configs=existing_configs,
                 default_model_profile=default_model_profile,
                 default_worker_mode=default_worker_mode,
+                expected_root_identity=expected_root_identity,
             )
     except OSError as exc:
         if exc.errno not in {errno.ELOOP, errno.ENOTDIR}:
@@ -257,7 +259,20 @@ def _import_project_locked(
     existing_configs: list[Path] | None,
     default_model_profile: str,
     default_worker_mode: str,
+    expected_root_identity: FileIdentity | None = None,
 ) -> dict[str, object]:
+    def verify_root():
+        if expected_root_identity is None:
+            return
+        try:
+            stat = root.stat(follow_symlinks=False)
+            valid = (stat.st_dev, stat.st_ino) == expected_root_identity
+        except OSError:
+            valid = False
+        if not valid:
+            raise ProjectImportError("project_root_changed", "The project directory changed before registration.")
+
+    verify_root()
     projects_dir = workspace / "projects"
     projects_fd = open_directory_at(workspace_fd, "projects", create=False)
     try:
@@ -276,6 +291,7 @@ def _import_project_locked(
                 root,
                 workspace_fd=workspace_fd,
                 projects_fd=projects_fd,
+                verify_root=verify_root,
             )
 
         name = display_name.strip() or root.name
@@ -325,6 +341,7 @@ def _import_project_locked(
                         root,
                         workspace_fd=workspace_fd,
                         projects_fd=projects_fd,
+                        verify_root=verify_root,
                     )
                 occupied_keys.update(project["key"] for project in registered)
                 suffix += 1
@@ -353,6 +370,7 @@ def _import_project_locked(
                     config_path=config_path,
                     readiness=readiness,
                 )
+                verify_root()
                 readiness_store._commit_anchored_write(key)
                 try:
                     from goodteam_os.project_registry import ProjectRegistry
@@ -708,6 +726,7 @@ def _verified_existing_result(
     *,
     workspace_fd: int,
     projects_fd: int | None,
+    verify_root=lambda: None,
 ) -> dict[str, object]:
     key = str(project["key"])
     try:
@@ -715,6 +734,7 @@ def _verified_existing_result(
         if projects_fd is not None:
             _verify_directory_identity_at(workspace_fd, "projects", projects_fd)
         readiness_store._verify_anchored_write(key)
+        verify_root()
         readiness_store._commit_anchored_write(key)
         return result
     except BaseException:

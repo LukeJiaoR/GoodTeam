@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { workspaceApi } from './workspaceApi';
 
+const DRAFT_KEY = 'goodteam:workspace-pending-message';
+
+function storageDraft(value) {
+  try {
+    if (value === undefined) return JSON.parse(sessionStorage.getItem(DRAFT_KEY));
+    if (value) sessionStorage.setItem(DRAFT_KEY, JSON.stringify(value));
+    else sessionStorage.removeItem(DRAFT_KEY);
+  } catch { /* A tab without storage can still use its current draft. */ }
+  return null;
+}
+
 function newId(prefix) {
   const value = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   return `${prefix}-${value}`;
@@ -10,7 +21,7 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
   const [snapshot, setSnapshot] = useState({ data: null, error: null, status: 'loading' });
   const [busy, setBusy] = useState('');
   const generation = useRef(0);
-  const pendingMessage = useRef(null);
+  const pendingMessage = useRef(storageDraft());
   const pendingEntry = useRef(null);
 
   const refresh = useCallback(async ({ signal, quiet = false } = {}) => {
@@ -38,33 +49,40 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
     };
   }, [refresh]);
 
-  const send = useCallback(async (text) => {
+  const send = useCallback(async (text, attachments = []) => {
     const content = String(text || '').trim();
     if (!content || busy) return false;
     const messageId = pendingMessage.current?.text === content
+      && JSON.stringify(pendingMessage.current?.attachments || []) === JSON.stringify(attachments)
       ? pendingMessage.current.id
       : newId('workspace-message');
-    pendingMessage.current = { text: content, id: messageId };
+    pendingMessage.current = { text: content, id: messageId, attachments };
+    storageDraft(pendingMessage.current);
     setBusy('message');
     try {
-      const result = await api.sendWorkspaceMessage({ message_id: messageId, text: content });
+      const result = await api.sendWorkspaceMessage({ message_id: messageId, text: content, attachments });
       pendingMessage.current = null;
+      storageDraft(null);
       setSnapshot({ data: result.session, error: null, status: 'ready' });
       return result;
     } catch (error) {
+      await refresh({ quiet: true });
       setSnapshot(current => ({ ...current, error, status: current.data ? 'stale' : 'error' }));
       throw error;
     } finally {
       setBusy('');
     }
-  }, [api, busy]);
+  }, [api, busy, refresh]);
 
   const createEmptyProject = useCallback(async ({ parent, name, displayName, sourceMessageIds }) => {
     if (busy) return false;
     const signature = JSON.stringify([parent, name, displayName, sourceMessageIds]);
+    const recorded = Object.values(snapshot.data?.entry_operations || {}).find(item =>
+      item.parent === parent && item.name === name && item.display_name === displayName
+      && JSON.stringify(item.source_message_ids) === JSON.stringify(sourceMessageIds));
     const operationId = pendingEntry.current?.signature === signature
       ? pendingEntry.current.id
-      : newId('workspace-entry');
+      : recorded?.operation_id || newId('workspace-entry');
     pendingEntry.current = { signature, id: operationId };
     setBusy('create_project');
     try {
@@ -84,13 +102,14 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
     } finally {
       setBusy('');
     }
-  }, [api, busy]);
+  }, [api, busy, snapshot.data]);
 
   return {
     data: snapshot.data,
     error: snapshot.error,
     status: snapshot.status,
     busy,
+    pendingText: pendingMessage.current?.text || '',
     refresh,
     send,
     createEmptyProject,

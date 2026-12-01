@@ -2160,9 +2160,12 @@ def handle_project_api_post(
             return 200, WorkspaceProjectEntryService(workspace).send_message(
                 message_id=str(request.get("message_id", "")),
                 text=str(request.get("text", "")),
+                attachment_ids=request.get("attachments"),
             )
         except WorkspaceEntryError as exc:
             raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
+    if path == "/api/workspace/chat/attachments":
+        return 201, {"attachment": WorkspaceProjectEntryService(workspace).upload_attachment(request)}
     if path == "/api/workspace/projects":
         try:
             defaults = read_workspace_product_settings(workspace)
@@ -2677,8 +2680,13 @@ def _is_skill_api_post_path(path: str) -> bool:
     return path in {"/api/skills/local/preview", "/api/skills/local/install"}
 
 
+def _local_workspace_path(path):
+    return path.startswith("/api/workspace/")
+
+
 def _check_local_settings_request(handler, path, *, read=False):
-    if path not in _PERSONAL_SKILL_PATHS and path not in {"/api/providers", "/api/providers/models", "/api/providers/test"}:
+    if (path not in _PERSONAL_SKILL_PATHS and not _local_workspace_path(path)
+            and path not in {"/api/providers", "/api/providers/models", "/api/providers/test"}):
         return
     client = ipaddress.ip_address(str(handler.client_address[0]))
     if not client.is_loopback or not _protected_execution_origin_is_trusted(
@@ -2686,18 +2694,20 @@ def _check_local_settings_request(handler, path, *, read=False):
         server_host=str(handler.server.server_address[0]), server_port=handler.server.server_port,
         fetch_site=str(handler.headers.get("Sec-Fetch-Site", "")),
     ):
-        message = ("Open Personal Skill from the local GoodTeam origin." if path in _PERSONAL_SKILL_PATHS
+        message = ("Open Workspace chat from the local GoodTeam origin." if _local_workspace_path(path) else
+                   "Open Personal Skill from the local GoodTeam origin." if path in _PERSONAL_SKILL_PATHS
                    else "Configure providers from the local GoodTeam origin.")
         raise ProjectApiError("same_origin_required", message, 403)
     if not read and str(handler.headers.get("Content-Type", "")).split(";", 1)[0].strip().lower() != "application/json":
-        message = ("Personal Skill requests require application/json." if path in _PERSONAL_SKILL_PATHS
+        message = ("Workspace requests require application/json." if _local_workspace_path(path) else
+                   "Personal Skill requests require application/json." if path in _PERSONAL_SKILL_PATHS
                    else "Provider requests require application/json.")
         raise ProjectApiError("json_content_type_required", message, 415)
 
 
 def _is_project_api_post_path(path: str) -> bool:
     return bool(
-        path in _PERSONAL_SKILL_PATHS or path in {"/api/workspace/chat/messages", "/api/workspace/projects",
+        path in _PERSONAL_SKILL_PATHS or path in {"/api/workspace/chat/messages", "/api/workspace/chat/attachments", "/api/workspace/projects",
                  "/api/projects/import", "/api/settings", "/api/providers",
                  "/api/providers/models", "/api/providers/test"}
         or re.fullmatch(
@@ -2993,13 +3003,17 @@ def _persist_context_sources(project_config: Path, sources: list[dict[str, str]]
 
 def _send_chat_attachment(handler, workspace, path):
     match = re.fullmatch(r"/api/projects/([^/]+)/task-assistant/attachments/([0-9a-f]{64})", path)
-    if not match:
+    workspace_match = re.fullmatch(r"/api/workspace/chat/attachments/([0-9a-f]{64})", path)
+    if not match and not workspace_match:
         return False
     from goodteam_os.conversation_attachments import read_attachment
 
     try:
-        key, _target, root = _project_target_and_root(workspace, _decode_project_api_key(match.group(1)))
-        metadata, original, _text = read_attachment(workspace, key, root, match.group(2))
+        if workspace_match:
+            metadata, original, _text = WorkspaceProjectEntryService(workspace).read_attachment(workspace_match.group(1))
+        else:
+            key, _target, root = _project_target_and_root(workspace, _decode_project_api_key(match.group(1)))
+            metadata, original, _text = read_attachment(workspace, key, root, match.group(2))
         body = original.read_bytes()
         handler.send_response(200)
         handler.send_header("Content-Type", metadata["media_type"])
@@ -3691,7 +3705,7 @@ def serve(
     class DashboardHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
-            if parsed.path in _PERSONAL_SKILL_PATHS:
+            if parsed.path in _PERSONAL_SKILL_PATHS or _local_workspace_path(parsed.path):
                 try:
                     _check_local_settings_request(self, parsed.path, read=True)
                 except ProjectApiError as exc:
