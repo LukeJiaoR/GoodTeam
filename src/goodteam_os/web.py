@@ -2040,6 +2040,12 @@ def handle_project_api_get(
         return _personal_skill_response(workspace, path)
     if path == "/api/workspace/chat":
         return 200, WorkspaceProjectEntryService(workspace).session()
+    entry_match = re.fullmatch(r"/api/workspace/projects/([^/]+)", path)
+    if entry_match:
+        try:
+            return 200, WorkspaceProjectEntryService(workspace).git_entry(unquote_to_bytes(entry_match[1]).decode())
+        except WorkspaceEntryError as exc:
+            raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
     if path == "/api/providers":
         from goodteam_os.providers import ProviderStore
         return 200, ProviderStore().view()
@@ -2169,17 +2175,46 @@ def handle_project_api_post(
     if path == "/api/workspace/projects":
         try:
             defaults = read_workspace_product_settings(workspace)
-            return 201, WorkspaceProjectEntryService(workspace).create_empty_project(
-                operation_id=str(request.get("operation_id", "")),
-                parent=str(request.get("parent", "")),
-                name=str(request.get("name", "")),
-                display_name=str(request.get("display_name", "")),
-                start_message_id=str(request.get("start_message_id") or ""),
-                source_message_ids=[str(item) for item in request.get("source_message_ids", [])]
-                if isinstance(request.get("source_message_ids", []), list) else [],
-                default_model_profile=defaults["model_profile"],
-                default_worker_mode=defaults["worker_backend"],
-            )
+            service = WorkspaceProjectEntryService(workspace)
+            kind = request.get("action") or "create_empty_project"
+            common = {"operation_id": str(request.get("operation_id", "")),
+                      "source_message_ids": request.get("source_message_ids", [])}
+            display_name = str(request.get("display_name") or "")
+            options = {"default_model_profile": defaults["model_profile"], "default_worker_mode": defaults["worker_backend"]}
+            if kind == "create_empty_project":
+                result = service.create_empty_project(
+                    parent=str(request.get("parent") or ""), name=str(request.get("name") or ""),
+                    display_name=display_name, start_message_id=str(request.get("start_message_id") or ""), **common, **options)
+            elif kind == "import_local_project":
+                result = service.import_local_project(root=str(request.get("root") or ""), display_name=display_name, **common, **options)
+            elif kind == "clone_git_project":
+                result = service.clone_git_project(
+                    source=str(request.get("source") or ""), destination=str(request.get("destination") or ""),
+                    branch=str(request.get("branch") or ""), display_name=display_name, **common)
+            elif kind == "open_registered_project":
+                def resolve_project(project_key):
+                    key, target, root = _project_target_and_root(workspace, project_key)
+                    return {"project_key": key, "name": str(target.get("name") or key), "root": str(root),
+                            "config_path": str(_project_config_for_key(workspace, key))}
+
+                result = service.open_registered_project(project_key=str(request.get("project_key") or ""),
+                                                         resolve_project=resolve_project, **common)
+            else:
+                raise WorkspaceEntryError("invalid_entry_action", "Choose a supported project entry action.", status=400)
+            if kind == "clone_git_project" and not result.get("project"):
+                return 202, result
+            return (201 if result["created"] else 200), result
+        except WorkspaceEntryError as exc:
+            raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
+    entry_action = re.fullmatch(r"/api/workspace/projects/([^/]+)/(cancel|retry|complete)", path)
+    if entry_action:
+        try:
+            options = {}
+            if entry_action[2] == "complete":
+                defaults = read_workspace_product_settings(workspace)
+                options = {"default_model_profile": defaults["model_profile"], "default_worker_mode": defaults["worker_backend"]}
+            return 200, WorkspaceProjectEntryService(workspace).git_entry(
+                unquote_to_bytes(entry_action[1]).decode(), action=entry_action[2], **options)
         except WorkspaceEntryError as exc:
             raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
     if path in {"/api/providers", "/api/providers/models", "/api/providers/test"}:
@@ -2204,13 +2239,13 @@ def handle_project_api_post(
                 recovery=["choose_another_directory"],
             )
         defaults = read_workspace_product_settings(workspace)
-        _active_configs, removed_configs = _partition_project_configs(workspace)
+        active_configs, removed_configs = _partition_project_configs(workspace)
         result = import_project(
             workspace,
             root,
             display_name=str(request.get("display_name", "")),
             requested_key=str(request.get("project_key", "")),
-            existing_configs=removed_configs,
+            existing_configs=active_configs + removed_configs,
             default_model_profile=defaults["model_profile"],
             default_worker_mode=defaults["worker_backend"],
         )
@@ -2711,6 +2746,7 @@ def _is_project_api_post_path(path: str) -> bool:
         path in _PERSONAL_SKILL_PATHS or path in {"/api/workspace/chat/messages", "/api/workspace/chat/attachments", "/api/workspace/projects",
                  "/api/projects/import", "/api/settings", "/api/providers",
                  "/api/providers/models", "/api/providers/test"}
+        or re.fullmatch(r"/api/workspace/projects/[^/]+/(cancel|retry|complete)", path)
         or re.fullmatch(
             r"/api/projects/[^/]+/(remove|mode|readiness/(start|input|retry|cancel)|task-assistant/(messages|actions|attachments)|team/commands)",
             path,

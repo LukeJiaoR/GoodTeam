@@ -79,6 +79,7 @@ project_attention.py: Read-only, identity-bound attention across the existing pr
 project_batch_feedback.py: 将项目范围内的只读调查和终止批次绑定到续跑观察凭据。
 project_batch_lock.py: 串行化批次确认、恢复和候选审查。
 project_candidate_handoff.py: 将引用的候选传给后续任务及只读 Reviewer。
+project_clone.py: 按项目入口请求克隆仓库，保留目标目录、进度、停止结果和修订回执。
 project_continuation_notice.py: 投影续跑交接，显示候选验收、显式质量检查及待答问题。
 project_environment.py: Bind existing project dependencies to source worktrees.
 project_human_feedback.py: 将人工答复绑定到原问题。问题板与 Manager 反馈共用同一套原问题及回执校验。
@@ -110,7 +111,7 @@ providers.py: 共用 API 连接、地址绑定密钥、Agent 默认值与作业�
 repository_access.py: 受限仓库路径、文本与字节读取。
 repository_context.py: 读取项目记忆和仓库资料，按文档深度与目录可见性限制扫描范围。
 repository_inventory.py: 仓库清单及其内容摘要。
-repository_snapshot.py: 仓库快照采集、身份绑定与校验。
+repository_snapshot.py: 仓库快照采集、身份绑定与校验；克隆登记可核对本地 Git origin。
 role_prompts.json: 内置角色提示词。
 roles.py: 读取 Worker 角色提示词与项目上下文来源。
 service.py: 解析服务与受保护任务输入的存储目录，管理 Supervisor 生命周期，共用启动状态和 JSON 写入。

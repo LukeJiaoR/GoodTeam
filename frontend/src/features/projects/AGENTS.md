@@ -6,6 +6,8 @@ AGENTS.md: 记录项目目录的成员与职责。
 ProjectsPage.jsx: 显示项目目录与待处理事项，调用登记 API 导入或移除项目。
 LoadProjectPanel.jsx: 选择本地目录并提交导入。新建文件夹使用独立表单。
 GitRecoveryPanel.jsx: 在项目准备阶段核对要纳入初始提交的文件。
+GitCloneStatus.jsx: 显示克隆回执中的来源、目录、分支、提交和进展，并将停止或重试绑定到原请求。
+GitCloneStatus.test.jsx: 验证实测进度、克隆结果和原请求的恢复操作。
 gitRecoveryApi.js: 提交初始 Git 恢复请求。
 RepositoryOverview.jsx: 展开当前及历史仓库概况格式，按类别显示发现的命令。
 ProjectAttentionOverview.jsx: 在目录汇总需处理的项目事项。
