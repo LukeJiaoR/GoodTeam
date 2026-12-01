@@ -10,6 +10,7 @@ import pytest
 from goodteam_os import project_clone, web
 from goodteam_os.project_clone import clone_status, start_clone, verified_clone_root
 from goodteam_os.project_import import ProjectImportError
+from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 
 
 def _settled(workspace, request_id):
@@ -128,3 +129,55 @@ def test_restart_finishes_the_verified_transfer_without_a_second_clone(tmp_path)
     recovered = clone_status(ws, "restart")
     assert (recovered["status"], recovered["attempt_id"], recovered["revision"]) == ("cloned", first["attempt_id"], expected)
     assert verified_clone_root(ws, "restart") == target.resolve()
+
+
+def test_workspace_import_binds_only_selected_messages_and_opens_original_project(tmp_path, monkeypatch):
+    from goodteam_os import workspace_bot
+
+    workspace, source, checkout = tmp_path / "workspace", tmp_path / "source", tmp_path / "checkout"
+    revision = _seed(source)
+    local = tmp_path / "local"
+    local.mkdir()
+    monkeypatch.setattr(workspace_bot, "run_workspace_turn", lambda _history, _files: {
+        "text": "Choose the checkout destination.", "project_name": "Inventory",
+        "entry_kind": "clone_git_project", "source": str(source), "thread_id": "fixture-thread", "turn_id": "fixture-turn",
+    })
+
+    def post(path, data):
+        status, body = web.handle_project_api_post(workspace, f"/api/workspace/{path}", data)
+        assert status < 300
+        return status, body
+
+    _, first = post("chat/messages", {"message_id": "inventory", "text": f"Clone {source} for inventory."})
+    suggestion = first["session"]["timeline"][-1]["details"]["entry_action"]
+    assert suggestion["kind"] == "clone_git_project" and suggestion["source"] == str(source)
+    status, started = post("projects", {
+        "operation_id": "git-entry", "action": suggestion["kind"], "source": suggestion["source"],
+        "destination": str(checkout), "source_message_ids": suggestion["source_message_ids"],
+    })
+    assert status == 202
+    assert _settled(workspace, "git-entry")["revision"] == revision
+    _, observation = web.handle_project_api_get(workspace, "/api/workspace/projects/git-entry")
+    assert observation["clone"]["attempt_id"] == started["clone"]["attempt_id"]
+    assert observation["clone"]["status"] == "cloned"
+    assert web.handle_project_api_get(workspace, "/api/projects")[1]["projects"] == []
+    _, first = post("projects/git-entry/complete", {})
+    key = first["project"]["project_key"]
+    session_a = TaskAssistantSessionStore(workspace, key)
+    assert session_a.read()["workspace_binding"]["source_message_ids"] == ["inventory"]
+    assert first["session"]["available_source_message_ids"] == []
+    assert post("projects/git-entry/complete", {})[1]["project"] == first["project"]
+
+    post("chat/messages", {"message_id": "other", "text": "Create the recipes documentation."})
+    local_import = {"operation_id": "local-entry", "action": "import_local_project", "root": str(local)}
+    with pytest.raises(web.ProjectApiError) as error:
+        post("projects", {**local_import, "source_message_ids": ["inventory"]})
+    assert error.value.code == "source_messages_unavailable"
+    _, second = post("projects", {**local_import, "source_message_ids": ["other"]})
+    session_b = TaskAssistantSessionStore(workspace, second["project"]["project_key"])
+    assert session_b.read()["workspace_binding"]["source_message_ids"] == ["other"]
+    _, reopened = post("projects", {"operation_id": "continue-entry", "action": "open_registered_project",
+                                    "project_key": key})
+    assert reopened["project"]["project_key"] == key and reopened["home_url"] == first["home_url"]
+    assert reopened["project"]["config_path"] == first["project"]["config_path"]
+    assert session_a.read()["workspace_binding"]["source_message_ids"] == ["inventory"]
