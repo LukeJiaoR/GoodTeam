@@ -1,6 +1,6 @@
 """[INPUT]: 项目角色配置、团队命令与状态存储。
 [OUTPUT]: 团队状态、按后端探测的能力快照和变更审计。
-[POS]: 保存项目运行配置，将同次团队决策产生的状态变更与审计事件关联。
+[POS]: 保存项目运行配置，让迁移与初始化共用 Worker 记录，将团队状态变更与审计事件关联。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 Team Control Plane: Role capabilities vs Worker instances with an audit ledger.
@@ -755,19 +755,8 @@ def build_team_state_from_legacy_config(project_key: str, target: dict[str, obje
         }
         for index in range(desired):
             letter = chr(ord("a") + index)
-            workers.append(
-                {
-                    "id": f"{role}-{letter}",
-                    "name": f"{worker_prefix(role)} {letter.upper()}",
-                    "role": role,
-                    "lifecycle": "active",
-                    "runtime": dict(runtime),
-                    "created_at": _now(),
-                    "updated_at": _now(),
-                    "released_at": "",
-                    "deleted_at": "",
-                }
-            )
+            workers.append(_new_worker_record(f"{role}-{letter}", f"{worker_prefix(role)} {letter.upper()}",
+                                              role, "active", runtime))
 
     manager_settings = dict(settings.get(MANAGER_ROLE, {}) or {}) if isinstance(settings.get(MANAGER_ROLE, {}), dict) else {}
     legacy_manager = workers_config.get(MANAGER_ROLE, "") or ("codex" if default_provider == "codebuddy" else default_provider)
@@ -1134,6 +1123,20 @@ def _next_worker_identity(state: dict[str, object], role: str) -> tuple[str, str
         index += 1
 
 
+def _new_worker_record(worker_id, name, role, lifecycle, runtime):
+    return {
+        "id": worker_id,
+        "name": name,
+        "role": role,
+        "lifecycle": lifecycle,
+        "runtime": dict(runtime),
+        "created_at": _now(),
+        "updated_at": _now(),
+        "released_at": "",
+        "deleted_at": "",
+    }
+
+
 def _cmd_initialize_worker(state, command, make_event, reason):
     role = _command_role(command)
     if role not in ROLE_KEYS:
@@ -1163,17 +1166,7 @@ def _cmd_initialize_worker(state, command, make_event, reason):
         name = worker_id
     name = validate_worker_name(name)
     lifecycle = "active" if dict(_roles(state).get(role) or {}).get("state") == "enabled" else "inactive"
-    worker = {
-        "id": worker_id,
-        "name": name,
-        "role": role,
-        "lifecycle": lifecycle,
-        "runtime": runtime,
-        "created_at": _now(),
-        "updated_at": _now(),
-        "released_at": "",
-        "deleted_at": "",
-    }
+    worker = _new_worker_record(worker_id, name, role, lifecycle, runtime)
     workers = _workers(state)
     workers.append(worker)
     state["workers"] = workers
