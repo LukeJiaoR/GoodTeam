@@ -57,7 +57,6 @@ def selected_workspace_references(session, sources):
     selected = {item["message_id"]: item["content"] for item in sources}
     requests = session.get("assistant_requests", {})
     references = {}
-    messages = size = 0
     for item in session.get("timeline", []):
         identifier = item["message_id"]
         if identifier in selected:
@@ -69,11 +68,6 @@ def selected_workspace_references(session, sources):
                     if reference != references[key]:
                         raise ValueError("The selected workspace handoff has conflicting original messages.")
                     continue
-                messages += len(reference["messages"])
-                size += sum(len(source["content"]) for source in reference["messages"])
-                if messages > MAX_INTAKE_MESSAGES or size > MAX_INTAKE_CHARS:
-                    raise ValueError("Selected workspace handoffs exceed 24 messages or 32,000 characters. "
-                                     "Select fewer handoffs for this assignment.")
                 references[key] = reference
     return list(references.values())
 
