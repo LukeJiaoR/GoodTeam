@@ -1,6 +1,7 @@
 import {
-  Blocks, Cable, ChartNoAxesColumn, Database, Globe2, Moon, Palette, SlidersHorizontal, Sun, Users,
+  Blocks, BookUser, Cable, ChartNoAxesColumn, Database, Globe2, Moon, Palette, SlidersHorizontal, Sun, Users,
 } from 'lucide-react';
+import { lazy, Suspense } from 'react';
 import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import PageHeading from '../../components/ui/PageHeading';
 import Button from '../../components/ui/Button';
@@ -8,12 +9,15 @@ import ProviderSettings from './ProviderSettings';
 import TeamSettings from './TeamSettings';
 import './settingsCompact.css';
 
+const PersonalSkillSettings = lazy(() => import('./PersonalSkillSettings'));
+
 const sections = [
   ['general', SlidersHorizontal],
   ['providers', Cable],
   ['agents', Blocks],
   ['team', Users],
   ['memory', Database],
+  ['personalSkill', BookUser],
   ['usage', ChartNoAxesColumn],
 ];
 
@@ -77,6 +81,9 @@ export default function SettingsPage() {
   let panel;
   if (section === 'general') panel = <GeneralSettings t={t} preferences={preferences} />;
   else if (section === 'team') panel = <TeamSettings projectKey={projectKey} t={t} />;
+  else if (section === 'personalSkill') panel = <Suspense fallback={<p role="status">{t('personalSkill.loading')}</p>}>
+    <PersonalSkillSettings t={t} />
+  </Suspense>;
   else panel = <ProviderSettings key={section} t={t} section={section} />;
 
   return (

@@ -78,6 +78,8 @@ model-scorecard.md: Model / agent scorecard — bug attribution for task routing
 multiple-investigation-feedback.md: Return multiple discovered investigations to the existing Manager loop。
 observation-recovery-human-board.md: Integrate existing observation recovery with Human board questions。
 operator-guide.md: 启动项目、派发任务及验证交付。
+personal-skill.md: 单机个人 Skill 的开关、尝试、数据格式和宿主适配约定。
+personal-skill-research.md: 递归自我改进的一手研究与个人学习方法的独立评测设计。
 operator-manager-intake.md: Operator intake convergence (candidate)。
 operator-plan-review.md: Operator plan-compliance gate。
 ordinary-pi-method-input.md: Explicit ordinary Pi method input (#445)。

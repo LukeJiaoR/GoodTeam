@@ -86,7 +86,13 @@ for line in sys.stdin:
         receipt = request["result"]
         assert receipt["success"], receipt
         value = json.loads(receipt["contentItems"][0]["text"])
-        if pending == "goodteam_delegate":
+        if pending == "goodteam_personal_skill":
+            assert value["entry_id"] and value["trial_id"]
+            if counter == 1:
+                tool("goodteam_project", {"view": "team"})
+            else:
+                tool("goodteam_workers", {})
+        elif pending == "goodteam_delegate":
             assert value["task_id"] and value["proposal_id"] and value["confirmed"] and value["run_id"]
             if counter == 1:
                 reply("已派发研究任务 " + value["task_id"] + "。")
@@ -118,6 +124,7 @@ for line in sys.stdin:
             assert value["report"]["jobs"][0]["job_id"] == job_id
             assert "Observed greeting in README" in value["worker_results"][0]["summary"]
             assert value["review"]["review_status"] == "missing" and not value["accepted"]
+            assert profile["entries"][0]["last_comparison"]["reading"] == "supports"
             tool("goodteam_delegate", {
                 "operation_id": "audience-follow-up", "role": "research", "execution_policy": "read_only",
                 "write_domains": [], "acceptance_criteria": ["Find clues about the intended audience."],
@@ -142,9 +149,16 @@ for line in sys.stdin:
         turn = "assignment-turn-" + str(counter)
         send({"id": request["id"], "result": {"turn": {"id": turn, "status": "inProgress"}}})
         send({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn}}})
+        profile = json.loads(next(item["text"].split("\n", 1)[1] for item in params["input"]
+                                  if item["text"].startswith("Personal Skill (")))
         if counter == 1:
-            assert params["input"] == [{"type": "text", "text": "这个项目是干嘛的"}]
-            tool("goodteam_project", {"view": "team"})
+            assert params["input"][0] == {"type": "text", "text": "这个项目是干嘛的"}
+            tool("goodteam_personal_skill", {"action":"notice","quote":"这个项目是干嘛的","situation":"Product discovery",
+                "understanding":"Wants audience assumptions investigated.","prediction":"Will ask which audience facts are uncertain."})
+        elif counter == 2:
+            entry = profile["entries"][0]
+            tool("goodteam_personal_skill", {"action":"compare","entry_id":entry["id"],"trial_id":entry["open_trial"]["id"],
+                "quote":"受众仍待确认","reading":"supports","reason":"The user explicitly asked to flag the uncertainty."})
         else:
             tool("goodteam_workers", {})
         continue
@@ -349,6 +363,8 @@ def assignment_git(monkeypatch):
 
 
 def test_manager_dispatches_and_picks_follow_up_from_isolated_worker_result(tmp_path, monkeypatch, manager_protocol, assignment_git):
+    from goodteam_os.personal_skill_host import settings
+    settings(tmp_path, {"action": "toggle", "enabled": True, "expected_revision": 0})
     source = tmp_path / 'source'
     source.mkdir()
     (source / 'README.md').write_text('Hello from the project. The intended audience is not specified.\n')

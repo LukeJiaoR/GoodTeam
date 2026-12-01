@@ -2017,12 +2017,23 @@ def build_project_list(workspace: Path) -> dict[str, object]:
     return {"projects": projects}
 
 
+def _personal_skill_response(workspace, request=None):
+    from goodteam_os.personal_skill import ProfileError
+    from goodteam_os.personal_skill_host import settings
+    try:
+        return 200, settings(workspace, request)
+    except ProfileError as exc:
+        raise ProjectApiError("personal_skill_error", str(exc), exc.status) from None
+
+
 def handle_project_api_get(
     workspace: Path,
     path: str,
     *, codex_review_admission: "CodexReviewAdmission | None" = None,
 ) -> tuple[int, dict[str, object]] | None:
 
+    if path == "/api/personal-skill":
+        return _personal_skill_response(workspace)
     if path == "/api/providers":
         from goodteam_os.providers import ProviderStore
         return 200, ProviderStore().view()
@@ -2136,6 +2147,8 @@ def handle_project_api_post(
     codex_correction_admission=None,
 ) -> tuple[int, dict[str, object]] | None:
 
+    if path == "/api/personal-skill":
+        return _personal_skill_response(workspace, request)
     if path in {"/api/providers", "/api/providers/models", "/api/providers/test"}:
         from goodteam_os.providers import ProviderStore, ProviderError
         try:
@@ -2635,8 +2648,8 @@ def _is_skill_api_post_path(path: str) -> bool:
     return path in {"/api/skills/local/preview", "/api/skills/local/install"}
 
 
-def _check_provider_http_request(handler, path):
-    if path not in {"/api/providers", "/api/providers/models", "/api/providers/test"}:
+def _check_local_settings_request(handler, path, *, read=False):
+    if path not in {"/api/personal-skill", "/api/providers", "/api/providers/models", "/api/providers/test"}:
         return
     client = ipaddress.ip_address(str(handler.client_address[0]))
     if not client.is_loopback or not _protected_execution_origin_is_trusted(
@@ -2644,14 +2657,19 @@ def _check_provider_http_request(handler, path):
         server_host=str(handler.server.server_address[0]), server_port=handler.server.server_port,
         fetch_site=str(handler.headers.get("Sec-Fetch-Site", "")),
     ):
-        raise ProjectApiError("same_origin_required", "Configure providers from the local GoodTeam origin.", 403)
-    if str(handler.headers.get("Content-Type", "")).split(";", 1)[0].strip().lower() != "application/json":
-        raise ProjectApiError("json_content_type_required", "Provider requests require application/json.", 415)
+        message = ("Open Personal Skill from the local GoodTeam origin." if path == "/api/personal-skill"
+                   else "Configure providers from the local GoodTeam origin.")
+        raise ProjectApiError("same_origin_required", message, 403)
+    if not read and str(handler.headers.get("Content-Type", "")).split(";", 1)[0].strip().lower() != "application/json":
+        message = ("Personal Skill requests require application/json." if path == "/api/personal-skill"
+                   else "Provider requests require application/json.")
+        raise ProjectApiError("json_content_type_required", message, 415)
 
 
 def _is_project_api_post_path(path: str) -> bool:
     return bool(
-        path in {"/api/projects/import", "/api/settings", "/api/providers", "/api/providers/models", "/api/providers/test"}
+        path in {"/api/projects/import", "/api/settings", "/api/personal-skill", "/api/providers",
+                 "/api/providers/models", "/api/providers/test"}
         or re.fullmatch(
             r"/api/projects/[^/]+/(remove|mode|readiness/(start|input|retry|cancel)|task-assistant/(messages|actions|attachments)|team/commands)",
             path,
@@ -3643,6 +3661,12 @@ def serve(
     class DashboardHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path == "/api/personal-skill":
+                try:
+                    _check_local_settings_request(self, parsed.path, read=True)
+                except ProjectApiError as exc:
+                    self._send_api_error(exc)
+                    return
             if _send_chat_attachment(self, workspace, parsed.path):
                 return
             query = parse_qs(parsed.query)
@@ -3699,7 +3723,7 @@ def serve(
         def do_POST(self) -> None:
             project_path = urlparse(self.path).path
             try:
-                _check_provider_http_request(self, project_path)
+                _check_local_settings_request(self, project_path)
             except ProjectApiError as exc:
                 self._send_api_error(exc)
                 return
@@ -3902,6 +3926,8 @@ def serve(
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
+                if urlparse(self.path).path == "/api/personal-skill":
+                    self.send_header("Cache-Control", "no-store")
                 _send_cors_headers(self, host=host, port=port)
                 self.end_headers()
                 self.wfile.write(body)
@@ -3963,7 +3989,9 @@ def serve(
             heartbeat_callback()
         if ready_file is not None:
             ready_file.write_text(ready_token, encoding="utf-8")
-        server.serve_forever()
+        from goodteam_os.personal_skill_host import listener_scope
+        with listener_scope(getattr(server, "server_address", (host, port))[0]):
+            server.serve_forever()
     finally:
         stopping = True
         if goal_service_stop is not None:
