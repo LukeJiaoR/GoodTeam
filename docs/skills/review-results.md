@@ -165,7 +165,11 @@ That is model-free integration evidence, **not** the requested live Reviewer
 acceptance. Public cancellation UX, admitted Codex integration, actual optional
 resource-read observations and live model conformance remain open. Keep exact commands, observed outcomes and final-head CI in PR #467.
 
-## Explicit current-task cancellation
+## Historical Workflow cancellation contract
+
+The retired Workflow HTTP route below no longer admits stop requests. Existing
+stop receipts and execution-owner checks remain in effect. This section
+describes the recorded historical behavior, not a current API.
 
 `POST /api/projects/{project}/runs/{run}/skill-reviews/{job}/cancel` takes only
 `{snapshot_digest, context_digest}` from the displayed attempt. The task registry,
