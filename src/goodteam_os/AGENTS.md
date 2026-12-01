@@ -118,7 +118,7 @@ staging.py: 从已加载的项目配置读取部署诊断，统一解析列表�
 state_documents.py: PG JSONB storage behind the existing state schemas and service contracts.
 supervisor.py: 监督已配置的子进程及其心跳，更新共享服务状态。
 task_assistant.py: 项目助手会话、团队操作与执行上下文；成对的暂停和启用请求共用目标识别。
-task_assistant_session.py: 持久化消息、草稿和任务确认。
+task_assistant_session.py: 持久化消息、草稿和任务确认；人工编辑共用原任务来源解绑。
 task_delegation.py: One task input contract shared by role dispatch entry points.
 tasks.py: 保存任务身份、状态、证据和依赖。
 team_control_plane.py: 保存项目角色、Worker 和 Manager 运行配置，记录团队变更，同一决策的成员变更共用审计来源；迁移与初始化共用 Worker 记录，运行配置保留各自的 Provider 规则。

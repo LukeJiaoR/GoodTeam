@@ -1,6 +1,6 @@
 """[INPUT]: 助手会话、原始任务卡和 Team 版本。
 [OUTPUT]: 将草稿绑定到原始任务卡，并提交已确认批次。
-[POS]: 选中任务的确认与准备。
+[POS]: 选中任务的确认与准备；编辑沿用通用来源解绑。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 
@@ -8,7 +8,7 @@ import re
 from datetime import UTC, datetime
 
 from goodteam_os.assistant_requests import conversation_lock, response
-from goodteam_os.task_assistant_session import TaskAssistantSessionStore
+from goodteam_os.task_assistant_session import TaskAssistantSessionStore, mark_proposal_human_edit
 
 
 _APPEND = re.compile(r"^(also\b|additionally\b|in addition\b|另外|此外|补充|再加|并且)", re.I)
@@ -91,9 +91,7 @@ def edit_draft(store, request):
                         source_message_ids=[*proposal["source_message_ids"], message_id], pending_change=None)
         proposal.pop("needs_clarification", None)
         # A human edit is a new task, not the Manager-selected source task.
-        for field in ("project_task_id", "project_task_digest", "source_event_id"):
-            proposal.pop(field, None)
-        proposal["source"] = "human_edited"
+        mark_proposal_human_edit(proposal)
         session["proposed_task"] = proposal
         return session
     return store._mutate(mutate)
@@ -117,9 +115,7 @@ def resolve_draft(store, request):
             proposal["source_message_ids"] = (([*proposal["source_message_ids"]] if choice == "append" else [])
                                               + change.get("source_message_ids", [change["message_id"]]))
             proposal.pop("needs_clarification", None)
-            for field in ("project_task_id", "project_task_digest", "source_event_id"):
-                proposal.pop(field, None)
-            proposal["source"] = "human_edited"
+            mark_proposal_human_edit(proposal)
         proposal.update(revision=proposal["revision"] + 1, pending_change=None)
         session["proposed_task"] = proposal
         session["timeline"].append({"message_id": f"draft:{proposal['id']}:{proposal['revision']}", "actor": "system",

@@ -1,6 +1,6 @@
 """[INPUT]: 项目任务账、任务摘要与会话。
 [OUTPUT]: 绑定原任务卡的队列提案、校验及待确认条目。
-[POS]: Manager 与人工请求共用的队列。
+[POS]: Manager 与人工请求共用的队列；编辑沿用通用来源解绑。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 
@@ -9,7 +9,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 from goodteam_os.assistant_requests import conversation_lock, response
-from goodteam_os.task_assistant_session import TaskAssistantSessionStore
+from goodteam_os.task_assistant_session import TaskAssistantSessionStore, mark_proposal_human_edit
 from goodteam_os.tasks import LocalTaskStore, task_evidence_digest
 
 
@@ -72,9 +72,7 @@ def _apply(session, request):
                             source_message_ids=[*proposal["source_message_ids"], message_id])
             # Editing the Manager's exact task removes its source binding.
             # The result is ordinary human-authored work, not a prior decision.
-            for field in ("project_task_id", "project_task_digest", "source_event_id"):
-                proposal.pop(field, None)
-            proposal["source"] = "human_edited"
+            mark_proposal_human_edit(proposal)
         elif action == "discard_queued_task":
             proposal["status"] = "cancelled"
         else:

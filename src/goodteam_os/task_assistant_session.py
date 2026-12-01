@@ -1,5 +1,5 @@
 """[INPUT]: 项目身份、会话文档与事务锁。
-[OUTPUT]: 持久化会话时间线，可将事件与对应状态一次提交。
+[OUTPUT]: 持久化会话时间线，可将事件与对应状态一次提交；人工编辑共用原任务绑定移除。
 [POS]: 助手会话原始记录。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -24,6 +24,14 @@ SCHEMA_VERSION = "task_assistant_session.v2"
 _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 _NO_TEAM_CONFIRMATION = object()
+
+
+def mark_proposal_human_edit(proposal, *, preserve_source=False):
+    """Invalidate original Manager task evidence while retaining legacy revise-source rules."""
+    for field in ("project_task_id", "project_task_digest", "source_event_id"):
+        proposal.pop(field, None)
+    if not preserve_source or proposal.get("source") == "manager_project_iteration":
+        proposal["source"] = "human_edited"
 
 
 class TaskAssistantSessionStore:
@@ -217,10 +225,7 @@ class TaskAssistantSessionStore:
                 proposal["source_message_ids"] = list(source_message_ids)
             proposal["exact_request"] = request
             proposal.pop("needs_clarification", None)
-            for field in ("project_task_id", "project_task_digest", "source_event_id"):
-                proposal.pop(field, None)
-            if proposal.get("source") == "manager_project_iteration":
-                proposal["source"] = "human_edited"
+            mark_proposal_human_edit(proposal, preserve_source=True)
             proposal["revision"] = int(proposal.get("revision", 0)) + 1
             session["proposed_task"] = proposal
             return session
