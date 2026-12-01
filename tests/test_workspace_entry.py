@@ -124,19 +124,17 @@ def test_workspace_entry_does_not_overwrite_an_unclaimed_directory(tmp_path, off
     assert (parent / "stockroom").is_dir()
 
 
-def test_resume_directory_receipt_after_registration_interruption(tmp_path, monkeypatch):
+def test_resume_directory_receipt_after_registration_interruption(tmp_path):
     from goodteam_os import workspace_entry
 
     workspace = tmp_path / "operator"
     parent = tmp_path / "projects"
     parent.mkdir()
-    actual_import = workspace_entry.import_project
-    service = WorkspaceProjectEntryService(workspace)
 
     def fail_before_registration(*args, **kwargs):
         raise workspace_entry.ProjectImportError("registration_interrupted", "Test interruption")
 
-    monkeypatch.setattr(workspace_entry, "import_project", fail_before_registration)
+    service = WorkspaceProjectEntryService(workspace, register_project=fail_before_registration)
     request = {"operation_id": "stable-entry", "parent": str(parent), "name": "stockroom",
                "source_message_ids": [], "default_worker_mode": "fake"}
     with pytest.raises(WorkspaceEntryError, match="Test interruption"):
@@ -144,7 +142,6 @@ def test_resume_directory_receipt_after_registration_interruption(tmp_path, monk
     target = parent / "stockroom"
     identity = target.stat().st_ino
 
-    monkeypatch.setattr(workspace_entry, "import_project", actual_import)
     receipt = WorkspaceProjectEntryService(workspace).create_empty_project(**request)
     assert receipt["project"]["root"] == str(target.resolve())
     assert target.stat().st_ino == identity

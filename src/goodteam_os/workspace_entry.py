@@ -280,9 +280,10 @@ class WorkspaceConversationStore:
 class WorkspaceProjectEntryService:
     """Bind the workspace discussion to a selected project."""
 
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path, *, register_project=None):
         self.workspace = Path(workspace)
         self.store = WorkspaceConversationStore(self.workspace)
+        self._register_project = register_project or import_project
 
     def session(self):
         session = self.store.ensure()
@@ -401,7 +402,7 @@ class WorkspaceProjectEntryService:
                     project = latest["project"]
                     created = False
                 else:
-                    imported = import_project(
+                    imported = self._register_project(
                         self.workspace, str(target), display_name=project_display_name,
                         requested_key=project_display_name, default_model_profile=default_model_profile,
                         default_worker_mode=default_worker_mode,
@@ -476,7 +477,7 @@ class WorkspaceProjectEntryService:
             with self._pinned_import_root(root, expected_identity):
                 created = False
                 if project is None:
-                    result = import_project(
+                    result = self._register_project(
                         self.workspace, str(root), display_name=operation["display_name"],
                         requested_key=operation["display_name"], expected_root_identity=expected_identity, **defaults,
                     )
