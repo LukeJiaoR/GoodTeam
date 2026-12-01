@@ -74,11 +74,12 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
     }
   }, [api, busy, refresh]);
 
-  const createEmptyProject = useCallback(async ({ parent, name, displayName, sourceMessageIds }) => {
+  const createEmptyProject = useCallback(async ({ parent, name, displayName, sourceMessageIds, startMessageId = '' }) => {
     if (busy) return false;
-    const signature = JSON.stringify([parent, name, displayName, sourceMessageIds]);
+    const signature = JSON.stringify([parent, name, displayName, sourceMessageIds, startMessageId]);
     const recorded = Object.values(snapshot.data?.entry_operations || {}).find(item =>
       item.parent === parent && item.name === name && item.display_name === displayName
+      && (item.start_message_id || '') === startMessageId
       && JSON.stringify(item.source_message_ids) === JSON.stringify(sourceMessageIds));
     const operationId = pendingEntry.current?.signature === signature
       ? pendingEntry.current.id
@@ -92,6 +93,7 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
         name,
         display_name: displayName,
         source_message_ids: sourceMessageIds,
+        start_message_id: startMessageId,
       });
       pendingEntry.current = null;
       setSnapshot({ data: result.session, error: null, status: 'ready' });

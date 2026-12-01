@@ -26,6 +26,9 @@ function EmptyProjectDialog({ action, messages, defaultParent, busy, onClose, on
   const [error, setError] = useState(null);
   const picker = useDirectoryPicker(setParent, setError);
   const [sourceMessageIds, setSourceMessageIds] = useState(action?.source_message_ids || []);
+  const currentRequest = messages.at(-1);
+  const canStart = Boolean(currentRequest && sourceMessageIds.includes(currentRequest.message_id));
+  const [startRequested, setStartRequested] = useState(false);
 
   const submit = async (event) => {
     event.preventDefault();
@@ -33,7 +36,8 @@ function EmptyProjectDialog({ action, messages, defaultParent, busy, onClose, on
     setError(null);
     try {
       await onCreate({ name: name.trim(), parent: parent.trim(), displayName: name.trim(),
-        sourceMessageIds: messages.filter(message => sourceMessageIds.includes(message.message_id)).map(message => message.message_id) });
+        sourceMessageIds: messages.filter(message => sourceMessageIds.includes(message.message_id)).map(message => message.message_id),
+        startMessageId: canStart && startRequested ? currentRequest.message_id : '' });
     } catch (caught) {
       setError(caught);
     }
@@ -82,11 +86,15 @@ function EmptyProjectDialog({ action, messages, defaultParent, busy, onClose, on
               </label>
             ))}
           </fieldset> : null}
+          {canStart ? <label>
+            <input type="checkbox" checked={startRequested} onChange={event => setStartRequested(event.target.checked)} />
+            {t('workspaceEntry.dialog.startRequest')}
+          </label> : null}
           {error ? <ProductError error={error} t={t} /> : null}
           <footer className="workspace-entry-dialog__footer">
             <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>{t('workspaceEntry.dialog.cancel')}</Button>
             <Button type="submit" busy={busy} disabled={!name.trim() || !parent.trim()}>
-              <FolderPlus size={16} aria-hidden="true" />{t('workspaceEntry.dialog.create')}
+              <FolderPlus size={16} aria-hidden="true" />{t(canStart && startRequested ? 'workspaceEntry.dialog.createAndStart' : 'workspaceEntry.dialog.create')}
             </Button>
           </footer>
         </form>

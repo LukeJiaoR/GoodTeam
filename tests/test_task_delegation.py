@@ -37,7 +37,7 @@ def test_delegated_contract_reaches_persisted_job_and_retains_source(tmp_path, m
         "source_messages": [{"message_id": "original", "content": "Compare the configured providers.",
                              "sequence": 1, "created_at": "2026-12-02T00:00:00Z", "attachments": []}],
     })
-    request = dict(project_key='DEMO', root=root, text='Check the configured provider.', message_id='request')
+    request = dict(project_key='DEMO', root=root, text='开始', message_id='request')
     session = service.send_message(**request)['session']
     proposal = session['queued_task_proposals'][0]
     task = LocalTaskStore(root, 'DEMO').get_task(proposal['project_task_id'])

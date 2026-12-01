@@ -56,7 +56,7 @@ def serialized_decision(method):
     return wrapped
 
 
-def update_request(store, message_id, *, capture_workspace_reference=False, **values):
+def update_request(store, message_id, *, capture_workspace_reference=False, workspace_start_operation="", **values):
     def mutate(session):
         requests = session.setdefault("assistant_requests", {})
         requests[message_id] = {**requests.get(message_id, {}), **values, "updated_at": datetime.now(UTC).isoformat()}
@@ -64,7 +64,8 @@ def update_request(store, message_id, *, capture_workspace_reference=False, **va
         if capture_workspace_reference:
             from goodteam_os.task_assistant_session import workspace_reference_for_request
 
-            reference = workspace_reference_for_request(session, text=record["text"], message_id=message_id)
+            reference = workspace_reference_for_request(session, text=record["text"], message_id=message_id,
+                                                        explicit_operation=workspace_start_operation)
             if reference:
                 record["workspace_reference"] = reference
         # A completion/failure racing with Stop cannot revive this attempt.
@@ -227,17 +228,17 @@ def response(service, project_key, root, *, intent="ambiguous", recover_requests
 
 
 def execute_message(service, *, project_key, root, text, message_id, expected_attempt=None,
-                    context_run_id="", attachments=None, background=False):
+                    context_run_id="", attachments=None, background=False, workspace_start_operation=""):
     # Exact question IDs make this an explicit reply, not inferred approval.
     # These existing control commands keep their own receipt/permission checks.
-    if isinstance(text, str) and text.strip().split(maxsplit=1)[:1] == ["/answer"]:
+    if not workspace_start_operation and isinstance(text, str) and text.strip().split(maxsplit=1)[:1] == ["/answer"]:
         from goodteam_os.project_human_feedback import handle_answer_message
 
         with _active_control_request(service, project_key, message_id):
             return handle_answer_message(service, project_key=project_key, root=root, text=text,
                 message_id=message_id, context_run_id=context_run_id, attachments=attachments,
                 expected_attempt=expected_attempt)
-    if isinstance(text, str) and text.strip().split(maxsplit=1)[:1] == ["/worker"]:
+    if not workspace_start_operation and isinstance(text, str) and text.strip().split(maxsplit=1)[:1] == ["/worker"]:
         from goodteam_os.manager_worker_control import handle_worker_command
 
         with _active_control_request(service, project_key, message_id):
@@ -262,10 +263,14 @@ def execute_message(service, *, project_key, root, text, message_id, expected_at
             raise ValueError("message_id is already used with different attachments")
         attempt = _next_attempt(previous, text, expected_attempt)
         if attempt is not None:
+            if workspace_start_operation and previous is None:
+                binding = store.read().get("workspace_binding") or {}
+                if binding.get("operation_id") != workspace_start_operation or binding.get("status") != "pending":
+                    raise ValueError("This workspace handoff has already started or is unavailable.")
             store.initialize_context(assess_project_mode(root))
             store.append_message(message_id, "user", text, attachments=files if files else None)
             update_request(store, message_id, text=text, attachments=attachment_ids,
-                           capture_workspace_reference=previous is None,
+                           capture_workspace_reference=previous is None, workspace_start_operation=workspace_start_operation,
                            attempt=attempt, status="running", phase="model", error=None,
                            started_at=datetime.now(UTC).isoformat(), stop_requested=False,
                            owner_pid=os.getpid(), owner_process_start=_process_start(os.getpid()),

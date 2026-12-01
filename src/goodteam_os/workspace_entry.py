@@ -208,7 +208,7 @@ class WorkspaceConversationStore:
         return self._mutate(mutate)
 
     def begin_entry(self, operation_id: str, *, parent: Path, name: str,
-                    source_message_ids: list[str], display_name: str) -> dict[str, object]:
+                    source_message_ids: list[str], display_name: str, start_message_id="") -> dict[str, object]:
         identifier = _message_id(operation_id, label="operation_id")
         parent_path = parent.resolve(strict=True)
         target_path = parent_path / name
@@ -219,7 +219,8 @@ class WorkspaceConversationStore:
             if current is not None:
                 if (current.get("parent") != str(parent_path) or current.get("name") != name
                         or current.get("source_message_ids") != list(source_message_ids)
-                        or current.get("display_name") != display_name):
+                        or current.get("display_name") != display_name
+                        or current.get("start_message_id", "") != start_message_id):
                     raise WorkspaceEntryError("entry_operation_conflict", "This entry operation was already used for another project.", status=409,
                                               recovery=["start_new_project_entry"])
                 return session
@@ -231,6 +232,7 @@ class WorkspaceConversationStore:
                 "target_path": str(target_path),
                 "display_name": display_name,
                 "source_message_ids": list(source_message_ids),
+                "start_message_id": start_message_id,
                 "created_at": _now(),
                 "updated_at": _now(),
             }
@@ -326,7 +328,7 @@ class WorkspaceProjectEntryService:
         return {"accepted": True, "message_id": identifier, "session": self.session()}
 
     def create_empty_project(self, *, operation_id: str, parent: str, name: str,
-                             source_message_ids: list[str], display_name: str = "",
+                             source_message_ids: list[str], display_name: str = "", start_message_id: str = "",
                              default_model_profile: str = "balanced", default_worker_mode: str = "codex") -> dict[str, object]:
         identifier = _message_id(operation_id, label="operation_id")
         raw_parent = str(parent or "").strip() or str(Path.home())
@@ -352,17 +354,23 @@ class WorkspaceProjectEntryService:
         session = self.store.ensure()
         with self.store.operation_lock("entry", session["session_id"]):
             return self._create_empty_project(identifier, parent_path, project_name, source_message_ids,
-                                              display_name, default_model_profile, default_worker_mode)
+                                              display_name, default_model_profile, default_worker_mode, start_message_id)
 
     def _create_empty_project(self, identifier, parent_path, project_name, source_message_ids,
-                              display_name, default_model_profile, default_worker_mode):
+                              display_name, default_model_profile, default_worker_mode, start_message_id):
         session = self.store.read()
         existing = (session.get("entry_operations") or {}).get(identifier)
         sources = _source_rows(session, source_message_ids, replay=bool(existing))
+        start_source = None
+        if start_message_id:
+            start_source = next((item for item in sources if item["message_id"] == start_message_id), None)
+            latest_user = next((item for item in reversed(source_window(session)) if item["actor"] == "user"), None)
+            if start_source is None or (not existing and start_source != latest_user):
+                raise WorkspaceEntryError("invalid_start_message", "Choose the current selected workspace request to start.")
         project_display_name = str(display_name or project_name).strip() or project_name
         self.store.begin_entry(identifier, parent=parent_path, name=project_name,
                                source_message_ids=[str(item["message_id"]) for item in sources],
-                               display_name=project_display_name)
+                               display_name=project_display_name, start_message_id=start_message_id)
         latest = self.store.read()["entry_operations"][identifier]
         target = Path(str(latest["target_path"]))
         try:
@@ -381,6 +389,9 @@ class WorkspaceProjectEntryService:
                     created = bool(imported.get("created"))
                     self._bind_sources(identifier, project["project_key"], target, sources, project_display_name)
                     self.store.update_entry(identifier, status="completed", project=project, error=None)
+                if start_source is not None and not latest.get("start_request_accepted"):
+                    self._start_project_request(project, identifier, start_source)
+                    self.store.update_entry(identifier, start_request_accepted=True)
         except ProjectImportError as exc:
             raise WorkspaceEntryError(exc.code, str(exc), details={**exc.details, "operation_id": identifier,
                                       "path": str(target)}, recovery=["retry_project_entry", "return_to_workspace"]) from exc
@@ -396,6 +407,28 @@ class WorkspaceProjectEntryService:
             "source_message_ids": [str(item["message_id"]) for item in sources],
             "home_url": f"/projects/{key}/work", "session": self.session(),
         }
+
+    def _start_project_request(self, project, operation_id, source):
+        from goodteam_os.assistant_requests import execute_message
+        from goodteam_os.task_assistant import TaskAssistantService
+
+        key, root = project["project_key"], Path(project["root"])
+        project_store = TaskAssistantSessionStore(self.workspace, key)
+        binding = project_store.read().get("workspace_binding") or {}
+        message_id = "workspace-start:" + hashlib.sha256(
+            f"{self.store.read()['session_id']}:{operation_id}".encode()
+        ).hexdigest()
+        if binding.get("operation_id") != operation_id and message_id not in project_store.read().get("assistant_requests", {}):
+            raise WorkspaceEntryError("workspace_binding_changed", "This workspace entry is no longer current in the project.")
+        files = binding.get("source_messages", [])
+        attachments = next((item["attachments"] for item in files if item["message_id"] == source["message_id"]), [])
+        previous = project_store.read().get("assistant_requests", {}).get(message_id)
+        execute_message(
+            TaskAssistantService(self.workspace, project_config=Path(project["config_path"])),
+            project_key=key, root=root, text=source["content"], message_id=message_id,
+            attachments=previous["attachments"] if previous else [item["id"] for item in attachments],
+            workspace_start_operation=operation_id, background=True,
+        )
 
     @contextmanager
     def _claimed_directory(self, parent, name, identifier, receipt):
@@ -465,9 +498,12 @@ class WorkspaceProjectEntryService:
             source_messages.append({"message_id": source_id, "content": source["content"],
                 "sequence": source["sequence"], "created_at": source["created_at"], "attachments": files})
 
-        store.initialize_context({"mode": mode, "confidence": "high", "evidence": ["workspace_entry"]})
-        store.bind_workspace_sources({
-            "scope": "workspace", "status": "pending", "workspace_session_id": session_id,
-            "operation_id": operation_id, "source_message_ids": [item["message_id"] for item in source_messages],
-            "source_messages": source_messages, "display_name": display_name, "bound_at": _now(),
-        })
+        from goodteam_os.assistant_requests import conversation_lock
+
+        with conversation_lock(store, blocking=True):
+            store.initialize_context({"mode": mode, "confidence": "high", "evidence": ["workspace_entry"]})
+            store.bind_workspace_sources({
+                "scope": "workspace", "status": "pending", "workspace_session_id": session_id,
+                "operation_id": operation_id, "source_message_ids": [item["message_id"] for item in source_messages],
+                "source_messages": source_messages, "display_name": display_name, "bound_at": _now(),
+            })

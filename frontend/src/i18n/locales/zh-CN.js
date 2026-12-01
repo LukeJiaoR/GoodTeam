@@ -246,6 +246,8 @@ export const zhCN = {
   "workspaceEntry.dialog.browse": "浏览",
   "workspaceEntry.dialog.close": "关闭",
   "workspaceEntry.dialog.cancel": "取消",
+  "workspaceEntry.dialog.startRequest": "建项后开始处理选中的最后一条需求",
+  "workspaceEntry.dialog.createAndStart": "创建并开始",
   "workspaceEntry.dialog.create": "创建并打开",
   "product.studio.localFirst": "本地工作空间",
   "product.studio.settingsDescription": "让工作空间更适合你的习惯。",

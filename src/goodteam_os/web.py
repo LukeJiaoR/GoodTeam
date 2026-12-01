@@ -2174,6 +2174,7 @@ def handle_project_api_post(
                 parent=str(request.get("parent", "")),
                 name=str(request.get("name", "")),
                 display_name=str(request.get("display_name", "")),
+                start_message_id=str(request.get("start_message_id") or ""),
                 source_message_ids=[str(item) for item in request.get("source_message_ids", [])]
                 if isinstance(request.get("source_message_ids", []), list) else [],
                 default_model_profile=defaults["model_profile"],
@@ -3970,7 +3971,7 @@ def serve(
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
-                if urlparse(self.path).path in _PERSONAL_SKILL_PATHS:
+                if urlparse(self.path).path in _PERSONAL_SKILL_PATHS or _local_workspace_path(urlparse(self.path).path):
                     self.send_header("Cache-Control", "no-store")
                 _send_cors_headers(self, host=host, port=port)
                 self.end_headers()

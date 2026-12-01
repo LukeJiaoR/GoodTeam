@@ -28,12 +28,15 @@ _NO_TEAM_CONFIRMATION = object()
 _WORKSPACE_START_COMMANDS = {"开始", "开始吧", "先做第一步", "start", "begin", "go ahead", "let's start", "lets start"}
 
 
-def workspace_reference_for_request(session, *, text, message_id):
+def workspace_reference_for_request(session, *, text, message_id, explicit_operation=""):
     binding = session.get("workspace_binding")
-    if not binding:
+    if explicit_operation and (not binding or binding.get("operation_id") != explicit_operation):
+        raise ValueError("This workspace handoff is no longer current in the project.")
+    if not binding or binding.get("status") != "pending":
         return None
-    if binding.get("status") == "pending" and text.strip().lower().rstrip("。.!！") in _WORKSPACE_START_COMMANDS:
-        binding.update(status="started", handoff_message_id=message_id, started_at=_now())
+    if not explicit_operation and text.strip().lower().rstrip("。.!！") not in _WORKSPACE_START_COMMANDS:
+        return None
+    binding.update(status="started", handoff_message_id=message_id, started_at=_now())
     return {"workspace_session_id": binding["workspace_session_id"], "operation_id": binding["operation_id"],
             "messages": [{"message_id": item["message_id"], "content": item["content"]}
                          for item in binding.get("source_messages", [])]}

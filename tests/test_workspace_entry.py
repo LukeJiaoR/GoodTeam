@@ -1,4 +1,5 @@
 import base64
+import threading
 
 from pathlib import Path
 
@@ -152,3 +153,47 @@ def test_resume_directory_receipt_after_registration_interruption(tmp_path, monk
     target.mkdir()
     with pytest.raises(WorkspaceEntryError, match="saved directory changed"):
         service.create_empty_project(**request)
+
+
+def test_create_and_start_uses_one_explicit_current_message_and_original_project_request(tmp_path, monkeypatch, offline_bot):
+    from goodteam_os import assistant_requests
+
+    workspace = tmp_path / "operator"
+    parent = tmp_path / "projects"
+    parent.mkdir()
+    bot = WorkspaceProjectEntryService(workspace)
+    bot.send_message(message_id="scope", text="第一版只记入库")
+    original = "新建库存项目并实现入库"
+    bot.send_message(message_id="implement", text=original)
+    executions = []
+    observed = threading.Event()
+
+    def capture(*args, **kwargs):
+        executions.append(kwargs)
+        observed.set()
+
+    monkeypatch.setattr(assistant_requests, "_execute_accepted", capture)
+
+    request = {"operation_id": "project-and-start", "parent": str(parent), "name": "stockroom",
+               "source_message_ids": ["scope", "implement"], "default_worker_mode": "fake"}
+    with pytest.raises(WorkspaceEntryError, match="current selected"):
+        bot.create_empty_project(**request, start_message_id="scope")
+    assert not (parent / "stockroom").exists()
+
+    result = bot.create_empty_project(**request, start_message_id="implement")
+    assert result["operation"]["start_request_accepted"] is True
+    assert observed.wait(5)
+    assert len(executions) == 1
+    assert bot.create_empty_project(**request, start_message_id="implement")["project"] == result["project"]
+    key = result["project"]["project_key"]
+    state = TaskAssistantSessionStore(workspace, key).read()
+    [(message_id, accepted)] = state["assistant_requests"].items()
+    assert accepted["text"] == original
+    assert [item["message_id"] for item in accepted["workspace_reference"]["messages"]] == ["scope", "implement"]
+    assert state["workspace_binding"]["handoff_message_id"] == message_id
+    assert native_intake_sources(state, [message_id]) == [{"message_id": message_id, "content": original}]
+    later = TaskAssistantSessionStore(workspace, key)
+    later.append_message("unrelated", "user", "Arrange a separate maintenance task.")
+    update_request(later, "unrelated", text="Arrange a separate maintenance task.", attempt=1,
+                   status="running", capture_workspace_reference=True)
+    assert "workspace_reference" not in later.read()["assistant_requests"]["unrelated"]

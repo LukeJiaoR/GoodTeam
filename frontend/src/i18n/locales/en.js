@@ -246,6 +246,8 @@ export const en = {
   "workspaceEntry.dialog.browse": "Browse",
   "workspaceEntry.dialog.close": "Close",
   "workspaceEntry.dialog.cancel": "Cancel",
+  "workspaceEntry.dialog.startRequest": "Start work on the latest selected message after creating the project",
+  "workspaceEntry.dialog.createAndStart": "Create and start",
   "workspaceEntry.dialog.create": "Create and open",
   "product.studio.localFirst": "Local workspace",
   "product.studio.settingsDescription": "Make this workspace feel like yours.",
