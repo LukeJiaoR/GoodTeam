@@ -1,5 +1,5 @@
 """[INPUT]: 模拟原生 CLI、临时 Git 项目和无 Git 的目录。
-[OUTPUT]: 验证原生工具到任务队列和 Worker 结果的链路。
+[OUTPUT]: 验证 Manager 按需读取 Skill，从隔离 Worker 结果选择下一项工作。
 [POS]: 保留 Codex app-server 与 CodeBuddy ACP 的集成验证。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -101,11 +101,14 @@ for line in sys.stdin:
         elif pending == "goodteam_project":
             assert set(value) == {"team"}
             assert any(row["role"] == "research" and row["capability"] == "ready" for row in value["team"]["roles"])
+            tool("goodteam_skill_resource", {"skill_id": methods["file-search"]["skill_id"], "path": "SKILL.md"})
+        elif pending == "goodteam_skill_resource" and counter == 1:
+            assert value["version_id"] == methods["file-search"]["version_id"] and "rg --files" in value["text"]
             tool("goodteam_delegate", {
                 "operation_id": "research-assignment", "role": "research", "execution_policy": "read_only",
                 "write_domains": [], "acceptance_criteria": ["Identify the greeting and remaining uncertainty."],
                 "delegation": {"purpose": "Explain the product purpose from retained evidence.",
-                    "context": "README evidence; unresolved audience question.",
+                    "context": "README evidence; unresolved audience question. Locate supporting files. Method " + value["version_id"],
                     "scope": "Read repository only; do not implement."}})
         elif pending == "goodteam_workers":
             assert len(value["workers"]) == 1, value
@@ -125,11 +128,18 @@ for line in sys.stdin:
             assert "Observed greeting in README" in value["worker_results"][0]["summary"]
             assert value["review"]["review_status"] == "missing" and not value["accepted"]
             assert profile["entries"][0]["last_comparison"]["reading"] == "supports"
+            summary = value["worker_results"][0]["summary"]
+            audience_source = next(line.removeprefix("Audience source: ") for line in summary.splitlines()
+                                   if line.startswith("Audience source: "))
+            tool("goodteam_skill_resource", {"skill_id": methods["markitdown"]["skill_id"], "path": "SKILL.md"})
+        elif pending == "goodteam_skill_resource":
+            assert value["version_id"] == methods["markitdown"]["version_id"] and "convert_local" in value["text"]
             tool("goodteam_delegate", {
                 "operation_id": "audience-follow-up", "role": "research", "execution_policy": "read_only",
                 "write_domains": [], "acceptance_criteria": ["Find clues about the intended audience."],
                 "delegation": {"purpose": "Resolve the audience question left open by the first report.",
-                    "context": "README contains a greeting but omits the audience.", "scope": "Inspect local docs."}})
+                    "context": "Read the audience section in " + audience_source + ". Use the available local document reader. Method " + value["version_id"],
+                    "scope": "Inspect local docs."}})
         else:
             raise AssertionError(pending)
         continue
@@ -138,6 +148,9 @@ for line in sys.stdin:
     if method == "initialize":
         result = {}
     elif method in {"thread/start", "thread/resume"}:
+        packet = next(json.loads(line) for line in params["developerInstructions"].splitlines()
+                      if line.startswith("{") and '"method_catalog"' in line)
+        methods = {item["name"]: item for item in packet["method_catalog"] if item["activation"] == "on_demand"}
         if method == "thread/start":
             names = {item["name"] for item in params["dynamicTools"]}
             assert "goodteam_delegate" in names and "goodteam_advance_authorized_work" not in names
@@ -363,12 +376,19 @@ def assignment_git(monkeypatch):
 
 
 def test_manager_dispatches_and_picks_follow_up_from_isolated_worker_result(tmp_path, monkeypatch, manager_protocol, assignment_git):
+    from docx import Document
+
     from goodteam_os.personal_skill_host import settings
     settings(tmp_path, {"action": "toggle", "enabled": True, "expected_revision": 0})
     source = tmp_path / 'source'
     source.mkdir()
     (source / 'README.md').write_text('Hello from the project. The intended audience is not specified.\n')
     (source / '.env').write_text('GOODTEAM_FIXTURE_SECRET=local-only\n')
+    (source / 'materials').mkdir()
+    brief = Document()
+    brief.add_heading('Audience', level=1)
+    brief.add_paragraph('First-time maintainers')
+    brief.save(source / 'materials' / 'audience.docx')
     monkeypatch.setattr('goodteam_os.workers.default_embedder', lambda: None)
     config = tmp_path / 'projects/demo.local.yaml'
     config.parent.mkdir()
@@ -387,13 +407,19 @@ if '--version' in sys.argv:
 prompt = sys.stdin.read()
 assert 'RESEARCH_ROLE_RUNTIME' in prompt
 if 'Find clues about the intended audience.' in prompt:
+    from docx import Document
     assert 'Resolve the audience question left open by the first report.' in prompt
+    assert 'materials/audience.docx' in prompt and 'Method version-' in prompt
+    report = 'materials/audience.docx, Audience: ' + Document('materials/audience.docx').paragraphs[1].text
 else:
     assert '这个项目是干嘛的' in prompt
     assert 'Explain the product purpose from retained evidence.' in prompt
     assert 'README evidence; unresolved audience question.' in prompt
     assert 'Read repository only; do not implement.' in prompt
     assert 'Identify the greeting and remaining uncertainty.' in prompt
+    assert 'Locate supporting files. Method version-' in prompt
+    source_file, = Path('materials').glob('*.docx')
+    report = 'Observed greeting in README. Remaining: independent review.\\nAudience source: ' + source_file.as_posix()
 assert sys.argv[sys.argv.index('--model') + 1] == 'research-role-fixture'
 assert Path('README.md').read_text() == 'Hello from the project. The intended audience is not specified.\\n'
 assert 'sandbox_mode="read-only"' in sys.argv
@@ -408,7 +434,7 @@ deadline = time.monotonic() + 15
 while not Path(os.environ['ASSIGNMENT_RELEASE']).exists():
     assert time.monotonic() < deadline, 'Worker was not released by the test'
     time.sleep(0.02)
-Path(sys.argv[sys.argv.index('--output-last-message') + 1]).write_text('Observed greeting in README. Remaining: independent review.\\n')
+Path(sys.argv[sys.argv.index('--output-last-message') + 1]).write_text(report + '\\n')
 print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cached_input_tokens': 0, 'output_tokens': 5}}), flush=True)
 ''')
     binary.chmod(0o755)
@@ -492,7 +518,9 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cache
     assert any('已派发后续研究任务' in item.get('content', '') for item in checked['timeline'])
     first, follow_up = checked['queued_task_proposals']
     assert first['run_id'] != follow_up['run_id'] and follow_up['confirmed']
-    _wait_for_batch(store, follow_up['run_id'])
+    final = _wait_for_batch(store, follow_up['run_id'])
+    assert any('materials/audience.docx, Audience: First-time maintainers' in item['content']
+               for item in final['timeline'] if item['message_id'].startswith('batch-result:'))
     requests = [json.loads(line) for line in manager_protocol.read_text().splitlines()]
     assert [item['method'] for item in requests if item.get('method') in {'thread/start', 'thread/resume'}] == [
         'thread/start', 'thread/resume', 'thread/resume']

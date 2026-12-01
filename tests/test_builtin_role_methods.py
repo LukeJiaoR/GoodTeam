@@ -1,4 +1,4 @@
-"""Actual first-party content through existing snapshots/Pi input; no model call."""
+"""Bundled required and optional methods through existing snapshots and Pi input."""
 import json
 import pytest
 from goodteam_os.skills.role_packages import publish_role_methods, role_method_package
@@ -21,12 +21,16 @@ def test_every_team_subject_has_a_publishable_baseline(tmp_path):
     subjects = team.read()["skill_bindings"]
     library = SkillLibraryService(tmp_path / "operator")
     defaults = publish_role_methods(library.store, subjects)
+    manager_options = set()
     for subject in subjects:
-        assert defaults[subject]
+        assert any(item["activation"] == "required" for item in defaults[subject])
         for item in defaults[subject]:
-            assert item["activation"] == "required"
+            assert item["activation"] in {"required", "on_demand"}
             version = library.store.get_version(item["skill_id"], item["version_id"])
             assert version.package_digest == item["package_digest"]
+            if subject == "manager:orchestrator" and item["activation"] == "on_demand":
+                manager_options.add(version.metadata["name"])
+    assert {"file-search", "markitdown", "documentation-writer", "verification-before-completion"} <= manager_options
 
 
 def test_role_packages_load_shared_versions_and_separate_invocation_context(tmp_path, monkeypatch):
@@ -57,6 +61,11 @@ def test_role_packages_load_shared_versions_and_separate_invocation_context(tmp_
     research,planner=methods
     payload=json.loads(research.prompt())
     assert len(payload['required_methods'])==2
+    document_method = next(item for item in payload['method_catalog'] if item['name'] == 'markitdown')
+    assert document_method['activation'] == 'on_demand'
+    assert document_method['skill_id'] not in {item['skill_id'] for item in payload['required_methods']}
+    assert research.provider.read_resource(research.ref, skill_id=document_method['skill_id'],
+        relative='SKILL.md', call_id='read-document-method') == role_method_package('markitdown')[0].resource('SKILL.md')
     assert 'not the entire private project Context' in research.prompt()
     assert 'PRIVATE' in research.prompt() and 'planner PRIVATE' not in research.prompt()
     assert 'planning-handoff' in planner.prompt() and 'research PRIVATE' not in planner.prompt()
