@@ -21,6 +21,7 @@ from uuid import uuid4
 from goodteam_os import state_documents, workspace_bot
 from goodteam_os._project_files import descriptor_identity, entry_identity, open_directory_at
 from goodteam_os.conversation_attachments import read_attachment, resolve_attachments, upload_attachment
+from goodteam_os.project_clone import clone_parameters, clone_status, start_clone, verified_clone_root
 from goodteam_os.project_import import ProjectImportError, import_project
 from goodteam_os.project_runtime import normalize_project_key
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
@@ -29,6 +30,10 @@ from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 SCHEMA_VERSION = "workspace_conversation.v1"
 _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
+EMPTY = "create_empty_project"
+GIT = "clone_git_project"
+LOCAL = "import_local_project"
+OPEN = "open_registered_project"
 
 
 class WorkspaceEntryError(ValueError):
@@ -81,7 +86,9 @@ def source_window(session):
 
 
 def _source_rows(session: dict[str, object], source_message_ids: list[str], *, replay=False) -> list[dict[str, object]]:
-    wanted = [str(item) for item in source_message_ids]
+    if not isinstance(source_message_ids, list) or not all(isinstance(item, str) for item in source_message_ids):
+        raise WorkspaceEntryError("invalid_source_messages", "Select original workspace messages by ID.", status=400)
+    wanted = source_message_ids
     if len(set(wanted)) != len(wanted):
         raise WorkspaceEntryError("invalid_source_messages", "Selected workspace messages must be distinct.", status=409)
     by_id = {
@@ -208,7 +215,8 @@ class WorkspaceConversationStore:
         return self._mutate(mutate)
 
     def begin_entry(self, operation_id: str, *, parent: Path, name: str,
-                    source_message_ids: list[str], display_name: str, start_message_id="") -> dict[str, object]:
+                    source_message_ids: list[str], display_name: str, start_message_id="",
+                    kind=EMPTY, parameters=None, root_identity=None) -> dict[str, object]:
         identifier = _message_id(operation_id, label="operation_id")
         parent_path = parent.resolve(strict=True)
         target_path = parent_path / name
@@ -220,13 +228,18 @@ class WorkspaceConversationStore:
                 if (current.get("parent") != str(parent_path) or current.get("name") != name
                         or current.get("source_message_ids") != list(source_message_ids)
                         or current.get("display_name") != display_name
-                        or current.get("start_message_id", "") != start_message_id):
+                        or current.get("start_message_id", "") != start_message_id
+                        or current.get("kind", EMPTY) != kind or current.get("parameters") != parameters
+                        or current.get("root_identity") != root_identity):
                     raise WorkspaceEntryError("entry_operation_conflict", "This entry operation was already used for another project.", status=409,
                                               recovery=["start_new_project_entry"])
                 return session
             operations[identifier] = {
                 "operation_id": identifier,
                 "status": "creating",
+                "kind": kind,
+                "parameters": parameters,
+                "root_identity": root_identity,
                 "parent": str(parent_path),
                 "name": name,
                 "target_path": str(target_path),
@@ -236,6 +249,7 @@ class WorkspaceConversationStore:
                 "created_at": _now(),
                 "updated_at": _now(),
             }
+            session["latest_entry_id"] = identifier
             return session
 
         return self._mutate(mutate)
@@ -251,7 +265,8 @@ class WorkspaceConversationStore:
             was_complete = operation.get("status") == "completed"
             operation.update(values, updated_at=_now())
             if not was_complete and values.get("status") == "completed" and values.get("project"):
-                session["active_project"] = dict(values["project"])
+                if session.get("latest_entry_id", identifier) == identifier:
+                    session["active_project"] = dict(values["project"])
                 selected = set(operation.get("source_message_ids", []))
                 sequences = [item["sequence"] for item in session["timeline"]
                              if item["message_id"] in selected or item["message_id"].removeprefix("reply:") in selected]
@@ -263,7 +278,7 @@ class WorkspaceConversationStore:
 
 
 class WorkspaceProjectEntryService:
-    """First vertical slice from workspace chat to an empty registered project."""
+    """Bind the workspace discussion to a selected project."""
 
     def __init__(self, workspace: Path):
         self.workspace = Path(workspace)
@@ -273,7 +288,7 @@ class WorkspaceProjectEntryService:
         session = self.store.ensure()
         return {**session, "runtime": workspace_bot.runtime_view(),
                 "default_parent": str(Path.home().resolve()),
-                "available_actions": ["create_empty_project", "open_projects"],
+                "available_actions": [EMPTY, GIT, LOCAL, OPEN],
                 "available_source_message_ids": [item["message_id"] for item in source_window(session)
                                                  if item["actor"] == "user"]}
 
@@ -317,11 +332,18 @@ class WorkspaceProjectEntryService:
                                           recovery=["retry_workspace_message", "open_agent_settings"]) from exc
             reply = _text(response["text"], label="Workspace reply")
             action = None
-            if response["project_name"].strip():
-                # The model can suggest opening the form. All paths, message IDs,
-                # confirmations and operations are selected and checked by the host.
-                action = {"kind": "create_empty_project", "display_name": response["project_name"].strip()[:120],
+            kind = response.get("entry_kind") or (EMPTY if response["project_name"].strip() else "")
+            if kind in (EMPTY, GIT, LOCAL, OPEN):
+                # This chooses a form. The host still validates the user's explicit project and source selection.
+                action = {"kind": kind, "display_name": response["project_name"].strip()[:120],
                           "source_message_ids": [item["message_id"] for item in history if item["actor"] == "user"]}
+                source = response.get("source")
+                if isinstance(source, str) and 0 < len(source) <= 2048 and all(char.isprintable() for char in source):
+                    if any(source in item["content"] for item in history if item["actor"] == "user"):
+                        if kind == GIT and "@" not in source and "?" not in source and "#" not in source:
+                            action["source"] = source
+                        if kind == LOCAL and Path(source).is_absolute():
+                            action["root"] = source
             self.store.save_reply(identifier, reply, {"entry_action": action, "native_turn": {
                 "thread_id": response["thread_id"], "turn_id": response["turn_id"],
             }})
@@ -407,6 +429,161 @@ class WorkspaceProjectEntryService:
             "source_message_ids": [str(item["message_id"]) for item in sources],
             "home_url": f"/projects/{key}/work", "session": self.session(),
         }
+
+    def _entry(self, identifier):
+        return self.store.read().get("entry_operations", {}).get(identifier)
+
+    def _begin_import(self, identifier, kind, target, parameters, source_message_ids, display_name, root_identity=None):
+        sources = _source_rows(self.store.read(), source_message_ids, replay=self._entry(identifier) is not None)
+        session = self.store.begin_entry(
+            identifier, parent=target.parent, name=target.name, kind=kind, parameters=parameters,
+            source_message_ids=[row["message_id"] for row in sources], display_name=display_name,
+            root_identity=root_identity,
+        )
+        return session["entry_operations"][identifier]
+
+    def _import_result(self, operation, *, project=None, created=False, clone=None):
+        result = {"accepted": True, "created": created, "operation": operation, "session": self.session(),
+                  "source_message_ids": operation["source_message_ids"]}
+        if project is not None:
+            result.update(project=project, home_url=f"/projects/{project['project_key']}/work")
+        if clone is not None:
+            result["clone"] = clone
+        return result
+
+    @staticmethod
+    def _existing_directory(value):
+        path = Path(str(value)).expanduser()
+        if not path.is_absolute():
+            raise WorkspaceEntryError("invalid_project_root", "Choose an absolute directory.", status=400)
+        try:
+            target = path.resolve(strict=True)
+            if not target.is_dir():
+                raise NotADirectoryError
+            return target
+        except (OSError, RuntimeError) as exc:
+            raise WorkspaceEntryError("project_root_unavailable", "The selected project directory is unavailable.",
+                                      status=409, recovery=["choose_another_directory"]) from exc
+
+    def _finish_import(self, operation, root, *, project=None, expected_identity, clone=None, **defaults):
+        identifier = operation["operation_id"]
+        if operation.get("status") == "completed":
+            return self._import_result(operation, project=operation["project"], clone=operation.get("clone"))
+        sources = _source_rows(self.store.read(), operation["source_message_ids"])
+        try:
+            with self._pinned_import_root(root, expected_identity):
+                created = False
+                if project is None:
+                    result = import_project(
+                        self.workspace, str(root), display_name=operation["display_name"],
+                        requested_key=operation["display_name"], expected_root_identity=expected_identity, **defaults,
+                    )
+                    project, created = result["project"], result["created"]
+                self._bind_sources(identifier, project["project_key"], root, sources,
+                                   operation["display_name"], mode="existing_project")
+        except ProjectImportError as exc:
+            raise WorkspaceEntryError(exc.code, str(exc), details=exc.details, recovery=["retry_project_entry"]) from exc
+        self.store.update_entry(identifier, status="completed", project=project, clone=clone, error=None)
+        return self._import_result(self._entry(identifier), project=project, created=created, clone=clone)
+
+    @staticmethod
+    @contextmanager
+    def _pinned_import_root(root, identity):
+        try:
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError as exc:
+            raise WorkspaceEntryError("project_root_unavailable", "The project directory is unavailable.") from exc
+        try:
+            info = root.stat(follow_symlinks=False)
+            if descriptor_identity(fd) != identity or (info.st_dev, info.st_ino) != identity:
+                raise WorkspaceEntryError("project_root_changed", "The selected project directory changed.")
+            yield
+        finally:
+            os.close(fd)
+
+    def import_local_project(self, *, operation_id, root, source_message_ids, display_name="", **defaults):
+        identifier = _message_id(operation_id, label="operation_id")
+        target = self._existing_directory(root)
+        metadata = target.stat(follow_symlinks=False)
+        identity = (metadata.st_dev, metadata.st_ino)
+        session = self.store.ensure()
+        with self.store.operation_lock("entry", session["session_id"]):
+            operation = self._begin_import(
+                identifier, LOCAL, target, {"root": str(target)}, source_message_ids,
+                display_name.strip() or target.name, list(identity),
+            )
+            return self._finish_import(operation, target, expected_identity=identity, **defaults)
+
+    def open_registered_project(self, *, operation_id, project_key, source_message_ids, resolve_project):
+        identifier = _message_id(operation_id, label="operation_id")
+        session = self.store.ensure()
+        with self.store.operation_lock("entry", session["session_id"]):
+            project = resolve_project(project_key)
+            target = self._existing_directory(project["root"])
+            metadata = target.stat(follow_symlinks=False)
+            identity = (metadata.st_dev, metadata.st_ino)
+            operation = self._begin_import(
+                identifier, OPEN, target, {"project_key": project["project_key"], "config_path": project["config_path"]},
+                source_message_ids, project["name"], list(identity),
+            )
+            return self._finish_import(operation, target, project=project, expected_identity=identity)
+
+    def clone_git_project(self, *, operation_id, source, destination, branch, source_message_ids, display_name=""):
+        identifier = _message_id(operation_id, label="operation_id")
+        session = self.store.ensure()
+        with self.store.operation_lock("entry", session["session_id"]):
+            try:
+                parameters = clone_parameters(self.workspace, source, destination, branch)
+                target = Path(parameters["root"])
+                operation = self._begin_import(
+                    identifier, GIT, target, parameters, source_message_ids, display_name.strip() or target.name,
+                )
+                if operation.get("status") == "completed":
+                    return self._import_result(operation, project=operation["project"], clone=operation["clone"])
+                clone = start_clone(self.workspace, identifier, source, destination, branch)
+            except ProjectImportError as exc:
+                raise WorkspaceEntryError(exc.code, str(exc), details=exc.details) from exc
+            return self._import_result(operation, clone=clone)
+
+    def git_entry(self, operation_id, *, action="status", **defaults):
+        identifier = _message_id(operation_id, label="operation_id")
+        session = self.store.ensure()
+        if action == "status":
+            return self._git_entry(identifier, action)
+        with self.store.operation_lock("entry", session["session_id"]):
+            return self._git_entry(identifier, action, **defaults)
+
+    def _git_entry(self, identifier, action, **defaults):
+        operation = self._entry(identifier)
+        if not operation or operation.get("kind") != GIT:
+            raise WorkspaceEntryError("entry_operation_missing", "The Git project entry is unavailable.", status=404)
+        if operation["status"] == "completed":
+            return self._import_result(operation, project=operation["project"], clone=operation["clone"])
+        try:
+            if action == "retry":
+                params = operation["parameters"]
+                try:
+                    clone_status(self.workspace, identifier)
+                except ProjectImportError as exc:
+                    if exc.code != "clone_not_found":
+                        raise
+                clone = start_clone(self.workspace, identifier, params["source"], params["root"],
+                                    params["requested_branch"], retry=True)
+            else:
+                clone = clone_status(self.workspace, identifier, cancel=action == "cancel", persist=action != "status")
+            if action == "complete":
+                root = verified_clone_root(self.workspace, identifier, receipt=clone)
+                identity = clone["root_identity"]
+                return self._finish_import(
+                    operation, root, expected_identity=(identity["device"], identity["inode"]), clone=clone, **defaults,
+                )
+        except ProjectImportError as exc:
+            if action == "status" and exc.code == "clone_not_found":
+                # The service can stop between saving consent and starting the transfer.
+                return self._import_result(operation, clone={"request_id": identifier, "status": "interrupted",
+                                            "error": "clone_interrupted", **operation["parameters"]})
+            raise WorkspaceEntryError(exc.code, str(exc), details=exc.details, recovery=["retry_project_entry"]) from exc
+        return self._import_result(operation, clone=clone)
 
     def _start_project_request(self, project, operation_id, source):
         from goodteam_os.assistant_requests import execute_message

@@ -175,7 +175,8 @@
 }
 
 .workspace-entry-composer textarea,
-.workspace-entry-field input {
+.workspace-entry-field input,
+.workspace-entry-field select {
   width: 100%;
   box-sizing: border-box;
   min-height: 48px;
@@ -191,6 +192,7 @@
 
 .workspace-entry-composer textarea:focus-visible,
 .workspace-entry-field input:focus-visible,
+.workspace-entry-field select:focus-visible,
 .workspace-entry-dialog__close:focus-visible,
 .workspace-entry-projects-link:focus-visible,
 .workspace-entry-settings-link:focus-visible {
@@ -270,6 +272,8 @@
 
 .workspace-entry-shortcut {
   display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
   justify-content: flex-start;
 }
 

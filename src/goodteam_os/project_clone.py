@@ -127,7 +127,7 @@ def _record_dir(workspace, request_id):
     return Path(workspace).resolve() / "state" / "project-clones" / hashlib.sha256(request_id.encode()).hexdigest()
 
 
-def clone_status(workspace: Path, request_id: str, *, cancel: bool = False) -> dict:
+def clone_status(workspace: Path, request_id: str, *, cancel: bool = False, persist: bool = True) -> dict:
     record = _record_dir(workspace, request_id)
     if not record.is_dir():
         raise _error("clone_not_found", "This clone request was not found.")
@@ -154,19 +154,25 @@ def clone_status(workspace: Path, request_id: str, *, cancel: bool = False) -> d
                 receipt["stop_requested"] = True
             else:
                 return receipt
-            _save(fd, receipt)
+            if persist:
+                _save(fd, receipt)
         return receipt
 
 
-def start_clone(workspace: Path, request_id: str, source: str, root: str, branch: str = "", *, retry=False) -> dict:
-    """Replaying the same immutable input observes the original execution."""
+def clone_parameters(workspace: Path, source: str, root: str, branch: str = "") -> dict:
     source = _source(source)
     target = _target(workspace, root)
     if not _text(branch, 240) or branch.startswith("-"):
         raise _error("invalid_clone_branch", "The requested branch is invalid.")
     if source.startswith("/") and target.is_relative_to(source):
         raise _error("invalid_clone_root", "Choose a destination outside the source repository.")
-    binding = {"source": source, "root": str(target), "requested_branch": branch}
+    return {"source": source, "root": str(target), "requested_branch": branch}
+
+
+def start_clone(workspace: Path, request_id: str, source: str, root: str, branch: str = "", *, retry=False) -> dict:
+    """Replaying the same immutable input observes the original execution."""
+    binding = clone_parameters(workspace, source, root, branch)
+    target = Path(binding["root"])
     record = _record_dir(workspace, request_id)
     with directory(record, create=True) as fd, exclusive_file_lock(fd, "receipt.lock"):
         receipt = _load(fd)
@@ -260,9 +266,10 @@ def _checkout_result(receipt):
     return {"status": "cloned", "revision": git["head_sha"], "branch": git["branch"], "error": None}
 
 
-def verified_clone_root(workspace: Path, request_id: str) -> Path:
+def verified_clone_root(workspace: Path, request_id: str, *, receipt: dict | None = None) -> Path:
     """Resolve only the host's completed receipt at project binding time."""
-    receipt = clone_status(workspace, request_id)
+    if receipt is None:
+        receipt = clone_status(workspace, request_id)
     if receipt["status"] != "cloned":
         raise _error("clone_not_ready", "Wait for the verified checkout before registering the project.")
     observed = _checkout_result(receipt)
