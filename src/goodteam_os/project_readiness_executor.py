@@ -1079,43 +1079,32 @@ class ProjectReadinessExecutor:
         step_id: str,
         values: dict[str, object],
     ) -> None:
+        def invalid(message: str, *recovery: str) -> ReadinessExecutionError:
+            return ReadinessExecutionError(
+                "readiness_input_invalid", message,
+                details={"step_id": step_id}, recovery=list(recovery),
+            )
+
         if step_id == "new_project_init":
-            if self._valid_new_inputs(values):
-                return
-            raise ReadinessExecutionError(
-                "readiness_input_invalid",
-                "Project goal and brief are required.",
-                details={"step_id": step_id},
-                recovery=["complete_required_fields"],
-            )
+            if not self._valid_new_inputs(values):
+                raise invalid("Project goal and brief are required.", "complete_required_fields")
+            return
         if step_id == "constraints_confirmation":
-            if values.get("confirmed") is True:
-                return
-            raise ReadinessExecutionError(
-                "readiness_input_invalid",
-                "Constraint confirmation is required.",
-                details={"step_id": step_id},
-                recovery=["confirm_constraints"],
-            )
+            if values.get("confirmed") is not True:
+                raise invalid("Constraint confirmation is required.", "confirm_constraints")
+            return
         if step_id == "worker_preflight":
-            if values.get("confirmed") is True:
-                return
-            raise ReadinessExecutionError(
-                "readiness_input_invalid",
-                "Worker preflight uncertainty must be explicitly acknowledged.",
-                details={"step_id": step_id},
-                recovery=["confirm_worker_preflight"],
-            )
+            if values.get("confirmed") is not True:
+                raise invalid(
+                    "Worker preflight uncertainty must be explicitly acknowledged.",
+                    "confirm_worker_preflight",
+                )
+            return
         if step_id != "command_verification":
             return
         submitted = values.get("confirmed_command_ids")
         if not isinstance(submitted, list) or any(not isinstance(value, str) for value in submitted):
-            raise ReadinessExecutionError(
-                "readiness_input_invalid",
-                "Confirmed command IDs must be a list of discovered command IDs.",
-                details={"step_id": step_id},
-                recovery=["confirm_commands"],
-            )
+            raise invalid("Confirmed command IDs must be a list of discovered command IDs.", "confirm_commands")
         candidates: set[str] = set()
         for artifact in _bound_step_artifacts(state, "repository_understanding"):
             content = artifact.get("content")
@@ -1128,19 +1117,11 @@ class ProjectReadinessExecutor:
             )
         selected = set(submitted)
         if len(selected) != len(submitted) or not selected.issubset(candidates):
-            raise ReadinessExecutionError(
-                "readiness_input_invalid",
-                "Confirmed commands must match the current repository scan.",
-                details={"step_id": step_id},
-                recovery=["reload_project", "confirm_commands"],
+            raise invalid(
+                "Confirmed commands must match the current repository scan.", "reload_project", "confirm_commands",
             )
         if candidates and not selected:
-            raise ReadinessExecutionError(
-                "readiness_input_invalid",
-                "Confirm at least one discovered command before continuing.",
-                details={"step_id": step_id},
-                recovery=["confirm_commands"],
-            )
+            raise invalid("Confirm at least one discovered command before continuing.", "confirm_commands")
 
     @staticmethod
     def _input_source_artifact_refs(
