@@ -527,3 +527,77 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'cache
     assert len([item for item in requests if item.get('method') == 'turn/start']) == 3
     assert len(WorkerJobStore(source).list_jobs()) == len(created_jobs) == 2
     assert not (source / '.git').exists() and (source / '.env').is_file()
+
+
+def test_duckdb_discrepancy_guides_a_second_isolated_assignment(tmp_path, monkeypatch, assignment_git):
+    """Fixture Manager choices and CLI protocol, with real SQL in both Worker snapshots."""
+    pytest.importorskip("duckdb", reason="Install the duckdb-analysis Skill requirements to run this smoke")
+    from types import SimpleNamespace
+    from goodteam_os.manager_tools import ManagerTools
+    from goodteam_os.projects import write_project_config
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "orders.csv").write_text("order_id,expected_cents\nA,700\nB,300\n")
+    (source / "payments.csv").write_text("order_id,payment_id,cents\nA,TX1,700\nA,TX1,700\nB,TX2,300\n")
+    config = write_project_config(tmp_path / "projects", "DEMO", "Demo", repo_path=str(source), worker_mode="codex")
+    ProjectRegistry().register_project(config, root=source, key="DEMO")
+    store = TaskAssistantSessionStore(tmp_path, "DEMO")
+    request = "Reconcile the two CSVs and investigate any overpayment."
+    store.append_message("reconcile", "user", request)
+    runtime = SimpleNamespace(store=store, workspace=tmp_path, root=source, key="DEMO", config=config)
+    manager = ManagerTools(runtime, logical_id="reconcile", background=False)
+    prompt = manager.instructions(text=request, context={})
+    catalog = next(json.loads(line)["method_catalog"] for line in prompt.splitlines()
+                   if line.startswith("{") and '"method_catalog"' in line)
+    method = next(item for item in catalog if item["name"] == "duckdb-analysis")
+    call = partial(manager.call, logical_ids=["reconcile"])
+    skill = call("goodteam_skill_resource", {"skill_id": method["skill_id"], "path": "SKILL.md"}, call_id="method")
+
+    # The offline CLI runs only the query passed in this assignment and returns its reproducible evidence.
+    binary = tmp_path / "codex"
+    binary.write_text(f"#!{sys.executable}\n" + r"""
+import json, re, sys
+from pathlib import Path
+if "--version" in sys.argv:
+    print("DuckDB Worker fixture")
+    raise SystemExit
+import duckdb
+prompt = sys.stdin.read()
+assert 'sandbox_mode="read-only"' in sys.argv
+query = json.loads(re.search(r"<query>(.*?)</query>", prompt).group(1))
+with duckdb.connect() as db:
+    rows = db.execute(query["sql"], query["parameters"]).fetchall()
+Path(sys.argv[sys.argv.index("--output-last-message") + 1]).write_text(json.dumps({**query, "rows": rows}))
+print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 0, "output_tokens": 0}}))
+""")
+    binary.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+
+    def run_query(purpose, sql, parameters):
+        context = json.dumps({"sql": sql, "parameters": parameters})
+        receipt = call("goodteam_delegate", {"operation_id": purpose, "role": "research", "execution_policy": "read_only",
+            "write_domains": [], "acceptance_criteria": ["Report the rows, SQL and bound parameters."],
+            "delegation": {"purpose": purpose, "scope": "Read the supplied CSVs.",
+                           "context": f"{skill['text']}\n<query>{context}</query>"}}, call_id=purpose)
+        _wait_for_batch(store, receipt["run_id"])
+        result = call("goodteam_result", {"run_id": receipt["run_id"]}, call_id="read-" + purpose)
+        job, = result["report"]["jobs"]
+        assert job["write_scope_verified"] and not result["accepted"]
+        evidence, = result["worker_results"]
+        assert evidence["job_id"] == job["job_id"]
+        observed = json.loads(evidence["summary"])
+        assert (observed["sql"], observed["parameters"]) == (sql, parameters)
+        return observed["rows"]
+
+    differences = run_query("Reconcile payment totals",
+        "WITH totals AS (SELECT order_id, sum(cents) paid FROM 'payments.csv' GROUP BY order_id) "
+        "SELECT order_id, coalesce(paid, 0) - coalesce(expected_cents, 0) delta FROM 'orders.csv' "
+        "FULL JOIN totals USING (order_id) WHERE delta != 0 ORDER BY order_id", [])
+    assert differences == [["A", 700]]
+    overpaid = [key for key, delta in differences if delta > 0]
+    duplicates = run_query("Investigate repeated transactions for overpaid orders",
+        "SELECT order_id, payment_id, count(*) FROM 'payments.csv' WHERE order_id IN (SELECT unnest(?)) "
+        "GROUP BY order_id, payment_id HAVING count(*) > 1 ORDER BY order_id, payment_id", [overpaid])
+    assert duplicates == [["A", "TX1", 2]]
+    assert len({proposal["run_id"] for proposal in store.read()["queued_task_proposals"]}) == 2

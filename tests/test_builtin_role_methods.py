@@ -30,7 +30,8 @@ def test_every_team_subject_has_a_publishable_baseline(tmp_path):
             assert version.package_digest == item["package_digest"]
             if subject == "manager:orchestrator" and item["activation"] == "on_demand":
                 manager_options.add(version.metadata["name"])
-    assert {"file-search", "markitdown", "documentation-writer", "verification-before-completion"} <= manager_options
+    assert {"file-search", "markitdown", "documentation-writer", "verification-before-completion",
+            "duckdb-analysis", "testcontainers-postgres", "evidence-research"} <= manager_options
 
 
 def test_role_packages_load_shared_versions_and_separate_invocation_context(tmp_path, monkeypatch):
@@ -66,6 +67,13 @@ def test_role_packages_load_shared_versions_and_separate_invocation_context(tmp_
     assert document_method['skill_id'] not in {item['skill_id'] for item in payload['required_methods']}
     assert research.provider.read_resource(research.ref, skill_id=document_method['skill_id'],
         relative='SKILL.md', call_id='read-document-method') == role_method_package('markitdown')[0].resource('SKILL.md')
+    catalog = {entry["name"]: entry for entry in payload["method_catalog"]}
+    for name, path in (("markitdown", "references/scanned-pdf.md"),
+                       ("documentation-writer", "references/office-export.md"),
+                       ("evidence-research", "references/article-extraction.md"),
+                       ("duckdb-analysis", "requirements.txt")):
+        assert research.provider.read_resource(research.ref, skill_id=catalog[name]["skill_id"],
+            relative=path, call_id="read-" + name) == role_method_package(name)[0].resource(path)
     assert 'not the entire private project Context' in research.prompt()
     assert 'PRIVATE' in research.prompt() and 'planner PRIVATE' not in research.prompt()
     assert 'planning-handoff' in planner.prompt() and 'research PRIVATE' not in planner.prompt()
@@ -188,3 +196,8 @@ def test_readonly_qa_defaults_require_screenshot_evidence_for_codex_and_pi(tmp_p
     assert methods[0] == methods[1]
     assert "ego-browser skill" in methods[0][0]["text"]
     assert "Capture a screenshot of each decisive UI state" in methods[0][0]["text"]
+    qa = PiMethodInput(store, captured[1])
+    postgres = next(item for item in json.loads(qa.prompt())["method_catalog"] if item["name"] == "testcontainers-postgres")
+    assert postgres["activation"] == "on_demand"
+    assert qa.provider.read_resource(qa.ref, skill_id=postgres["skill_id"], relative="scripts/run_postgres.py",
+        call_id="postgres-helper") == role_method_package("testcontainers-postgres")[0].resource("scripts/run_postgres.py")
