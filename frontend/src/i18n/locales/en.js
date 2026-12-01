@@ -76,7 +76,6 @@ export const en = {
   "projects.attention.step.worker_preflight": "Check the worker environment",
 
   "projects.attention.title": "Needs your attention",
-  "projects.attention.scope": "All projects · current workflows, preparation steps and clarification drafts · independent of list filters",
   "projects.attention.refresh": "Refresh attention",
   "projects.attention.counts": "Attention item counts",
   "projects.attention.kind.blocked": "Blocked",
@@ -92,7 +91,6 @@ export const en = {
   "projects.attention.stale": "Refresh failed. Attention is unknown until a fresh snapshot is available.",
   "projects.attention.error": "Attention could not be loaded. Try refreshing.",
   "projects.attention.unavailable": "Attention details unavailable for: {{projects}}. These projects are not confirmed clear.",
-  "projects.attention.empty": "No current workflow, preparation or clarification items need attention.",
   "projects.attention.reason.needs_input": "This preparation step needs your input.",
   "projects.attention.reason.failed": "This preparation step failed.",
   "projects.attention.reason.clarification_required": "Clarify the task before it can start.",

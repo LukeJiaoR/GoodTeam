@@ -76,7 +76,6 @@ export const zhCN = {
   "projects.attention.step.worker_preflight": "检查执行环境",
 
   "projects.attention.title": "需要你处理",
-  "projects.attention.scope": "全部项目 · 当前工作流、准备步骤和待澄清草稿 · 不受列表筛选影响",
   "projects.attention.refresh": "刷新待处理事项",
   "projects.attention.counts": "待处理事项数量",
   "projects.attention.kind.blocked": "受阻",
@@ -92,7 +91,6 @@ export const zhCN = {
   "projects.attention.stale": "刷新失败。获得新快照前，无法确认当前待处理状态。",
   "projects.attention.error": "无法加载待处理事项，请刷新重试。",
   "projects.attention.unavailable": "以下项目的待处理详情不可用：{{projects}}。无法确认这些项目是否需要处理。",
-  "projects.attention.empty": "当前工作流、准备步骤和待澄清草稿中没有待处理事项。",
   "projects.attention.reason.needs_input": "此准备步骤需要你补充信息。",
   "projects.attention.reason.failed": "此准备步骤执行失败。",
   "projects.attention.reason.clarification_required": "任务开始前需要补充说明。",
