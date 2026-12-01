@@ -169,11 +169,9 @@
 .work-workspace-shell .team-pane {
   display: flex;
   min-width: 0;
-  min-height: 31rem;
   flex-direction: column;
   color: var(--work-text);
   border: 0;
-  border-radius: 22px;
   box-shadow: var(--work-shadow-soft);
   overflow: hidden;
 }
@@ -190,7 +188,6 @@
   gap: 0.75rem;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 1rem 0.8rem;
 }
 
 .work-workspace-shell .team-pane__header h2 {
@@ -200,7 +197,6 @@
 
 .work-workspace-shell .team-pane__eyebrow {
   color: var(--work-text-muted);
-  font-size: 0.72rem;
 }
 
 .work-workspace-shell .team-pane__empty {
@@ -212,30 +208,22 @@
 
 .work-workspace-shell .team-avatar {
   display: inline-grid;
-  width: 2.2rem;
-  height: 2.2rem;
   flex: 0 0 auto;
   place-items: center;
   color: var(--work-accent-strong);
-  border-radius: 12px;
-  font-size: 0.78rem;
   font-weight: 750;
 }
 
 .work-workspace-shell .team-manager-conversation {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: 0.9rem;
-  padding: 0.2rem 1rem 1rem;
   overflow: auto;
 }
 
 .work-workspace-shell .team-manager-timeline {
   display: grid;
-  gap: 0.65rem;
   margin: 0;
-  padding: 0;
   list-style: none;
 }
 
@@ -245,12 +233,6 @@
 
 .work-workspace-shell .team-manager-entry {
   display: grid;
-  gap: 0.9rem;
-  margin: auto 0;
-  padding: 1rem;
-  background: var(--work-material-deep);
-  border-radius: 18px;
-  box-shadow: var(--work-shadow-inset);
 }
 
 .work-workspace-shell .team-manager-entry h3,
@@ -258,13 +240,8 @@
   margin-top: 0;
 }
 
-.work-workspace-shell .team-manager-dock {
-  padding: 0.75rem 1rem 1rem;
-}
-
 .work-workspace-shell .team-actor-list {
   display: grid;
-  gap: 0.72rem;
   margin: 0;
   padding: 0.2rem 0.85rem 1rem;
   list-style: none;
@@ -274,22 +251,18 @@
 .work-workspace-shell .team-actor-list li {
   min-width: 0;
   border: 0;
-  border-radius: 17px;
 }
 
 .work-workspace-shell .team-actor-list li {
   display: grid;
   gap: 0.55rem;
-  padding: 0.8rem;
 }
 
 .work-workspace-shell .team-attention {
   display: grid;
   gap: 0.78rem;
-  padding: 0.95rem;
   color: var(--work-text);
   border: 0;
-  border-radius: 18px;
 }
 
 .work-workspace-shell .team-attention__label {
@@ -325,8 +298,6 @@
 
 .work-workspace-shell .team-pane__header {
   z-index: 3;
-  min-height: 4.7rem;
-  padding: 0.9rem 1rem;
   background: var(--work-material);
 }
 
@@ -378,7 +349,6 @@
 }
 
 .work-workspace-shell .team-manager-entry {
-  gap: 1.1rem;
   margin: 0;
   padding: 0;
   background: transparent;
@@ -409,7 +379,6 @@
 
 .work-workspace-shell .team-manager-entry textarea {
   width: 100%;
-  min-height: 5.5rem;
   resize: vertical;
 }
 
@@ -424,10 +393,8 @@
 }
 
 .work-workspace-shell .team-manager-suggestions button {
-  padding: 0.45rem 0.68rem;
   color: var(--work-text-muted);
   border: 1px solid var(--work-border);
-  border-radius: 999px;
   cursor: pointer;
 }
 
@@ -441,10 +408,8 @@
   display: grid;
   gap: 0.65rem;
   margin: 0 1.1rem 1rem;
-  padding: 0.9rem;
   background: var(--work-material-deep);
   border: 1px solid var(--work-border);
-  border-radius: 14px;
 }
 
 .work-workspace-shell .team-task-proposal > span {
@@ -513,8 +478,6 @@
 .work-workspace-shell .team-manager-event__bubble {
   min-width: 0;
   max-width: min(88%, 34rem);
-  padding: 0.8rem 0.92rem;
-  border-radius: 16px;
 }
 
 .work-workspace-shell .team-manager-event[data-actor="user"] .team-manager-event__bubble {
@@ -540,9 +503,6 @@
   padding: 0.26rem 0.8rem;
   color: var(--work-text-muted);
   font-size: 0.72rem;
-  background: color-mix(in srgb, var(--work-material-deep) 60%, transparent);
-  border-radius: 999px;
-  box-shadow: var(--work-shadow-inset);
   line-height: 1.4;
 }
 
@@ -632,7 +592,6 @@
 .work-workspace-shell .team-manager-dock {
   position: relative;
   z-index: 4;
-  padding: 0.85rem 1rem 1rem;
   background: var(--work-material);
 }
 
@@ -644,9 +603,7 @@
 }
 
 .work-workspace-shell .team-actor-list li {
-  margin: 0 0.9rem 1rem;
   padding: 0.92rem;
-  transition: background-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
 }
 
 .work-workspace-shell .team-actor-list li[data-state="working"],
@@ -679,7 +636,6 @@
 }
 
 .work-workspace-shell .team-manager-dock {
-  padding: 1.2rem;
   border-top: 1px solid color-mix(in srgb, var(--work-border) 64%, transparent);
   border-bottom: 0;
 }
@@ -751,12 +707,7 @@
   box-shadow: inset 3px 0 0 var(--work-accent), var(--work-shadow-soft);
 }
 
-@starting-style {
-}
-
 .work-workspace-shell .team-manager-entry textarea {
-  min-height: 6rem;
-  padding: 1rem;
   border-radius: 16px;
   background: var(--work-material-deep);
   box-shadow: var(--work-shadow-inset);
