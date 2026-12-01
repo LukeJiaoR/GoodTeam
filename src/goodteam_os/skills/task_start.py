@@ -145,21 +145,6 @@ def manager_requires_skill_path(*, workspace: Path, project_key: str, worker_roo
     return bool(state and state.get("skill_bindings", {}).get("manager:orchestrator", {}).get("mode") == "custom")
 
 
-def reject_missing_task_context(task: TaskSkillIdentity) -> None:
-    """Only explicit producer identity can distinguish old legacy from lost refs."""
-    from goodteam_os.service import task_input_state_dir
-    from .library import SkillLibraryService
-    from .task_locks import TaskSkillLockStore
-
-    operator = Path(task_input_state_dir()).expanduser().resolve()
-    root = operator / "skills" / "task-locks"
-    if not root.exists():
-        return
-    packages = SkillLibraryService(operator).store
-    if TaskSkillLockStore(root, packages).registered_task(task=task):
-        raise SkillError("task_context_missing", "This task has a registered method lock; a missing reference cannot become legacy.")
-
-
 def registered_project_scope(worker_root: Path) -> tuple[Path, str] | None:
     """Resolve a server-registered project root, never infer a task from a run ID.
 
