@@ -248,15 +248,7 @@ def _published(receipt):
 
 
 def _remove_directory_at(parent_fd, name):
-    libc = ctypes.CDLL(None, use_errno=True)
-    unlinkat = getattr(libc, "unlinkat", None)
-    if unlinkat is None:
-        raise OSError(errno.ENOTSUP, "unlinkat is unavailable")
-    unlinkat.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int)
-    unlinkat.restype = ctypes.c_int
-    if unlinkat(parent_fd, os.fsencode(name), 0x200):  # AT_REMOVEDIR
-        code = ctypes.get_errno()
-        raise OSError(code, os.strerror(code))
+    os.rmdir(name, dir_fd=parent_fd)
 
 
 def _cleanup_staging(parent, attempt_id, identity):
@@ -268,7 +260,7 @@ def _cleanup_staging(parent, attempt_id, identity):
         try:
             if _identity(staging_fd) != identity:
                 return
-            if shutil.rmtree.avoids_symlink_attacks:
+            with suppress(FileNotFoundError):
                 shutil.rmtree("checkout", dir_fd=staging_fd)
             _remove_directory_at(parent, staging_name)
         finally:
