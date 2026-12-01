@@ -79,7 +79,7 @@ def test_clone_keeps_separately_configured_operator_inputs_outside_its_destinati
     assert not list(inputs.iterdir()) and not workspace.exists()
 
 
-def test_cancel_owns_the_live_git_process_and_retry_reuses_the_directory(tmp_path, monkeypatch):
+def test_cancel_owns_the_live_git_process_and_retry_reuses_the_request(tmp_path, monkeypatch):
     # Hold an actual Git HTTPS connection during its TLS handshake.
     # The socket sends no data and uses neither user credentials nor an external network.
     connected, release = threading.Event(), threading.Event()
@@ -110,12 +110,48 @@ def test_cancel_owns_the_live_git_process_and_retry_reuses_the_directory(tmp_pat
         assert clone_status(workspace, "slow", cancel=True)["stop_requested"]
         stopped_again = _settled(workspace, "slow")
         assert stopped_again["status"] == "cancelled"
-        assert stopped_again["root_identity"] == stopped["root_identity"]
-        assert stopped_again["root_identity"]["inode"] == root.stat().st_ino
+        assert stopped_again["root_identity"] is None
+        assert not root.exists()
+        assert not list(tmp_path.glob(".goodteam-clone-*"))
     finally:
         release.set()
         server.shutdown()
         server.server_close()
+
+
+def test_cancelled_checkout_retries_without_removing_foreign_destination(tmp_path, monkeypatch):
+    source, target, ws = tmp_path / "source", tmp_path / "target", tmp_path / "workspace"
+    expected = _seed(source)
+    transfer = project_clone._transfer
+    written, release = threading.Event(), threading.Event()
+
+    def stop_at_checkout(receipt, dest, lease, observe):
+        transfer(receipt, dest, lease, observe)
+        assert "brief.txt" in project_clone.os.listdir(dest)
+        written.set()
+        assert release.wait(10)
+        observe()
+
+    monkeypatch.setattr(project_clone, "_transfer", stop_at_checkout)
+    args = ws, "cancel-checkout", str(source), str(target)
+    first = start_clone(*args)
+    try:
+        assert written.wait(10)
+        assert clone_status(ws, "cancel-checkout", cancel=True)["stop_requested"]
+    finally:
+        release.set()
+    assert _settled(ws, "cancel-checkout")["status"] == "cancelled"
+    assert not target.exists() and not list(tmp_path.glob(".goodteam-clone-*"))
+    monkeypatch.setattr(project_clone, "_transfer", transfer)
+    target.mkdir()
+    (target / "keep").write_text("owner")
+    start_clone(*args, retry=True)
+    assert _settled(ws, "cancel-checkout")["error"] == "clone_destination_exists"
+    assert (target / "keep").read_text() == "owner"
+    (target / "keep").unlink()
+    target.rmdir()
+    assert start_clone(*args, retry=True)["attempt_id"] != first["attempt_id"]
+    assert _settled(ws, "cancel-checkout")["revision"] == expected
 
 
 def test_restart_finishes_the_verified_transfer_without_a_second_clone(tmp_path):
@@ -161,23 +197,37 @@ def test_workspace_import_binds_only_selected_messages_and_opens_original_projec
     assert observation["clone"]["attempt_id"] == started["clone"]["attempt_id"]
     assert observation["clone"]["status"] == "cloned"
     assert web.handle_project_api_get(workspace, "/api/projects")[1]["projects"] == []
+    post("chat/messages", {"message_id": "other", "text": "Create the recipes documentation."})
+    local_import = {"operation_id": "local-entry", "action": "import_local_project", "root": str(local)}
+    _, second = post("projects", {**local_import, "source_message_ids": ["other"]})
+    session_b = TaskAssistantSessionStore(workspace, second["project"]["project_key"])
+    assert session_b.read()["workspace_binding"]["source_message_ids"] == ["other"]
+    assert second["session"]["entry_operations"]["git-entry"]["status"] != "completed"
+
     _, first = post("projects/git-entry/complete", {})
     key = first["project"]["project_key"]
     session_a = TaskAssistantSessionStore(workspace, key)
     assert session_a.read()["workspace_binding"]["source_message_ids"] == ["inventory"]
     assert first["session"]["available_source_message_ids"] == []
+    assert first["session"]["active_project"]["project_key"] == second["project"]["project_key"]
     assert post("projects/git-entry/complete", {})[1]["project"] == first["project"]
-
-    post("chat/messages", {"message_id": "other", "text": "Create the recipes documentation."})
-    local_import = {"operation_id": "local-entry", "action": "import_local_project", "root": str(local)}
     with pytest.raises(web.ProjectApiError) as error:
-        post("projects", {**local_import, "source_message_ids": ["inventory"]})
+        post("projects", {**local_import, "operation_id": "other-local-entry", "source_message_ids": ["inventory"]})
     assert error.value.code == "source_messages_unavailable"
-    _, second = post("projects", {**local_import, "source_message_ids": ["other"]})
-    session_b = TaskAssistantSessionStore(workspace, second["project"]["project_key"])
+    with pytest.raises(web.ProjectApiError) as error:
+        post("projects", {**local_import, "root": str(source), "source_message_ids": ["other"]})
+    assert error.value.code == "entry_operation_conflict"
     assert session_b.read()["workspace_binding"]["source_message_ids"] == ["other"]
     _, reopened = post("projects", {"operation_id": "continue-entry", "action": "open_registered_project",
                                     "project_key": key})
     assert reopened["project"]["project_key"] == key and reopened["home_url"] == first["home_url"]
     assert reopened["project"]["config_path"] == first["project"]["config_path"]
     assert session_a.read()["workspace_binding"]["source_message_ids"] == ["inventory"]
+    subprocess.run(["git", "-C", str(checkout), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "commit", "--allow-empty", "-qm", "Normal project change"], check=True)
+    assert post("projects/git-entry/complete", {})[1]["project"] == first["project"]
+    checkout.rename(tmp_path / "former-checkout")
+    checkout.mkdir()
+    with pytest.raises(web.ProjectApiError) as error:
+        post("projects/git-entry/complete", {})
+    assert error.value.code == "project_root_changed"

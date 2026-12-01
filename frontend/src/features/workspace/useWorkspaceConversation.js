@@ -111,14 +111,18 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
 
   const gitId = git?.operation?.operation_id;
   const gitStatus = git?.clone?.status;
-  const recordedGit = snapshot.data?.entry_operations?.[snapshot.data?.latest_entry_id];
-  const recordedGitId = recordedGit?.kind === 'clone_git_project' && recordedGit.status !== 'completed'
-    ? recordedGit.operation_id : null;
+  const recordedGit = Object.values(snapshot.data?.entry_operations || {})
+    .filter(operation => operation.kind === 'clone_git_project' && operation.status !== 'completed')
+    .sort((first, second) => second.created_at.localeCompare(first.created_at))[0];
+  const recordedGitId = recordedGit?.operation_id;
   useEffect(() => {
     if (!recordedGitId || gitId === recordedGitId) return undefined;
     const controller = new AbortController();
     api.getWorkspaceEntry(recordedGitId, { signal: controller.signal }).then(result => {
-      if (!controller.signal.aborted) setGit(result);
+      if (!controller.signal.aborted) {
+        setGit(result);
+        setGitError(null);
+      }
     }).catch(error => {
       if (!controller.signal.aborted) setGitError(error);
     });

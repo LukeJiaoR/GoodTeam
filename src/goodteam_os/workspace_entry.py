@@ -469,7 +469,9 @@ class WorkspaceProjectEntryService:
         identifier = operation["operation_id"]
         if operation.get("status") == "completed":
             return self._import_result(operation, project=operation["project"], clone=operation.get("clone"))
-        sources = _source_rows(self.store.read(), operation["source_message_ids"])
+        # The request froze these source IDs before beginning the Git transfer.
+        # A later entry may advance the source window while this receipt is pending.
+        sources = _source_rows(self.store.read(), operation["source_message_ids"], replay=True)
         try:
             with self._pinned_import_root(root, expected_identity):
                 created = False
@@ -494,7 +496,10 @@ class WorkspaceProjectEntryService:
         except OSError as exc:
             raise WorkspaceEntryError("project_root_unavailable", "The project directory is unavailable.") from exc
         try:
-            info = root.stat(follow_symlinks=False)
+            try:
+                info = root.stat(follow_symlinks=False)
+            except OSError as exc:
+                raise WorkspaceEntryError("project_root_changed", "The selected project directory changed.") from exc
             if descriptor_identity(fd) != identity or (info.st_dev, info.st_ino) != identity:
                 raise WorkspaceEntryError("project_root_changed", "The selected project directory changed.")
             yield
@@ -539,7 +544,7 @@ class WorkspaceProjectEntryService:
                     identifier, GIT, target, parameters, source_message_ids, display_name.strip() or target.name,
                 )
                 if operation.get("status") == "completed":
-                    return self._import_result(operation, project=operation["project"], clone=operation["clone"])
+                    return self._completed_git_result(operation, verify_root=True)
                 clone = start_clone(self.workspace, identifier, source, destination, branch)
             except ProjectImportError as exc:
                 raise WorkspaceEntryError(exc.code, str(exc), details=exc.details) from exc
@@ -553,12 +558,20 @@ class WorkspaceProjectEntryService:
         with self.store.operation_lock("entry", session["session_id"]):
             return self._git_entry(identifier, action, **defaults)
 
+    def _completed_git_result(self, operation, *, verify_root):
+        clone = operation["clone"]
+        if verify_root:
+            identity = clone["root_identity"]
+            with self._pinned_import_root(Path(clone["root"]), (identity["device"], identity["inode"])):
+                return self._import_result(operation, project=operation["project"], clone=clone)
+        return self._import_result(operation, project=operation["project"], clone=clone)
+
     def _git_entry(self, identifier, action, **defaults):
         operation = self._entry(identifier)
         if not operation or operation.get("kind") != GIT:
             raise WorkspaceEntryError("entry_operation_missing", "The Git project entry is unavailable.", status=404)
         if operation["status"] == "completed":
-            return self._import_result(operation, project=operation["project"], clone=operation["clone"])
+            return self._completed_git_result(operation, verify_root=action == "complete")
         try:
             if action == "retry":
                 params = operation["parameters"]

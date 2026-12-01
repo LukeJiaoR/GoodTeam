@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import ExitStack, closing, suppress
+import ctypes
+import errno
 import fcntl
 import hashlib
 import json
@@ -14,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import selectors
+import shutil
 import signal
 import subprocess
 import sys
@@ -194,7 +197,8 @@ def start_clone(workspace: Path, request_id: str, source: str, root: str, branch
                                "root_identity": None, "revision": None, "branch": None}
                 elif receipt["parent_identity"] != _identity(parent):
                     raise _error("clone_root_changed", "The selected parent directory has changed.")
-            receipt.update(status="starting", attempt_id=uuid4().hex, stop_requested=False, progress=None, error=None)
+            receipt.update(status="starting", attempt_id=uuid4().hex, stop_requested=False, progress=None, error=None,
+                           root_identity=None, revision=None, branch=None)
             _save(fd, receipt)
             thread = threading.Thread(target=_run, args=(record, lease, receipt), name="project-clone", daemon=True)
             thread.start()
@@ -206,6 +210,33 @@ def start_clone(workspace: Path, request_id: str, source: str, root: str, branch
         return receipt
 
 
+def _rename_new(source_fd, source_name, destination_fd, destination_name):
+    # The checkout and destination share a filesystem. An exclusive rename
+    # protects even an empty directory created by another process meanwhile.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        rename = getattr(libc, "renameatx_np", None)
+        no_replace = 0x04  # RENAME_EXCL
+    elif sys.platform.startswith("linux"):
+        rename = getattr(libc, "renameat2", None)
+        no_replace = 0x01  # RENAME_NOREPLACE
+    else:
+        rename = None
+    if rename is None:
+        raise _error("clone_verification_failed", "This filesystem cannot publish a clone without replacing a destination.")
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(source_fd, os.fsencode(source_name), destination_fd, os.fsencode(destination_name), no_replace):
+        if ctypes.get_errno() in {errno.EEXIST, errno.ENOTEMPTY}:
+            raise _error("clone_destination_exists", "The destination already exists.")
+        raise _error("clone_verification_failed", "The verified checkout could not be published safely.")
+
+
+def _directory_identity(parent, name):
+    stat = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    return {"device": stat.st_dev, "inode": stat.st_ino}
+
+
 def _run(record, lease, receipt):
     target = Path(receipt["root"])
     try:
@@ -214,21 +245,24 @@ def _run(record, lease, receipt):
                 with directory(target.parent) as parent, ExitStack() as opened:
                     if _identity(parent) != receipt["parent_identity"]:
                         raise _error("clone_root_changed", "The destination parent changed.")
-                    expected = receipt["root_identity"]
-                    if expected is None:
-                        try:
-                            os.mkdir(target.name, mode=0o700, dir_fd=parent)
-                        except FileExistsError:
-                            raise _error("clone_destination_exists", "The destination already exists.") from None
-                    dest = os.open(target.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-                    opened.callback(os.close, dest)
-                    with directory(target) as current:
+                    try:
+                        os.stat(target.name, dir_fd=parent, follow_symlinks=False)
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        raise _error("clone_destination_exists", "The destination already exists.")
+
+                    staging_name = ".goodteam-clone-" + receipt["attempt_id"]
+                    os.mkdir(staging_name, mode=0o700, dir_fd=parent)
+                    staging_fd = os.open(staging_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                    opened.callback(os.close, staging_fd)
+                    staging_identity = _identity(staging_fd)
+                    try:
+                        os.mkdir("checkout", mode=0o700, dir_fd=staging_fd)
+                        dest = os.open("checkout", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=staging_fd)
+                        opened.callback(os.close, dest)
                         identity = _identity(dest)
-                        if identity != _identity(current) or (expected is not None and expected != identity):
-                            raise _error("clone_root_changed", "The destination changed after the original attempt.")
-                        if os.listdir(dest):
-                            raise _error("clone_destination_not_empty", "The retained destination contains files.")
-                        _update(fd, status="cloning", root_identity=identity)
+                        _update(fd, status="cloning")
 
                         def observe(progress=None):
                             current = _update(fd, progress=progress) if progress is not None else _load(fd)
@@ -237,14 +271,28 @@ def _run(record, lease, receipt):
 
                         observe()
                         _transfer(receipt, dest, lease, observe)
-                        _update(fd, status="verifying")
-                        outcome = _checkout_result({**receipt, "root_identity": identity})
-                        with exclusive_file_lock(fd, "receipt.lock"):
+                        staging_root = target.parent / staging_name / "checkout"
+                        outcome = _checkout_result({**receipt, "root": str(staging_root), "root_identity": identity})
+                        with directory(target.parent) as current_parent, exclusive_file_lock(fd, "receipt.lock"):
                             result = _load(fd)
                             if result["stop_requested"]:
                                 raise _error("clone_cancelled", "The clone was stopped.")
+                            if (_identity(current_parent) != receipt["parent_identity"]
+                                    or _directory_identity(parent, staging_name) != staging_identity
+                                    or _directory_identity(staging_fd, "checkout") != identity):
+                                raise _error("clone_root_changed", "The destination or checkout directory changed.")
+                            result.update(status="verifying", root_identity=identity)
+                            _save(fd, result)
+                            _rename_new(staging_fd, "checkout", parent, target.name)
                             result.update(outcome)
                             _save(fd, result)
+                    finally:
+                        # Remove only this private attempt's staging directory and
+                        # never recurse into a replaced path or the final checkout.
+                        with suppress(OSError):
+                            if (shutil.rmtree.avoids_symlink_attacks
+                                    and _directory_identity(parent, staging_name) == staging_identity):
+                                shutil.rmtree(staging_name, dir_fd=parent)
             except Exception as exc:
                 code = exc.code if isinstance(exc, ProjectImportError) else "clone_verification_failed"
                 _update(fd, status="cancelled" if code == "clone_cancelled" else "failed", error=code)

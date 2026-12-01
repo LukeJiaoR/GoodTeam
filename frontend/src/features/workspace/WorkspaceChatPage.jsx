@@ -252,7 +252,7 @@ export default function WorkspaceChatPage() {
               <strong>{t('workspaceEntry.action.title')}</strong>
               <p>{t('workspaceEntry.action.description', { count: action.source_message_ids?.length || userMessages.length })}</p>
             </div>
-            <Button type="button" onClick={() => setDialogAction(action)} disabled={Boolean(busy)}>
+            <Button type="button" onClick={() => setDialogAction(action)} disabled={Boolean(busy) || (action.kind === 'clone_git_project' && gitActive)}>
               <FolderPlus size={16} aria-hidden="true" />{t(action.kind === 'create_empty_project'
                 ? 'workspaceEntry.action.create' : entryActions.find(([kind]) => kind === action.kind)[1])}
             </Button>
