@@ -79,6 +79,7 @@ project_attention.py: Read-only, identity-bound attention across the existing pr
 project_batch_feedback.py: 将项目范围内的只读调查和终止批次绑定到续跑观察凭据。
 project_batch_lock.py: 串行化批次确认、恢复和候选审查。
 project_candidate_handoff.py: 将引用的候选传给后续任务及只读 Reviewer。
+project_clone.py: 按项目入口请求克隆仓库，保留目标目录、进度、停止结果和修订回执。
 project_continuation_notice.py: 投影续跑交接，显示候选验收、显式质量检查及待答问题。
 project_environment.py: Bind existing project dependencies to source worktrees.
 project_human_feedback.py: 将人工答复绑定到原问题。问题板与 Manager 反馈共用同一套原问题及回执校验。

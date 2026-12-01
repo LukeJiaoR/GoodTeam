@@ -10,6 +10,18 @@ from goodteam_os.project_import import ProjectImportError, confirm_project_mode,
 from goodteam_os.project_readiness import ProjectReadinessStore
 
 
+def test_import_reopens_the_registered_directory_across_project_catalogs(tmp_path):
+    root = tmp_path / "inventory"
+    root.mkdir()
+    first = web.handle_project_api_post(tmp_path / "first", "/api/projects/import",
+                                        {"root": str(root), "project_key": "STOCKROOM"})[1]
+    status, reopened = web.handle_project_api_post(tmp_path / "second", "/api/projects/import", {"root": str(root)})
+    assert status == 200
+    assert reopened["project"] == first["project"]
+    assert reopened["home_url"] == first["home_url"] == "/projects/STOCKROOM/work"
+    assert list(root.iterdir()) == []
+
+
 def _sync_dispatch(
     _executor,
     key: str,

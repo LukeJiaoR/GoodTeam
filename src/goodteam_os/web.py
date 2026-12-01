@@ -2174,13 +2174,13 @@ def handle_project_api_post(
                 recovery=["choose_another_directory"],
             )
         defaults = read_workspace_product_settings(workspace)
-        _active_configs, removed_configs = _partition_project_configs(workspace)
+        active_configs, removed_configs = _partition_project_configs(workspace)
         result = import_project(
             workspace,
             root,
             display_name=str(request.get("display_name", "")),
             requested_key=str(request.get("project_key", "")),
-            existing_configs=removed_configs,
+            existing_configs=active_configs + removed_configs,
             default_model_profile=defaults["model_profile"],
             default_worker_mode=defaults["worker_backend"],
         )
