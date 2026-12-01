@@ -93,6 +93,8 @@ class RepositorySnapshot:
 def inspect_repository_git(
     root: Path,
     expected_identity: dict[str, object] | None = None,
+    *,
+    expected_origin: str | None = None,
 ) -> dict[str, object]:
     """Classify a root without reading project files or changing Git state.
 
@@ -105,6 +107,10 @@ def inspect_repository_git(
     try:
         with AnchoredRepository(root, expected_identity=identity) as repository:
             result = _inspect_git(repository)
+            if expected_origin is not None:
+                origin = _run_git(root, ["config", "--local", "--no-includes", "--null", "--get-all", "remote.origin.url"])
+                if origin.returncode != 0 or origin.stdout != os.fsencode(expected_origin) + b"\0":
+                    raise RepositorySnapshotError("repository_origin_changed", "The checkout's Git origin has changed.")
             repository.verify_root()
             return {**result, "root_identity": identity}
     except RepositoryAccessError as exc:

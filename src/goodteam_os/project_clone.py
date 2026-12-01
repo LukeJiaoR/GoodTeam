@@ -24,7 +24,7 @@ from uuid import uuid4
 
 from ._trusted_system_executable import open_verified_executable, resolve_trusted_system_git
 from .project_import import ProjectImportError
-from .repository_snapshot import inspect_repository_git
+from .repository_snapshot import RepositorySnapshotError, inspect_repository_git
 from .skills.filesystem import directory, exclusive_file_lock, open_lock_file, regular_file, replace_file
 
 
@@ -200,7 +200,7 @@ def _run(record, lease, receipt):
     try:
         with directory(record) as fd:
             try:
-                with directory(target.parent) as parent:
+                with directory(target.parent) as parent, ExitStack() as opened:
                     if _identity(parent) != receipt["parent_identity"]:
                         raise _error("clone_root_changed", "The destination parent changed.")
                     expected = receipt["root_identity"]
@@ -209,9 +209,11 @@ def _run(record, lease, receipt):
                             os.mkdir(target.name, mode=0o700, dir_fd=parent)
                         except FileExistsError:
                             raise _error("clone_destination_exists", "The destination already exists.") from None
-                    with directory(target) as dest:
+                    dest = os.open(target.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                    opened.callback(os.close, dest)
+                    with directory(target) as current:
                         identity = _identity(dest)
-                        if expected is not None and expected != identity:
+                        if identity != _identity(current) or (expected is not None and expected != identity):
                             raise _error("clone_root_changed", "The destination changed after the original attempt.")
                         if os.listdir(dest):
                             raise _error("clone_destination_not_empty", "The retained destination contains files.")
@@ -241,7 +243,12 @@ def _run(record, lease, receipt):
 
 
 def _checkout_result(receipt):
-    git = inspect_repository_git(Path(receipt["root"]), receipt["root_identity"])
+    try:
+        git = inspect_repository_git(Path(receipt["root"]), receipt["root_identity"], expected_origin=receipt["source"])
+    except RepositorySnapshotError as exc:
+        if exc.code == "repository_origin_changed":
+            raise _error("clone_source_changed", "The checkout's Git source changed before registration.") from None
+        raise _error("clone_verification_failed", "The completed checkout could not be verified.") from None
     if (git["state"] != "valid_head"
             or (receipt["requested_branch"] and git["branch"] != receipt["requested_branch"])):
         raise _error("clone_revision_unavailable", "The requested checkout has no verified branch and commit.")
@@ -253,8 +260,9 @@ def verified_clone_root(workspace: Path, request_id: str) -> Path:
     receipt = clone_status(workspace, request_id)
     if receipt["status"] != "cloned":
         raise _error("clone_not_ready", "Wait for the verified checkout before registering the project.")
-    if _checkout_result(receipt)["revision"] != receipt["revision"]:
-        raise _error("clone_revision_changed", "The checkout changed before project registration.")
+    observed = _checkout_result(receipt)
+    if (observed["revision"], observed["branch"]) != (receipt["revision"], receipt["branch"]):
+        raise _error("clone_revision_changed", "The checkout's branch or commit changed before project registration.")
     return Path(receipt["root"])
 
 

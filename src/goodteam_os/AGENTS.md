@@ -111,7 +111,7 @@ providers.py: 共用 API 连接、地址绑定密钥、Agent 默认值与作业�
 repository_access.py: 受限仓库路径、文本与字节读取。
 repository_context.py: 读取项目记忆和仓库资料，按文档深度与目录可见性限制扫描范围。
 repository_inventory.py: 仓库清单及其内容摘要。
-repository_snapshot.py: 仓库快照采集、身份绑定与校验。
+repository_snapshot.py: 仓库快照采集、身份绑定与校验；克隆登记可核对本地 Git origin。
 role_prompts.json: 内置角色提示词。
 roles.py: 读取 Worker 角色提示词与项目上下文来源。
 service.py: 解析服务与受保护任务输入的存储目录，管理 Supervisor 生命周期，共用启动状态和 JSON 写入。

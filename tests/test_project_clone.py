@@ -50,6 +50,9 @@ def test_clone_replay_and_import_resume_bind_the_real_checkout(tmp_path):
     assert status == 200 and reopened["home_url"] == imported["home_url"] == "/projects/INVENTORY/work"
     with pytest.raises(ProjectImportError, match="different repository or destination"):
         start_clone(workspace, "entry-1", str(source), str(tmp_path / "other"))
+    subprocess.run(["git", "-C", str(target), "remote", "set-url", "origin", str(tmp_path / "other-source")], check=True)
+    with pytest.raises(ProjectImportError, match="Git source changed"):
+        verified_clone_root(workspace, "entry-1")
 
 
 def test_clone_conflict_preserves_foreign_directory(tmp_path):
