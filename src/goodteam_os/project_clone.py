@@ -333,6 +333,12 @@ def _transfer(receipt, dest_fd: int, lease: int, observe: Callable) -> None:
                     raise _error("clone_auth_required" if auth else "clone_failed", "Git could not clone the repository.")
         finally:
             if process.poll() is None:
+                # Let Git remove its incomplete checkout before allowing a retry.
                 with suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+                    os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()

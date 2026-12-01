@@ -102,7 +102,15 @@ def test_cancel_owns_the_live_git_process_and_retry_reuses_the_directory(tmp_pat
         stopped = _settled(workspace, "slow")
         assert stopped["status"] == "cancelled" and stopped["revision"] is None
         assert start_clone(*args)["attempt_id"] == first["attempt_id"]
-        assert stopped["root_identity"]["inode"] == root.stat().st_ino
+        connected.clear()
+        retried = start_clone(*args, retry=True)
+        assert retried["attempt_id"] != first["attempt_id"]
+        assert connected.wait(5)
+        assert clone_status(workspace, "slow", cancel=True)["stop_requested"]
+        stopped_again = _settled(workspace, "slow")
+        assert stopped_again["status"] == "cancelled"
+        assert stopped_again["root_identity"] == stopped["root_identity"]
+        assert stopped_again["root_identity"]["inode"] == root.stat().st_ino
     finally:
         release.set()
         server.shutdown()
