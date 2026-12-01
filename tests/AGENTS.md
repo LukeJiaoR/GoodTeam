@@ -14,7 +14,7 @@ review_workbench_helpers.py: 为 CLI 和 HTTP 评审查询准备执行账本与�
 test_assistant_recovery_api.py: 验证 assistant recovery api 的行为。
 test_backlog_board.py: Real grant/ledger/question/answer/queue path; Manager and capability are fixtures.
 test_backlog_wait_receipt.py: Committed waiting decisions reconcile their own lost acknowledgement only.
-test_builtin_role_methods.py: 覆盖全部角色基线，并验证快照与 Pi 输入。
+test_builtin_role_methods.py: 覆盖全部角色基线，并验证 Pi 按需读取已锁定的 Skill。
 test_ci_change_classifier.py: One smoke check for focused CI classifier paths after test consolidation.
 test_cli_doctor.py: 验证 CLI 检查与 CodeBuddy ACP 模型目录。
 test_codex_app_server.py: Protocol subprocess evidence; these tests do not invoke a model provider.
@@ -46,7 +46,7 @@ test_legacy_launch_routes.py: 验证已退役的写入口返回 404，历史操�
 test_local_json.py: 核对 Worker 与 Pi 共用的原子本地 JSON 写入及替换失败回滚。
 test_iteration_context_inputs.py: Representative continuity, complete-prompt budget and planner replay contracts.
 test_manager_app_server_lifecycle.py: 验证 Manager 原生会话的首次仓库读取、并发控制、角色记忆与只读回退。
-test_manager_assignment.py: 验证 CodeBuddy 的只读终端与首次派工、Codex 根据 Worker 结果继续派工。
+test_manager_assignment.py: 验证 CodeBuddy 的只读终端与首次派工，以及 Codex 使用按需 Skill 并根据 Worker 找到的文档继续派工。
 test_manager_completion.py: Completed native replies retain their exact thread/turn identity across restart.
 test_manager_completion_planning.py: Native planning replay keeps the original billable turn and input binding.
 test_manager_contention.py: Native Manager work overlaps while original authority and budgets remain bound.

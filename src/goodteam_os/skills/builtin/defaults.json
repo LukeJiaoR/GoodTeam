@@ -1,0 +1,62 @@
+{
+  "roles": {
+    "orchestrator": {
+      "bounded-work": "required",
+      "manager-coordination": "required",
+      "file-search": "on_demand",
+      "markitdown": "on_demand",
+      "documentation-writer": "on_demand",
+      "verification-before-completion": "on_demand"
+    },
+    "implementation": {
+      "bounded-work": "required",
+      "file-search": "on_demand",
+      "documentation-writer": "on_demand",
+      "verification-before-completion": "on_demand"
+    },
+    "research": {
+      "bounded-work": "required",
+      "evidence-research": "required",
+      "file-search": "on_demand",
+      "markitdown": "on_demand",
+      "documentation-writer": "on_demand"
+    },
+    "planner": {
+      "bounded-work": "required",
+      "planning-handoff": "required",
+      "file-search": "on_demand",
+      "markitdown": "on_demand"
+    },
+    "product_requirement": {
+      "requirement-definition": "required",
+      "markitdown": "on_demand",
+      "documentation-writer": "on_demand"
+    },
+    "architect": {"architecture-design": "required", "file-search": "on_demand", "documentation-writer": "on_demand"},
+    "review": {"design-review": "required", "file-search": "on_demand"},
+    "ui": {"interface-design": "required"},
+    "frontend": {"frontend-delivery": "required", "file-search": "on_demand", "verification-before-completion": "on_demand"},
+    "backend": {"backend-delivery": "required", "file-search": "on_demand", "verification-before-completion": "on_demand"},
+    "qa": {
+      "qa-browser-evidence": "required",
+      "acceptance-testing": "required",
+      "file-search": "on_demand",
+      "markitdown": "on_demand",
+      "verification-before-completion": "on_demand"
+    },
+    "release": {"release-preparation": "required", "verification-before-completion": "on_demand"},
+    "retro_memory": {"iteration-learning": "required", "documentation-writer": "on_demand"},
+    "code_review": {"review-core": "required"}
+  },
+  "resources": {
+    "bounded-work": ["references/handoff.md"],
+    "manager-coordination": ["references/continuation.md"],
+    "evidence-research": ["references/evidence.md"],
+    "planning-handoff": ["references/plan-review.md"],
+    "qa-browser-evidence": ["references/screenshots.md"],
+    "file-search": ["LICENSE.txt"],
+    "markitdown": ["LICENSE.txt", "requirements.txt"],
+    "documentation-writer": ["LICENSE.txt"],
+    "verification-before-completion": ["LICENSE.txt"]
+  }
+}

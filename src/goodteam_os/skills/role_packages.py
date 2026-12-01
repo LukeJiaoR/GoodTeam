@@ -1,32 +1,19 @@
-"""[INPUT]: 内置 Skill 包及版本固定规则。
-[OUTPUT]: Role 默认方法与不可变发布引用。
+"""[INPUT]: 随发行包提供的角色绑定、Skill 文件及版本固定规则。
+[OUTPUT]: Role 的必读和按需方法，以及不可变发布引用。
 [POS]: 由任务开始边界为默认绑定选择基础方法。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
+import json
 from importlib.resources import files
-from .models import SkillError, SkillSource
+from pathlib import PurePosixPath
+
+from .models import SkillError, SkillSource, resource_path
 from .package import PackageFile, package_from_files
 
 ROLE_METHODS_VERSION = 'role-methods.v1'
-REFERENCES = {'bounded-work': 'handoff', 'manager-coordination': 'continuation',
-              'evidence-research': 'evidence', 'planning-handoff': 'plan-review',
-              'qa-browser-evidence': 'screenshots'}
-ROLE_PACKAGES = {
-    'orchestrator': ('bounded-work', 'manager-coordination'),
-    'implementation': ('bounded-work',),
-    'research': ('bounded-work', 'evidence-research'),
-    'planner': ('bounded-work', 'planning-handoff'),
-    'product_requirement': ('requirement-definition',),
-    'architect': ('architecture-design',),
-    'review': ('design-review',),
-    'ui': ('interface-design',),
-    'frontend': ('frontend-delivery',),
-    'backend': ('backend-delivery',),
-    'qa': ('qa-browser-evidence', 'acceptance-testing'),
-    'release': ('release-preparation',),
-    'retro_memory': ('iteration-learning',),
-    'code_review': ('review-core',),
-}
+_BUILTIN = files('goodteam_os.skills').joinpath('builtin')
+_DEFAULTS = json.loads(_BUILTIN.joinpath('defaults.json').read_text(encoding='utf-8'))
+ROLE_PACKAGES = _DEFAULTS['roles']
 
 
 def role_method_package(name):
@@ -36,12 +23,11 @@ def role_method_package(name):
         return review_core_package()
     if not any(name in packages for packages in ROLE_PACKAGES.values()):
         raise SkillError('default_method_unavailable', 'No first-party method package is available for this name.')
-    root = files('goodteam_os.skills').joinpath('builtin', name)
-    names = ['SKILL.md']
-    if name in REFERENCES:
-        names.append('references/' + REFERENCES[name] + '.md')
-    package = package_from_files(tuple(PackageFile(path, root.joinpath(path).read_bytes()) for path in names),
-                                 directories=('references',) if name in REFERENCES else ())
+    root = _BUILTIN.joinpath(name)
+    paths = ['SKILL.md', *map(resource_path, _DEFAULTS['resources'].get(name, []))]
+    directories = {str(parent) for path in paths for parent in PurePosixPath(path).parents if parent.parts}
+    package = package_from_files((PackageFile(path, root.joinpath(path).read_bytes()) for path in paths),
+                                 directories=directories)
     return package, SkillSource('builtin', 'builtin:' + name,
                                revision=ROLE_METHODS_VERSION + ':' + package.digest)
 
@@ -54,10 +40,10 @@ def publish_role_methods(store, subjects):
         if namespace not in {'role', 'manager'} or role not in ROLE_PACKAGES:
             raise SkillError('default_method_unavailable', 'No reviewed default methods exist for ' + subject + '.')
         items = []
-        for name in ROLE_PACKAGES[role]:
+        for name, activation in ROLE_PACKAGES[role].items():
             package, source = role_method_package(name)
             published = store.publish(package, source, command_key=ROLE_METHODS_VERSION + ':' + name + ':' + package.digest)
             items.append({'skill_id': published.installed.skill_id, 'version_id': published.version.version_id,
-                          'package_digest': package.digest, 'activation': 'required', 'enabled': True})
+                          'package_digest': package.digest, 'activation': activation, 'enabled': True})
         result[subject] = items
     return result
