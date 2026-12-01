@@ -1153,6 +1153,14 @@
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.projects-clone-status { display: grid; gap: 0.5rem; min-width: 0; }
+.projects-clone-status :is(p, dl, dd) { margin: 0; }
+.projects-clone-status dl > div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.projects-clone-status dt { color: var(--product-text-muted); }
+.projects-clone-status dd { min-width: 0; overflow-wrap: anywhere; }
+.projects-clone-status progress { display: block; inline-size: 100%; }
+.projects-clone-status button { justify-self: start; }
+
 .projects-import-dialog__footer {
   display: flex;
   gap: 0.65rem;
