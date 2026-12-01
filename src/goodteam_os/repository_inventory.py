@@ -395,9 +395,13 @@ def _discover_commands(manifests: dict[str, str]) -> list[dict[str, object]]:
         commands.append(candidate)
 
     def safe_name(value: str) -> bool:
-        return bool(value) and value.replace("-", "").replace("_", "").replace(
-            ".", ""
-        ).isalnum()
+        return value.replace("-", "").replace("_", "").replace(".", "").isalnum()
+
+    def read_toml(content: str) -> dict[str, object]:
+        try:
+            return tomllib.loads(content)
+        except (tomllib.TOMLDecodeError, TypeError):
+            return {}
 
     for path, content in sorted(manifests.items()):
         name = PurePosixPath(path).name
@@ -416,10 +420,7 @@ def _discover_commands(manifests: dict[str, str]) -> list[dict[str, object]]:
                         declared_command=str(value),
                     )
         elif name == "pyproject.toml":
-            try:
-                project = tomllib.loads(content)
-            except (tomllib.TOMLDecodeError, TypeError):
-                project = {}
+            project = read_toml(content)
             project_metadata = project.get("project", {})
             scripts = (
                 project_metadata.get("scripts", {})
@@ -447,10 +448,7 @@ def _discover_commands(manifests: dict[str, str]) -> list[dict[str, object]]:
             if isinstance(project.get("build-system"), dict):
                 add(path, "build", "python -m build")
         elif name == "Cargo.toml":
-            try:
-                cargo = tomllib.loads(content)
-            except (tomllib.TOMLDecodeError, TypeError):
-                cargo = {}
+            cargo = read_toml(content)
             if isinstance(cargo.get("package"), dict) or isinstance(
                 cargo.get("workspace"), dict
             ):
@@ -482,22 +480,17 @@ def _discover_commands(manifests: dict[str, str]) -> list[dict[str, object]]:
                 add(path, "check", "go vet ./...")
                 add(path, "build", "go build ./...")
                 add(path, "format", "gofmt -l .")
-        elif name == "Makefile":
+        elif name in {"Makefile", "justfile"}:
+            make = name == "Makefile"
+            comment_or_recipe = ("\t", " ", "#", ".") if make else (" ", "\t", "#")
+            tool = "make" if make else "just"
             for line in content.splitlines():
-                if not line or line.startswith(("\t", " ", "#", ".")) or ":" not in line:
+                if line.startswith(comment_or_recipe) or ":" not in line:
                     continue
                 target = line.split(":", 1)[0].strip()
                 kind = _command_kind(target)
-                if kind is not None and target.replace("-", "").replace("_", "").isalnum():
-                    add(path, kind, f"make {target}")
-        elif name == "justfile":
-            for line in content.splitlines():
-                if not line or line.startswith((" ", "\t", "#")) or ":" not in line:
-                    continue
-                target = line.split(":", 1)[0].strip()
-                kind = _command_kind(target)
-                if kind:
-                    add(path, kind, f"just {target}")
+                if kind and (not make or target.replace("-", "").replace("_", "").isalnum()):
+                    add(path, kind, f"{tool} {target}")
     return commands[:120]
 
 
