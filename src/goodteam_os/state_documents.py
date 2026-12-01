@@ -211,17 +211,6 @@ def remove(path):
                      (document_key(path),))
 
 
-def modified_time(path):
-    if not database_configured():
-        return Path(path).stat().st_mtime
-    with connection() as conn:
-        row = conn.execute("SELECT updated_at FROM state_documents WHERE path=%s AND NOT deleted",
-                           (document_key(path),)).fetchone()
-    if row is None:
-        raise FileNotFoundError(str(path))
-    return row["updated_at"].timestamp()
-
-
 def paths(directory, pattern="*.json", *, newest_first=False):
     ensure_storage_config(Path(directory) / "entry")
     directory = Path(directory)
