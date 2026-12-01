@@ -1,6 +1,6 @@
 """[INPUT]: 本地 Worker 作业、隔离工作区、运行配置和任务锁。
 [OUTPUT]: WorkerJobStore、CLI 与会话执行入口，以及已注册后端的模型目录和本地就绪报告。
-[POS]: 列出已发布作业，调用原生运行器，结束心跳后记录终态。
+[POS]: 列出已发布作业，调用原生运行器并持久化终态；Pi 历史回执共用逐行解码。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import fcntl
@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -995,6 +995,16 @@ class _WritebackOutcome(dict):
         self.receipt = receipt
 
 
+def _read_pi_control_jsonl(path: Path) -> Iterator[Any]:
+    """Decode one receipt snapshot without treating non-JSON lines as records."""
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        try:
+            record = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        yield record
+
+
 class WorkerJobStore:
     def __init__(self, project_root: Path, *, codex_review_admission=None, codex_correction_admission=None, launch_authorizer=None):
         self._launch_authorizer = launch_authorizer
@@ -1422,19 +1432,7 @@ class WorkerJobStore:
                             "failure_class",
                             "disposition",
                             "invocation_evidence",
-                            "profile_id",
-                            "approval",
-                            "gate",
-                            "phase",
-                            "artifact_key",
-                            "artifact_path",
-                            "artifact_version",
-                            "dispatch_group_id",
-                            "attempt",
-                            "idempotency_key",
-                            "original_failed_job_id",
-                            "retry_attempt",
-                            "retry_of_idempotency_key",
+                            *WORKER_JOB_IDENTITY_FIELDS,
                             "skill_preflight_status",
                             "skill_preflight_attempt_id",
                             "skill_error_code",
@@ -2083,11 +2081,7 @@ class WorkerJobStore:
         if not path.is_file():
             return
         states = self._pi_control_ack_states(job_root)
-        for raw in path.read_text(encoding="utf-8").splitlines():
-            try:
-                control = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
+        for control in _read_pi_control_jsonl(path):
             control_id = str(control.get("id") or "")
             self._reconcile_pi_control_terminal_audit(job_root, job, control)
             states = self._pi_control_ack_states(job_root)
@@ -2219,11 +2213,7 @@ class WorkerJobStore:
         if not path.is_file():
             return None
         matches: list[dict[str, Any]] = []
-        for raw in path.read_text(encoding="utf-8").splitlines():
-            try:
-                event = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
+        for event in _read_pi_control_jsonl(path):
             if (
                 event.get("event") == "telegram_runtime_control"
                 and event.get("control_state") in {"rpc_accepted", "failed"}
@@ -2239,11 +2229,7 @@ class WorkerJobStore:
         if not path.is_file():
             return {}
         states: dict[str, dict[str, Any]] = {}
-        for raw in path.read_text(encoding="utf-8").splitlines():
-            try:
-                record = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
+        for record in _read_pi_control_jsonl(path):
             control_id = str(record.get("control_id") or "")
             if control_id:
                 states[control_id] = record
@@ -2395,11 +2381,7 @@ class WorkerJobStore:
         if not path.is_file():
             return None
         matches: list[dict[str, Any]] = []
-        for raw in path.read_text(encoding="utf-8").splitlines():
-            try:
-                record = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
+        for record in _read_pi_control_jsonl(path):
             if str(record.get("id") or "") == control_id:
                 matches.append(record)
         if len(matches) > 1:
