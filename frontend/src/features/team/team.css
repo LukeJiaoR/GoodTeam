@@ -1,5 +1,5 @@
 /* [INPUT]: Team 界面类名与产品主题。
- * [OUTPUT]: 当前角色配置、Worker 管理与共享对话框样式。
+ * [OUTPUT]: 当前角色配置、Worker 管理与共享对话框样式；可访问名称由控件自身提供。
  * [POS]: Team 界面的共享样式。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -274,15 +274,6 @@
 .team-history__decision li:first-child { border-top: 0; }
 .team-history__decision li em { display: block; color: var(--product-text-muted); font-size: 0.7rem; font-style: normal; }
 .team-history__decision li p { margin: 0.25rem 0 0; color: var(--product-text-muted); }
-
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
 
 @media (max-width: 64rem) {
   .team-manager__row { grid-template-columns: 1fr; }
