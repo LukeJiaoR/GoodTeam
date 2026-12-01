@@ -2752,18 +2752,6 @@ def is_product_spa_path(path: str) -> bool:
     )
 
 
-def resolve_project_root_for_request(workspace: Path, request: dict[str, object]) -> Path:
-    project_key = str(request.get("project", "") or request.get("project_key", "")).strip()
-    if not project_key:
-        return workspace
-    config_path = _project_config_for_key(workspace, project_key)
-    target = load_project_target(config_path)
-    repos = target.get("repos", {})
-    if isinstance(repos, dict) and repos:
-        return resolve_project_runtime_root({str(key): Path(str(value)) for key, value in repos.items()})
-    return config_path.parent
-
-
 CONTEXT_URL_PER_SOURCE_BYTES = 1_048_576
 CONTEXT_URL_TOTAL_BYTES = 5_242_880
 CONTEXT_URL_TIMEOUT_SECONDS = 5

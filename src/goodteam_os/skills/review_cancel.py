@@ -42,17 +42,6 @@ def _record(results, fd, ref, expected):
     return record, state
 
 
-def control_detail(results):
-    """Narrow cancellation metadata; readable even when content was revoked."""
-    operator, _snapshot, ref, expected = results._registered(verify_files=False)
-    with results._store(operator) as fd:
-        record, state = _record(results, fd, ref, expected)
-        receipt, outcome = read_cancellation(fd, record), _read_optional(fd, "outcome.json")
-        return {"context_ref": record["context_ref"], "cancel_requested": receipt is not None,
-                "cancel_available": state["status"] in ACTIVE and outcome is None and receipt is None,
-                "control_status": "stopping" if receipt is not None and outcome is None else state["status"]}
-
-
 def check_cancellation(results):
     operator, _snapshot, ref, expected = results._registered(verify_files=False)
     with results._store(operator) as fd:
