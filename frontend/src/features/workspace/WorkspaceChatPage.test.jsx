@@ -5,7 +5,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { createProductRoutes } from '../../app/AppRouter';
 import { workspaceApi } from './workspaceApi';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  sessionStorage.clear();
+  vi.restoreAllMocks();
+});
 
 test('workspace chat preserves the idea and opens the empty-project entry action', async () => {
   const user = userEvent.setup();
@@ -38,4 +41,50 @@ test('workspace chat preserves the idea and opens the empty-project entry action
   await user.click(await screen.findByRole('button', { name: 'Create empty project' }));
   expect(screen.getByRole('checkbox', { name: '想做库存工具' })).toBeChecked();
   expect(screen.getByRole('dialog', { name: 'Create an empty project' })).toBeInTheDocument();
+});
+
+test('a lost create-and-start response can replay the original submission after reload', async () => {
+  const user = userEvent.setup();
+  const original = { message_id: 'm1', actor: 'user', content: 'Only record inbound stock', created_at: '2026-12-02T00:00:00Z' };
+  const initial = {
+    session_id: 'workspace-test',
+    timeline: [original],
+    runtime: { configured: false },
+    default_parent: '/tmp',
+    available_source_message_ids: ['m1'],
+  };
+  const later = { ...original, message_id: 'm2', content: 'Build a monthly report' };
+  let snapshot = initial;
+  vi.spyOn(workspaceApi, 'getWorkspaceConversation').mockImplementation(async () => snapshot);
+  const submit = vi.spyOn(workspaceApi, 'createEmptyWorkspaceProject')
+    .mockImplementationOnce(async () => {
+      snapshot = { ...initial, timeline: [original, later], available_source_message_ids: ['m2'] };
+      throw new Error('Response lost after registration');
+    })
+    .mockImplementation(async () => ({ accepted: true, session: snapshot }));
+
+  function mount() {
+    const router = createMemoryRouter(createProductRoutes(), { initialEntries: ['/'] });
+    return render(<RouterProvider router={router} />);
+  }
+
+  const first = mount();
+  await user.click(await screen.findByRole('button', { name: 'Create an empty project' }));
+  await user.type(screen.getByRole('textbox', { name: 'Project name' }), 'inventory');
+  await user.click(screen.getByRole('checkbox', { name: 'Start work on the latest selected message after creating the project' }));
+  await user.click(screen.getByRole('button', { name: 'Create and start' }));
+  await screen.findByRole('alert');
+  first.unmount();
+
+  mount();
+  await user.click(await screen.findByRole('button', { name: 'Resume project setup' }));
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit.mock.calls[1][0]).toEqual(submit.mock.calls[0][0]);
+  expect(submit.mock.calls[1][0]).toMatchObject({
+    name: 'inventory', source_message_ids: ['m1'], start_message_id: 'm1',
+  });
+  await user.click(await screen.findByRole('button', { name: 'Create an empty project' }));
+  expect(screen.queryByRole('checkbox', { name: original.content })).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: later.content })).toBeChecked();
+  expect(screen.queryByRole('button', { name: 'Resume project setup' })).not.toBeInTheDocument();
 });

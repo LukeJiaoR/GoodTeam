@@ -2,14 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { workspaceApi } from './workspaceApi';
 
 const DRAFT_KEY = 'goodteam:workspace-pending-message';
+const EMPTY_ENTRY_KEY = 'goodteam:workspace-pending-empty-project';
 const GIT_IN_PROGRESS = new Set(['starting', 'cloning', 'verifying']);
 
-function storageDraft(value) {
+function tabStorage(key, value) {
   try {
-    if (value === undefined) return JSON.parse(sessionStorage.getItem(DRAFT_KEY));
-    if (value) sessionStorage.setItem(DRAFT_KEY, JSON.stringify(value));
-    else sessionStorage.removeItem(DRAFT_KEY);
-  } catch { /* A tab without storage can still use its current draft. */ }
+    if (value === undefined) return JSON.parse(sessionStorage.getItem(key));
+    if (value) sessionStorage.setItem(key, JSON.stringify(value));
+    else sessionStorage.removeItem(key);
+  } catch { /* A tab without storage can still use its current state. */ }
   return null;
 }
 
@@ -24,7 +25,8 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
   const [git, setGit] = useState(null);
   const [gitError, setGitError] = useState(null);
   const generation = useRef(0);
-  const pendingMessage = useRef(storageDraft());
+  const pendingMessage = useRef(tabStorage(DRAFT_KEY));
+  const [savedEmptyEntry, setSavedEmptyEntry] = useState(() => tabStorage(EMPTY_ENTRY_KEY));
   const pendingEntry = useRef(null);
 
   const refresh = useCallback(async ({ signal, quiet = false } = {}) => {
@@ -60,12 +62,12 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
       ? pendingMessage.current.id
       : newId('workspace-message');
     pendingMessage.current = { text: content, id: messageId, attachments };
-    storageDraft(pendingMessage.current);
+    tabStorage(DRAFT_KEY, pendingMessage.current);
     setBusy('message');
     try {
       const result = await api.sendWorkspaceMessage({ message_id: messageId, text: content, attachments });
       pendingMessage.current = null;
-      storageDraft(null);
+      tabStorage(DRAFT_KEY, null);
       setSnapshot({ data: result.session, error: null, status: 'ready' });
       return result;
     } catch (error) {
@@ -77,37 +79,37 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
     }
   }, [api, busy, refresh]);
 
-  const createEmptyProject = useCallback(async ({ parent, name, displayName, sourceMessageIds, startMessageId = '' }) => {
-    if (busy) return false;
-    const signature = JSON.stringify([parent, name, displayName, sourceMessageIds, startMessageId]);
-    const recorded = Object.values(snapshot.data?.entry_operations || {}).find(item =>
-      item.parent === parent && item.name === name && item.display_name === displayName
-      && (item.start_message_id || '') === startMessageId
-      && JSON.stringify(item.source_message_ids) === JSON.stringify(sourceMessageIds));
-    const operationId = pendingEntry.current?.signature === signature
-      ? pendingEntry.current.id
-      : recorded?.operation_id || newId('workspace-entry');
-    pendingEntry.current = { signature, id: operationId };
+  const sessionId = snapshot.data?.session_id;
+  const emptyEntry = savedEmptyEntry?.sessionId === sessionId ? savedEmptyEntry : null;
+
+  const submitEmptyProject = useCallback(async entry => {
+    if (busy || !sessionId) return false;
+    setSavedEmptyEntry(entry);
+    tabStorage(EMPTY_ENTRY_KEY, entry);
     setBusy('create_project');
     try {
-      const result = await api.createEmptyWorkspaceProject({
-        operation_id: operationId,
-        parent,
-        name,
-        display_name: displayName,
-        source_message_ids: sourceMessageIds,
-        start_message_id: startMessageId,
-      });
-      pendingEntry.current = null;
+      const result = await api.createEmptyWorkspaceProject(entry.request);
+      setSavedEmptyEntry(null);
+      tabStorage(EMPTY_ENTRY_KEY, null);
       setSnapshot({ data: result.session, error: null, status: 'ready' });
       return result;
-    } catch (error) {
-      setSnapshot(current => ({ ...current, error, status: current.data ? 'stale' : 'error' }));
-      throw error;
     } finally {
       setBusy('');
     }
-  }, [api, busy, snapshot.data]);
+  }, [api, busy, sessionId]);
+
+  const createEmptyProject = ({ parent, name, displayName, sourceMessageIds, startMessageId = '' }) => {
+    const fields = { parent, name, display_name: displayName,
+      source_message_ids: sourceMessageIds, start_message_id: startMessageId };
+    if (emptyEntry) {
+      const { operation_id, ...savedFields } = emptyEntry.request;
+      if (operation_id && JSON.stringify(savedFields) === JSON.stringify(fields)) {
+        return submitEmptyProject(emptyEntry);
+      }
+    }
+    return submitEmptyProject({ sessionId, request: { operation_id: newId('workspace-entry'), ...fields } });
+  };
+  const resumeEmptyProject = () => emptyEntry && submitEmptyProject(emptyEntry);
 
   const gitId = git?.operation?.operation_id;
   const gitStatus = git?.clone?.status;
@@ -202,6 +204,8 @@ export default function useWorkspaceConversation({ api = workspaceApi } = {}) {
     refresh,
     send,
     createEmptyProject,
+    pendingEmptyProjectName: emptyEntry?.request.display_name,
+    resumeEmptyProject,
     importProject,
     git,
     gitError,
