@@ -1,5 +1,5 @@
 """[INPUT]: 项目根目录、项目配置和准备状态。
-[OUTPUT]: 导入结果、工作台地址和项目模式确认；重复导入和配置冲突共用回读流程。
+[OUTPUT]: 导入结果、工作台地址和项目模式确认；重复导入和配置冲突共用回读；常规就绪读取、确认和更新共用目标校验。
 [POS]: 注册项目并绑定准备状态，配置与就绪文件共用目录描述符校验。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -105,11 +105,7 @@ def confirm_project_mode(
     root: Path,
     mode: str,
 ) -> dict[str, object]:
-    root = Path(root).expanduser().resolve()
-    _validate_root(root)
-    workspace = _validate_workspace_isolation(workspace, root)
-    key = normalize_project_key(project_key)
-    _validate_project_state_destination(workspace, root, key)
+    workspace, root, key = _validated_readiness_target(workspace, project_key, root)
     with _readiness_write(workspace, root, key) as store:
         return store.confirm_mode(
             key,
@@ -126,11 +122,7 @@ def mutate_project_readiness(
 ) -> dict[str, object]:
     """Mutate readiness under the import foundation's binding and inode guards."""
 
-    root = Path(root).expanduser().resolve()
-    _validate_root(root)
-    workspace = _validate_workspace_isolation(workspace, root)
-    key = normalize_project_key(project_key)
-    _validate_project_state_destination(workspace, root, key)
+    workspace, root, key = _validated_readiness_target(workspace, project_key, root)
     with _readiness_write(workspace, root, key) as store:
         return store.mutate(
             key,
@@ -203,11 +195,7 @@ def read_bound_project_readiness(
 ) -> dict[str, object]:
     """Read readiness only after proving its project-key/root binding."""
 
-    root = Path(root).expanduser().resolve()
-    _validate_root(root)
-    workspace = _validate_workspace_isolation(workspace, root)
-    key = normalize_project_key(project_key)
-    _validate_project_state_destination(workspace, root, key)
+    workspace, root, key = _validated_readiness_target(workspace, project_key, root)
     try:
         with _workspace_import_lock(workspace) as workspace_fd:
             readiness = ProjectReadinessStore(workspace, workspace_fd=workspace_fd).read(key)
@@ -223,6 +211,15 @@ def read_bound_project_readiness(
         if exc.errno not in {errno.ELOOP, errno.ENOTDIR}:
             raise
         raise _workspace_not_isolated_error(workspace, root) from exc
+
+
+def _validated_readiness_target(workspace: Path, project_key: str, root: Path) -> tuple[Path, Path, str]:
+    root = Path(root).expanduser().resolve()
+    _validate_root(root)
+    workspace = _validate_workspace_isolation(workspace, root)
+    key = normalize_project_key(project_key)
+    _validate_project_state_destination(workspace, root, key)
+    return workspace, root, key
 
 
 def _validate_project_readiness_binding(

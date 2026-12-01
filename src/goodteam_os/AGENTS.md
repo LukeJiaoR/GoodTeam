@@ -80,7 +80,7 @@ project_continuation_notice.py: 投影续跑交接，显示候选验收、显式
 project_environment.py: Bind existing project dependencies to source worktrees.
 project_feedback_evidence.py: 共用续跑摘要、已绑定报告读取、观察凭据核对及原子保留。
 project_human_feedback.py: 将人工答复绑定到原问题。问题板与 Manager 反馈共用同一套原问题及回执校验。
-project_import.py: 项目导入、工作台入口、模式确认与 readiness 绑定；已登记项目和配置发布冲突共用回读校验。
+project_import.py: 项目导入、工作台入口、模式确认与 readiness 绑定；已登记项目和配置发布冲突共用回读校验；常规就绪读取和写入共用目标校验。
 project_investigation_feedback.py: Observe settled investigation output without accepting it as delivery.
 project_iteration.py: 从任务账投影候选，保留完整验收标准。校验执行选择，保留 Manager 的比较与理由。
 project_iteration_continuation.py: 复用队列续跑，核对接受凭据和候选，登记 Git 交付。
