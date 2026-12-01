@@ -95,7 +95,7 @@ def _extract(data, suffix):
     return text[:MAX_EXTRACTED_CHARS], status, DOCUMENT_TYPES.get(suffix, "text/plain; charset=utf-8")
 
 
-def upload_attachment(workspace, project_key, root, request):
+def upload_attachment(workspace, project_key, root, request, *, directory=None, url_prefix=None):
     name, encoded = request.get("name"), request.get("data")
     if not isinstance(name, str) or not name or len(name) > 200 or any(c in name for c in "/\\\r\n\0"):
         raise ValueError("Choose a file with a valid filename.")
@@ -111,38 +111,39 @@ def upload_attachment(workspace, project_key, root, request):
     if not data or len(data) > MAX_FILE_BYTES:
         raise ValueError("Choose a non-empty attachment of 5 MB or smaller.")
     identifier = hashlib.sha256(str(Path(root).resolve()).encode() + b"\0" + name.encode() + b"\0" + data).hexdigest()
-    directory = _directory(workspace, project_key) / identifier
-    if (directory / "metadata.json").is_file():
-        return read_attachment(workspace, project_key, root, identifier)[0]
+    attachment_directory = (directory or _directory(workspace, project_key)) / identifier
+    if (attachment_directory / "metadata.json").is_file():
+        return read_attachment(workspace, project_key, root, identifier, directory=directory)[0]
     try:
         text, status, media_type = _extract(data, suffix)
     except Exception as exc:
         raise ValueError("Cannot read this attachment. Check its format, remove passwords, or export a smaller file.") from exc
+    url_prefix = url_prefix or f"/api/projects/{quote(project_key, safe='')}/task-assistant/attachments"
     metadata = {"id": identifier, "name": name, "size": len(data), "media_type": media_type, "status": status,
-                "url": f"/api/projects/{quote(project_key, safe='')}/task-assistant/attachments/{identifier}"}
-    directory.mkdir(parents=True, exist_ok=True)
+                "url": f"{url_prefix}/{identifier}"}
+    attachment_directory.mkdir(parents=True, exist_ok=True)
     # Original bytes and extraction are published together; duplicate uploads have the same identity.
-    original = directory / ("original" + suffix)
-    with NamedTemporaryFile(dir=directory, delete=False) as output:
+    original = attachment_directory / ("original" + suffix)
+    with NamedTemporaryFile(dir=attachment_directory, delete=False) as output:
         output.write(data)
         original_temporary = Path(output.name)
     original_temporary.replace(original)
     record = {**metadata, "project_root": str(Path(root).resolve()), "filename": original.name, "text": text}
-    with NamedTemporaryFile(dir=directory, mode="w", encoding="utf-8", delete=False) as output:
+    with NamedTemporaryFile(dir=attachment_directory, mode="w", encoding="utf-8", delete=False) as output:
         json.dump(record, output, ensure_ascii=False)
         metadata_temporary = Path(output.name)
-    metadata_temporary.replace(directory / "metadata.json")
+    metadata_temporary.replace(attachment_directory / "metadata.json")
     return metadata
 
 
-def read_attachment(workspace, project_key, root, identifier):
+def read_attachment(workspace, project_key, root, identifier, *, directory=None):
     if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{64}", identifier):
         raise ValueError("Invalid attachment reference.")
-    directory = _directory(workspace, project_key) / identifier
+    attachment_directory = (directory or _directory(workspace, project_key)) / identifier
     try:
-        record = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
-        original = directory / record["filename"]
-        if record["project_root"] != str(Path(root).resolve()) or original.resolve().parent != directory.resolve() or original.is_symlink():
+        record = json.loads((attachment_directory / "metadata.json").read_text(encoding="utf-8"))
+        original = attachment_directory / record["filename"]
+        if record["project_root"] != str(Path(root).resolve()) or original.resolve().parent != attachment_directory.resolve() or original.is_symlink():
             raise ValueError("Attachment is unavailable for this project.")
         data = original.read_bytes()
         expected = hashlib.sha256(str(Path(root).resolve()).encode() + b"\0" + record["name"].encode() + b"\0" + data).hexdigest()
@@ -153,12 +154,12 @@ def read_attachment(workspace, project_key, root, identifier):
     return {key: record[key] for key in ("id", "name", "size", "media_type", "status", "url")}, original, record["text"]
 
 
-def resolve_attachments(workspace, project_key, root, identifiers):
+def resolve_attachments(workspace, project_key, root, identifiers, *, directory=None):
     if not isinstance(identifiers, list) or len(identifiers) > MAX_ATTACHMENTS:
         raise ValueError("Attach up to 6 files per message.")
     if any(not isinstance(item, str) for item in identifiers) or len(set(identifiers)) != len(identifiers):
         raise ValueError("Attachment references must be unique IDs.")
-    return [read_attachment(workspace, project_key, root, item)[0] for item in identifiers]
+    return [read_attachment(workspace, project_key, root, item, directory=directory)[0] for item in identifiers]
 
 
 def attachment_context(workspace, project_key, root, session, message_id, *, include_history=True):

@@ -126,6 +126,7 @@ test_web_cors.py: CORS response-header policy, independent of POST execution aut
 test_web_search.py: 验证 web search 的行为。
 test_worker_invocation_context.py: Real job persistence/readback with fixture states, not live-model acceptance.
 test_worker_output_context.py: Offline original Runtime entry -> existing Manager observation contract.
+test_workspace_entry.py: 首屏会话来源、真实目录回执与附件作用域。
 test_worker_retry_evidence_process.py: 验证离线 CLI 心跳和终态的写入顺序、超时、重试凭据与产物留存。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

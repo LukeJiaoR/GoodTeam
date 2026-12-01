@@ -106,12 +106,14 @@
 .settings-sections a { display: flex; align-items: center; gap: 9px; padding: 9px 12px; color: var(--product-text-muted); border-radius: 6px; text-decoration: none; font-size: 14px; }
 .settings-sections a:hover { background: var(--product-surface-muted); color: var(--product-text); }
 .settings-sections a[aria-current] { background: var(--product-accent-soft); color: var(--product-accent-strong); font-weight: 600; }
-.settings-sections a:focus-visible, .settings-text-link:focus-visible { outline: 2px solid var(--product-focus); outline-offset: 2px; }
+.settings-sections a:focus-visible, .settings-text-link:focus-visible, .settings-return-link:focus-visible { outline: 2px solid var(--product-focus); outline-offset: 2px; }
 .provider-settings__heading { flex-wrap: nowrap; }
 .provider-settings__heading header { flex: 1 1 0; }
 .provider-settings__toolbar { align-self: flex-start; }
 .provider-settings__empty { padding: 24px 0 8px; }
 .settings-text-link { color: var(--product-accent-strong); display: inline-block; margin-top: 16px; }
+.settings-return-link { color: var(--product-accent-strong); font-weight: 650; text-decoration: none; }
+.settings-return-link:hover { text-decoration: underline; }
 .agent-connections__rows { margin-top: 12px; }
 .agent-connection { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(180px, 2fr); align-items: start; gap: 12px; border-top: 1px solid var(--product-border); padding: 14px 0; }
 .agent-connection__identity { display: grid; gap: 3px; }
