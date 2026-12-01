@@ -687,15 +687,15 @@ def _capture_git(
 
     parsed_status = _parse_status(status)
     policy_exclusions: dict[str, str] = {}
-    all_eligible_status = []
+    eligible_status = []
     for item in parsed_status:
         reason = _status_exclusion_reason(item)
         if reason is not None:
             _record_policy_exclusion(policy_exclusions, str(item["path"]), reason)
             continue
-        all_eligible_status.append(item)
-    eligible_status = list(all_eligible_status)
+        eligible_status.append(item)
     all_index_records = _parse_index_records(index)
+    eligible_index = []
     index_paths: set[str] = set()
     gitlink_paths: set[str] = set()
     for item in all_index_records:
@@ -703,6 +703,7 @@ def _capture_git(
         if reason is not None:
             _record_policy_exclusion(policy_exclusions, str(item["path"]), reason)
             continue
+        eligible_index.append(item)
         index_paths.add(str(item["path"]))
         if item["mode"] == "160000" and item["stage"] == 0:
             gitlink_paths.add(str(item["path"]))
@@ -745,25 +746,15 @@ def _capture_git(
         for path in included_paths
         if path not in omitted_paths and path not in gitlink_paths
     ]
-    canonical_status = _status_identity_records(
-        eligible_status,
-        excluded_paths=content_scope_state["excluded_paths"],
-    )
-    canonical_index = _index_identity_records(
-        [
-            item
-            for item in all_index_records
-            if _index_exclusion_reason(item) is None
-        ]
-    )
+    canonical_status = _identity_records([
+        item for item in eligible_status if str(item["path"]) not in content_scope_state["excluded_paths"]
+    ])
+    canonical_index = _identity_records(eligible_index)
     source_control = {
         "kind": "git",
         "head_sha": head_sha,
         "branch": branch,
-        "dirty": any(
-            str(item["path"]) not in content_scope_state["excluded_paths"]
-            for item in eligible_status
-        ),
+        "dirty": bool(canonical_status),
         "object_format": object_format,
         "status_digest": _digest_json(canonical_status),
         "index_digest": _digest_json(canonical_index),
@@ -1498,62 +1489,33 @@ def _parse_index_records(value: bytes) -> list[dict[str, object]]:
         if not record:
             continue
         metadata, separator, raw_path = record.partition(b"\t")
-        if not separator:
-            raise RepositorySnapshotError(
-                "repository_snapshot_failed",
-                "Read-only Git index output was invalid.",
-            )
         parts = metadata.split(b" ")
-        if len(parts) != 3:
-            raise RepositorySnapshotError(
-                "repository_snapshot_failed",
-                "Read-only Git index output was invalid.",
-            )
+        if not separator or len(parts) != 3:
+            raise _index_invalid()
         try:
             stage = int(os.fsdecode(parts[2]))
         except ValueError as exc:
-            raise RepositorySnapshotError(
-                "repository_snapshot_failed",
-                "Read-only Git index output was invalid.",
-            ) from exc
-        records.append(
-            {
-                "mode": os.fsdecode(parts[0]),
-                "oid": os.fsdecode(parts[1]),
-                "stage": stage,
-                "path": _canonical_git_path(raw_path),
-                "record": record,
-                "identity": {
-                    "mode": os.fsdecode(parts[0]),
-                    "oid": os.fsdecode(parts[1]),
-                    "stage": stage,
-                    "path": _canonical_git_path(raw_path),
-                },
-            }
-        )
+            raise _index_invalid() from exc
+        identity = {
+            "mode": os.fsdecode(parts[0]),
+            "oid": os.fsdecode(parts[1]),
+            "stage": stage,
+            "path": _canonical_git_path(raw_path),
+        }
+        records.append({**identity, "record": record, "identity": identity})
     records.sort(key=lambda item: _canonical_json(item["identity"]))
     return records
 
 
-def _status_identity_records(
-    items: list[dict[str, object]],
-    *,
-    excluded_paths: set[str] | None = None,
-) -> list[dict[str, object]]:
-    excluded_paths = excluded_paths or set()
-    records = [
-        dict(item["identity"])
-        for item in items
-        if str(item["path"]) not in excluded_paths
-    ]
-    records.sort(key=_canonical_json)
-    return records
+def _index_invalid() -> RepositorySnapshotError:
+    return RepositorySnapshotError(
+        "repository_snapshot_failed",
+        "Read-only Git index output was invalid.",
+    )
 
 
-def _index_identity_records(items: list[dict[str, object]]) -> list[dict[str, object]]:
-    records = [dict(item["identity"]) for item in items]
-    records.sort(key=_canonical_json)
-    return records
+def _identity_records(items: list[dict[str, object]]) -> list[dict[str, object]]:
+    return sorted((dict(item["identity"]) for item in items), key=_canonical_json)
 
 
 def _ignored_path(path: object) -> bool:
