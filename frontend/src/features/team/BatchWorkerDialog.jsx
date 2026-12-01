@@ -6,11 +6,10 @@
  */
 import { ChevronDown } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
-import Button from '../../components/ui/Button';
 import ProductError from '../../components/ui/ProductError';
 import RuntimeFields from './RuntimeFields';
 import { batchWorkerPlan, groupTeamRoles, initialWorkerRuntime } from './teamModel';
-import TeamDialogFrame from './TeamDialogFrame';
+import TeamDialogFrame, { TeamDialogActions } from './TeamDialogFrame';
 
 function ResponsibilitySelection({ group, selected, setSelected, t }) {
   const [expanded, setExpanded] = useState(false);
@@ -91,10 +90,8 @@ export default function BatchWorkerDialog({ roles, roleLabel, defaultProvider, a
         </div>
       </fieldset>
       {error ? <div className="team-dialog__error"><ProductError error={error} t={t} /></div> : null}
-      <footer className="team-dialog__footer">
-        <Button variant="secondary" disabled={saving} onClick={onClose}>{t('team.dialog.cancel')}</Button>
-        <Button type="submit" busy={saving} disabled={!commands.length}>{t('team.bulk.save')}</Button>
-      </footer>
+      <TeamDialogActions onClose={onClose} closeDisabled={saving} closeLabel={t('team.dialog.cancel')}
+        submit={{ busy: saving, disabled: !commands.length, label: t('team.bulk.save') }} />
     </TeamDialogFrame>
   );
 }

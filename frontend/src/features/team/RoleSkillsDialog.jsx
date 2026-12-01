@@ -8,7 +8,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import Button from '../../components/ui/Button';
 import ProductError from '../../components/ui/ProductError';
-import TeamDialogFrame from './TeamDialogFrame';
+import TeamDialogFrame, { TeamDialogActions } from './TeamDialogFrame';
 import useSkillLibrary from './useSkillLibrary';
 
 const EMPTY_SKILLS = [];
@@ -319,18 +319,13 @@ export default function RoleSkillsDialog({
         </div>
       </div>
 
-      <footer className="team-dialog__footer">
+      <TeamDialogActions onClose={onClose} closeDisabled={saving || refreshing} closeLabel={t('team.dialog.cancel')}
+        submit={{ busy: saving, disabled: submitBlocked, label: t(mode === 'default' ? 'team.roleSkills.restoreDefault' : 'team.roleSkills.save') }}>
         <Button variant="secondary" type="button" disabled={saving || refreshing} onClick={refreshCurrent}>
           <RefreshCw aria-hidden="true" size={14} />
           {t('team.roleSkills.refresh')}
         </Button>
-        <Button variant="secondary" type="button" disabled={saving || refreshing} onClick={onClose}>
-          {t('team.dialog.cancel')}
-        </Button>
-        <Button type="submit" disabled={submitBlocked} busy={saving}>
-          {mode === 'default' ? t('team.roleSkills.restoreDefault') : t('team.roleSkills.save')}
-        </Button>
-      </footer>
+      </TeamDialogActions>
     </TeamDialogFrame>
   );
 }

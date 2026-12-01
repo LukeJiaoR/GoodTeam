@@ -1,11 +1,12 @@
 /**
  * [INPUT]: Team 对话框标题、关闭策略和内容。
- * [OUTPUT]: 共享的无障碍对话框、标题、关闭按钮与焦点边界。
+ * [OUTPUT]: 共享的无障碍对话框、标题、焦点边界与底部操作。
  * [POS]: 只处理呈现与关闭动作，不参与提交。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { X } from 'lucide-react';
 import { useId, useRef } from 'react';
+import Button from '../../components/ui/Button';
 import useTeamDialog from './useTeamDialog';
 
 export default function TeamDialogFrame({
@@ -37,5 +38,15 @@ export default function TeamDialogFrame({
         {children}
       </Frame>
     </div>
+  );
+}
+
+export function TeamDialogActions({ onClose, closeLabel, closeDisabled, submit, children }) {
+  return (
+    <footer className="team-dialog__footer">
+      {children}
+      <Button variant="secondary" disabled={closeDisabled} onClick={onClose}>{closeLabel}</Button>
+      {submit ? <Button type="submit" busy={submit.busy} disabled={submit.disabled}>{submit.label}</Button> : null}
+    </footer>
   );
 }

@@ -23,7 +23,7 @@ import { saveAssistantRuntime } from './saveAssistantRuntime';
 import ResponsibilityGroup from './ResponsibilityGroup';
 import RoleSkillsDialog from './RoleSkillsDialog';
 import SkillLibraryPanel from './SkillLibraryPanel';
-import TeamDialogFrame from './TeamDialogFrame';
+import TeamDialogFrame, { TeamDialogActions } from './TeamDialogFrame';
 import { buildTeamModel, capabilityCounts, groupTeamRoles } from './teamModel';
 
 function newCommandKey() {
@@ -146,9 +146,7 @@ function HistoryPanel({ api, projectKey, onClose, t }) {
           </article>
         ))}
       </div>
-      <footer className="team-dialog__footer">
-        <Button variant="secondary" onClick={onClose}>{t('team.history.close')}</Button>
-      </footer>
+      <TeamDialogActions onClose={onClose} closeLabel={t('team.history.close')} />
     </TeamDialogFrame>
   );
 }

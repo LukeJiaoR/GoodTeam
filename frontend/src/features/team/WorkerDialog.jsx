@@ -5,10 +5,9 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useRef, useState } from 'react';
-import Button from '../../components/ui/Button';
 import ProductError from '../../components/ui/ProductError';
 import RuntimeFields from './RuntimeFields';
-import TeamDialogFrame from './TeamDialogFrame';
+import TeamDialogFrame, { TeamDialogActions } from './TeamDialogFrame';
 import { groupTeamRoles, newWorkerRuntime, workerCreateCommand, workerEditCommands } from './teamModel';
 import './team.css';
 
@@ -123,10 +122,9 @@ export default function WorkerDialog({ presentation = 'dialog', children, agents
 
       {children}
 
-      <footer className="team-dialog__footer">
-        <Button variant="secondary" disabled={saving} onClick={onClose}>{t(manager && verification?.saved ? 'team.dialog.close' : 'team.dialog.cancel')}</Button>
-        <Button type="submit" busy={saving} disabled={locked}>{manager ? t('team.dialog.saveAndCheck') : editing ? t('team.dialog.saveWorker') : t('team.dialog.createWorker')}</Button>
-      </footer>
+      <TeamDialogActions onClose={onClose} closeDisabled={saving}
+        closeLabel={t(manager && verification?.saved ? 'team.dialog.close' : 'team.dialog.cancel')}
+        submit={{ busy: saving, disabled: locked, label: t(manager ? 'team.dialog.saveAndCheck' : editing ? 'team.dialog.saveWorker' : 'team.dialog.createWorker') }} />
     </TeamDialogFrame>
   );
 }

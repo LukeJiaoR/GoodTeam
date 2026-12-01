@@ -11,7 +11,7 @@ RoleSkillsDialog.jsx: 为项目角色选择并保存 Skill 绑定。
 RoleSkillsDialog.test.jsx: 验证版本选择与草稿打开时的绑定、团队修订号。
 RuntimeFields.jsx: 根据目录和运行规则显示模型与推理深度字段。
 SkillLibraryPanel.jsx: 查询 Skill 库并导入本地 Skill。
-TeamDialogFrame.jsx: 共用 Team 对话框外框、标题及关闭按钮，由调用方决定忙碌时能否关闭。
+TeamDialogFrame.jsx: 共用 Team 对话框的外框、焦点与底部关闭、提交按钮；忙碌和提交策略仍由调用方决定。
 TeamDialogFrame.test.jsx: 核对外框焦点、关闭策略和表单提交。
 TeamPage.jsx: 按职责配置角色。独立视图管理 Worker，切换项目时关闭原项目的草稿与历史，并取消历史读取。
 TeamPage.test.jsx: 验证切换团队后迟到的审计事件不会出现在新项目。

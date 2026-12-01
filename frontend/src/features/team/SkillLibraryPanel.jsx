@@ -2,7 +2,7 @@ import { PackageOpen, RefreshCw } from 'lucide-react';
 import { useRef, useState } from 'react';
 import Button from '../../components/ui/Button';
 import ProductError from '../../components/ui/ProductError';
-import TeamDialogFrame from './TeamDialogFrame';
+import TeamDialogFrame, { TeamDialogActions } from './TeamDialogFrame';
 import useSkillLibrary from './useSkillLibrary';
 
 function commandKey() {
@@ -173,9 +173,7 @@ export default function SkillLibraryPanel({ api, onClose, t }) {
         </section>
       </div>
 
-      <footer className="team-dialog__footer">
-        <Button variant="secondary" disabled={mutating} onClick={onClose}>{t('team.skills.close')}</Button>
-      </footer>
+      <TeamDialogActions onClose={onClose} closeDisabled={mutating} closeLabel={t('team.skills.close')} />
     </TeamDialogFrame>
   );
 }

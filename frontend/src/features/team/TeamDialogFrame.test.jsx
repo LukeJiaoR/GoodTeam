@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, test, vi } from 'vitest';
-import TeamDialogFrame from './TeamDialogFrame';
+import TeamDialogFrame, { TeamDialogActions } from './TeamDialogFrame';
 
 test('the shared frame preserves form focus, dismissal policy, and submission', () => {
   const submit = vi.fn((event) => event.preventDefault());
@@ -41,4 +41,32 @@ test('the shared frame preserves form focus, dismissal policy, and submission', 
   expect(dialog).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
   expect(trigger.parentElement).not.toHaveAttribute('inert');
+});
+
+test('footer actions keep close, refresh and submit behavior separate', () => {
+  const onClose = vi.fn();
+  const onSubmit = vi.fn((event) => event.preventDefault());
+  const onRefresh = vi.fn();
+  const fixture = (submit, closeDisabled = false) => <form onSubmit={onSubmit}>
+    <TeamDialogActions onClose={onClose} closeDisabled={closeDisabled} closeLabel="Cancel" submit={submit}>
+      <button type="button" onClick={onRefresh}>Refresh</button>
+    </TeamDialogActions>
+  </form>;
+  const view = render(fixture({ label: 'Save', busy: true }, true));
+  const footer = within(view.container.querySelector('footer'));
+  expect(footer.getAllByRole('button').map(button => button.textContent)).toEqual(['Refresh', 'Cancel', 'Save']);
+  expect(footer.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  expect(footer.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true');
+  fireEvent.click(footer.getByRole('button', { name: 'Refresh' }));
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(onSubmit).not.toHaveBeenCalled();
+
+  view.rerender(fixture({ label: 'Save' }));
+  fireEvent.click(footer.getByRole('button', { name: 'Save' }));
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+  view.rerender(fixture(undefined));
+  expect(footer.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  fireEvent.click(footer.getByRole('button', { name: 'Cancel' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onSubmit).toHaveBeenCalledTimes(1);
 });
