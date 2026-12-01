@@ -30,7 +30,16 @@ test('validates attention counts while keeping launcher navigation available on 
 test('attention links preserve the exact target and encode project identity', () => {
   const url = new URL(attentionHref('A /', preparation), 'https://local.test');
   expect(url.pathname).toBe('/projects/A%20%2F/work');
-  expect(readAttentionSelection(url.searchParams)).toMatchObject({ id: preparation.id, target_id: preparation.target_id });
+  expect(readAttentionSelection(url.searchParams)).toEqual({ id: preparation.id,
+    source: preparation.source, kind: preparation.kind, target_id: preparation.target_id });
+  expect(readAttentionSelection(new URLSearchParams('tab=work'))).toBeNull();
+  for (const key of ['attention', 'attention_source', 'attention_kind', 'attention_target']) {
+    const duplicate = new URLSearchParams(url.search);
+    duplicate.append(key, duplicate.get(key));
+    expect(readAttentionSelection(duplicate)).toEqual({ invalid: true });
+    duplicate.delete(key);
+    expect(readAttentionSelection(duplicate)).toEqual({ invalid: true });
+  }
 });
 
 describe('exact current resource binding', () => {

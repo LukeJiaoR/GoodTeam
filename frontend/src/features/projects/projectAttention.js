@@ -2,6 +2,7 @@ import { routes } from '../../lib/routing/routes';
 
 export const ATTENTION_KINDS = ['blocked', 'needs_input'];
 const SOURCES = ['readiness', 'assistant', 'continuation'];
+const SELECTION_FIELDS = Object.entries({ attention: 'id', attention_source: 'source', attention_kind: 'kind', attention_target: 'target_id' });
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const identity = (value) => typeof value === 'string' && Boolean(value.trim())
   && value === value.trim() && ![...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) && !['.', '..'].includes(value);
@@ -57,17 +58,14 @@ export function attentionOverview(projects) {
 }
 
 export function attentionHref(projectKey, item) {
-  const query = new URLSearchParams({ attention: item.id, attention_source: item.source,
-    attention_kind: item.kind, attention_target: item.target_id });
+  const query = new URLSearchParams(SELECTION_FIELDS.map(([key, field]) => [key, item[field]]));
   return `${routes.projectWork(projectKey)}?${query}`;
 }
 
 export function readAttentionSelection(search) {
-  const keys = ['attention', 'attention_source', 'attention_kind', 'attention_target'];
-  if (!keys.some(key => search.has(key))) return null;
-  if (keys.some(key => search.getAll(key).length !== 1 || !identity(search.get(key)))) return { invalid: true };
-  const selection = { id: search.get('attention'), source: search.get('attention_source'),
-    kind: search.get('attention_kind'), target_id: search.get('attention_target') };
+  if (!SELECTION_FIELDS.some(([key]) => search.has(key))) return null;
+  if (SELECTION_FIELDS.some(([key]) => search.getAll(key).length !== 1 || !identity(search.get(key)))) return { invalid: true };
+  const selection = Object.fromEntries(SELECTION_FIELDS.map(([key, field]) => [field, search.get(key)]));
   return SOURCES.includes(selection.source) && ATTENTION_KINDS.includes(selection.kind)
     ? selection : { invalid: true };
 }
@@ -79,8 +77,7 @@ export function resolveAttentionFocus({ selection, projectKey, projects, data, f
   if (freshness !== 'ready') return { status: freshness === 'loading' ? 'loading' : 'unavailable' };
   const project = projects.find(entry => entry.project.project_key === projectKey);
   if (!project?.attention) return { status: 'unavailable' };
-  const item = project.attention.items.find(candidate => ['id', 'source', 'kind', 'target_id']
-    .every(key => candidate[key] === selection[key]));
+  const item = project.attention.items.find(candidate => SELECTION_FIELDS.every(([, field]) => candidate[field] === selection[field]));
   if (!item) return { status: 'changed' };
   const workspace = data?.team_workspace;
   const mission = workspace?.mission;
@@ -120,24 +117,22 @@ export function resolveAttentionFocus({ selection, projectKey, projects, data, f
   return { status: 'current', item, target };
 }
 
+function translateAttention(t, key, fallback) {
+  const label = t(key);
+  return label === key ? fallback : label;
+}
+
 export function attentionReason(item, t) {
-  if (item.source === 'continuation') {
-    const key = `work.manager.continuation.reason.${item.reason}`;
-    return t(key) === key ? item.reason : t(key);
-  }
+  if (item.source === 'continuation') return translateAttention(t, `work.manager.continuation.reason.${item.reason}`, item.reason);
   const localKey = `projects.attention.reason.${item.reason}`;
   const local = t(localKey);
   if (local !== localKey) return local;
-  const sharedKey = `work.manager.attentionReasons.${item.reason}`;
-  const shared = t(sharedKey);
-  return shared !== sharedKey ? shared : item.reason;
+  return translateAttention(t, `work.manager.attentionReasons.${item.reason}`, item.reason);
 }
 
 
 export function attentionTitle(item, t) {
   if (item.source === 'continuation') return t('projects.attention.continuation.title');
   if (item.source !== 'readiness') return item.title;
-  const key = `projects.attention.step.${item.target_id}`;
-  const label = t(key);
-  return label !== key ? label : item.title;
+  return translateAttention(t, `projects.attention.step.${item.target_id}`, item.title);
 }
