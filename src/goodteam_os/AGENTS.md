@@ -134,5 +134,6 @@ worker_output_context.py: Bounded, invocation-bound Worker output. Never a contr
 worker_setup.py: Read optional project setup context for ordinary Planner/Worker tasks.
 worker_routing.py: 绑定已选 Worker 的执行器、模型与作业输入。
 workers.py: Worker 作业、运行时、结果持久化与各后端的本地就绪报告。
+workspace_entry.py: 工作空间无项目对话、空项目幂等登记回执与原始需求来源绑定。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md
