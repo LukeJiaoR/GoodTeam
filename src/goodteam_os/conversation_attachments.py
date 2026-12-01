@@ -136,7 +136,7 @@ def upload_attachment(workspace, project_key, root, request, *, directory=None, 
     return metadata
 
 
-def read_attachment(workspace, project_key, root, identifier, *, directory=None):
+def read_attachment(workspace, project_key, root, identifier, *, directory=None, include_image_bytes=False):
     if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{64}", identifier):
         raise ValueError("Invalid attachment reference.")
     attachment_directory = (directory or _directory(workspace, project_key)) / identifier
@@ -145,13 +145,20 @@ def read_attachment(workspace, project_key, root, identifier, *, directory=None)
         original = attachment_directory / record["filename"]
         if record["project_root"] != str(Path(root).resolve()) or original.resolve().parent != attachment_directory.resolve() or original.is_symlink():
             raise ValueError("Attachment is unavailable for this project.")
-        data = original.read_bytes()
+        with original.open("rb") as stream:
+            data = stream.read(MAX_FILE_BYTES + 1)
+        if not data or len(data) > MAX_FILE_BYTES:
+            raise ValueError("Attachment content changed. Upload it again.")
         expected = hashlib.sha256(str(Path(root).resolve()).encode() + b"\0" + record["name"].encode() + b"\0" + data).hexdigest()
         if expected != identifier:
             raise ValueError("Attachment content changed. Upload it again.")
     except (OSError, KeyError, json.JSONDecodeError) as exc:
         raise ValueError("Attachment is unavailable. Upload it again.") from exc
-    return {key: record[key] for key in ("id", "name", "size", "media_type", "status", "url")}, original, record["text"]
+    result = ({key: record[key] for key in ("id", "name", "size", "media_type", "status", "url")},
+              original, record["text"])
+    if include_image_bytes:
+        return (*result, data if record["status"] == "image" else None)
+    return result
 
 
 def resolve_attachments(workspace, project_key, root, identifiers, *, directory=None):

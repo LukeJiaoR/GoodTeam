@@ -1,10 +1,14 @@
 import base64
+import io
+import json
 import threading
 
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
+from goodteam_os import workspace_bot
 from goodteam_os.assistant_intake import native_intake_sources
 from goodteam_os.assistant_requests import update_request
 from goodteam_os.conversation_attachments import read_attachment
@@ -14,8 +18,6 @@ from goodteam_os.workspace_entry import WorkspaceEntryError, WorkspaceProjectEnt
 
 @pytest.fixture
 def offline_bot(monkeypatch):
-    from goodteam_os import workspace_bot
-
     observed = []
 
     def reply(messages, references):
@@ -35,7 +37,11 @@ def test_workspace_chat_binds_original_messages_and_replays_empty_project_entry(
     service = WorkspaceProjectEntryService(workspace)
 
     file = service.upload_attachment({"name": "fields.txt", "data": base64.b64encode(b"SKU, quantity").decode()})
-    first = service.send_message(message_id="workspace-message-1", text="想做库存工具", attachment_ids=[file["id"]])
+    pixels = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(pixels, format="PNG")
+    image = service.upload_attachment({"name": "example.png", "data": base64.b64encode(pixels.getvalue()).decode()})
+    first = service.send_message(message_id="workspace-message-1", text="想做库存工具",
+                                 attachment_ids=[file["id"], image["id"]])
     second = service.send_message(message_id="workspace-message-2", text="第一版只记入库")
     action = next(item["details"]["entry_action"] for item in reversed(second["session"]["timeline"])
                   if item.get("details", {}).get("entry_action"))
@@ -44,6 +50,12 @@ def test_workspace_chat_binds_original_messages_and_replays_empty_project_entry(
     assert [item["content"] for item in offline_bot[1][0]] == [
         "想做库存工具", "Which fields does an inventory receipt need?", "第一版只记入库",
     ]
+    text, visual = workspace_bot._build_input(*offline_bot[1], tmp_path)
+    assert visual["type"] == "localImage" and Path(visual["path"]).read_bytes() == pixels.getvalue()
+    references = json.loads(text["text"])["attachments"]
+    assert [reference["id"] for reference in references] == [file["id"], image["id"]]
+    assert all(reference["message_id"] == "workspace-message-1" for reference in references)
+    assert references[0]["text"] == "SKU, quantity" and references[1]["image_index"] == 1
     with pytest.raises(WorkspaceEntryError, match="different input"):
         service.send_message(message_id="workspace-message-2", text="修改原话")
     service.send_message(message_id="workspace-message-2", text="第一版只记入库")
@@ -98,8 +110,32 @@ def test_workspace_chat_binds_original_messages_and_replays_empty_project_entry(
     with pytest.raises(WorkspaceEntryError, match="no longer available"):
         service.create_empty_project(operation_id="second-project", parent=str(parent), name="other",
                                      source_message_ids=["workspace-message-1"])
+    service.send_message(message_id="different-project", text="I want a recipe tool.")
+    assert offline_bot[-1][1] == []
     assert len([item for item in TaskAssistantSessionStore(workspace, project["project_key"]).read()["timeline"]
                 if item.get("event") == "workspace_project_bound"]) == 1
+
+
+def test_workspace_chat_only_recovers_recent_valid_attachments_within_turn_budget(tmp_path, offline_bot):
+    service = WorkspaceProjectEntryService(tmp_path / "workspace")
+    files = [service.upload_attachment({"name": f"file-{n}.txt", "data": base64.b64encode(b"a" * 5000).decode()})
+             for n in range(7)]
+    service.store.save_message("old-files", "Historical attachments", files[:6])
+    service.send_message(message_id="last-file", text="This file is more recent.", attachment_ids=[files[-1]["id"]])
+    references = offline_bot[-1][1]
+    assert [item["id"] for item in references] == [files[-1]["id"], *(item["id"] for item in files[:5])]
+    assert all(len(item["text"]) == 4000 and item["excerpt_truncated"] for item in references)
+
+    _, path, _ = service.read_attachment(files[-1]["id"])
+    path.write_text("Altered after upload.")
+    service.send_message(message_id="missing-file", text="Can you still read that file?")
+    unavailable = offline_bot[-1][1][0]
+    assert unavailable["id"] == files[-1]["id"] and unavailable["status"] == "unavailable"
+    assert "text" not in unavailable
+    for index in range(22):
+        service.store.save_message(f"filler-{index}", "Continue discussing the same app.", [])
+    service.send_message(message_id="follow-up", text="What was in the more recent attachment?")
+    assert offline_bot[-1][1] == []
 
 
 def test_workspace_entry_does_not_overwrite_an_unclaimed_directory(tmp_path, offline_bot):

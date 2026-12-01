@@ -50,6 +50,20 @@ def native_intake_sources(session, logical_ids):
     return []
 
 
+def selected_workspace_reference(session, sources):
+    """Use the latest selected, accepted handoff in this project's conversation."""
+    selected = {item["message_id"]: item["content"] for item in sources}
+    requests = session.get("assistant_requests", {})
+    for item in reversed(session.get("timeline", [])):
+        identifier = item["message_id"]
+        if identifier in selected:
+            request = requests.get(identifier, {})
+            reference = request.get("workspace_reference")
+            if request.get("text") == selected[identifier] and reference:
+                return reference
+    return None
+
+
 def resolve_intake_sources(session, message_id, intake):
     """Resolve model-selected IDs to exact human text before any draft mutation."""
     if not intake:
