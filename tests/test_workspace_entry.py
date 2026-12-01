@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from goodteam_os.assistant_intake import native_intake_sources
+from goodteam_os.assistant_requests import update_request
 from goodteam_os.conversation_attachments import read_attachment
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
 from goodteam_os.workspace_entry import WorkspaceEntryError, WorkspaceProjectEntryService
@@ -71,7 +72,11 @@ def test_workspace_chat_binds_original_messages_and_replays_empty_project_entry(
     assert created["session"]["available_source_message_ids"] == []
     store = TaskAssistantSessionStore(workspace, project["project_key"])
     store.append_message("accepted-start", "user", "开始")
-    store.mark_workspace_start("开始", "accepted-start")
+    update_request(store, "accepted-start", text="开始", attempt=1, status="running", capture_workspace_reference=True)
+    assert store.read()["assistant_requests"]["accepted-start"]["workspace_reference"]["messages"] == [
+        {"message_id": "workspace-message-1", "content": "想做库存工具"},
+        {"message_id": "workspace-message-2", "content": "第一版只记入库"},
+    ]
     assert native_intake_sources(store.read(), ["accepted-start"]) == [
         {"message_id": "accepted-start", "content": "开始"},
     ]

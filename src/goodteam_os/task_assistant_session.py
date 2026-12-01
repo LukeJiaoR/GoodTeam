@@ -28,6 +28,17 @@ _NO_TEAM_CONFIRMATION = object()
 _WORKSPACE_START_COMMANDS = {"开始", "开始吧", "先做第一步", "start", "begin", "go ahead", "let's start", "lets start"}
 
 
+def workspace_reference_for_request(session, *, text, message_id):
+    binding = session.get("workspace_binding")
+    if not binding:
+        return None
+    if binding.get("status") == "pending" and text.strip().lower().rstrip("。.!！") in _WORKSPACE_START_COMMANDS:
+        binding.update(status="started", handoff_message_id=message_id, started_at=_now())
+    return {"workspace_session_id": binding["workspace_session_id"], "operation_id": binding["operation_id"],
+            "messages": [{"message_id": item["message_id"], "content": item["content"]}
+                         for item in binding.get("source_messages", [])]}
+
+
 class TaskAssistantSessionStore:
     def __init__(self, workspace: Path, project_key: str):
         self.workspace = Path(workspace)
@@ -68,17 +79,6 @@ class TaskAssistantSessionStore:
         if source is not None:
             fields["source"] = dict(source)
         return self._append_entry(identifier, fields)
-
-    def mark_workspace_start(self, text, message_id):
-        if text.strip().lower().rstrip("。.!！") not in _WORKSPACE_START_COMMANDS:
-            return
-
-        def mutate(session):
-            binding = session.get("workspace_binding")
-            if binding and binding.get("status") == "pending":
-                binding.update(status="started", handoff_message_id=message_id, started_at=_now())
-            return session
-        self._mutate(mutate)
 
     def bind_workspace_sources(self, binding):
         def mutate(session):

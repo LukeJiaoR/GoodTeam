@@ -56,11 +56,17 @@ def serialized_decision(method):
     return wrapped
 
 
-def update_request(store, message_id, **values):
+def update_request(store, message_id, *, capture_workspace_reference=False, **values):
     def mutate(session):
         requests = session.setdefault("assistant_requests", {})
         requests[message_id] = {**requests.get(message_id, {}), **values, "updated_at": datetime.now(UTC).isoformat()}
         record = requests[message_id]
+        if capture_workspace_reference:
+            from goodteam_os.task_assistant_session import workspace_reference_for_request
+
+            reference = workspace_reference_for_request(session, text=record["text"], message_id=message_id)
+            if reference:
+                record["workspace_reference"] = reference
         # A completion/failure racing with Stop cannot revive this attempt.
         if record.get("stop_requested") and record.get("status") in {"succeeded", "failed", "interrupted"}:
             record.update(status="stopped", error=None)
@@ -258,8 +264,8 @@ def execute_message(service, *, project_key, root, text, message_id, expected_at
         if attempt is not None:
             store.initialize_context(assess_project_mode(root))
             store.append_message(message_id, "user", text, attachments=files if files else None)
-            store.mark_workspace_start(text, message_id)
             update_request(store, message_id, text=text, attachments=attachment_ids,
+                           capture_workspace_reference=previous is None,
                            attempt=attempt, status="running", phase="model", error=None,
                            started_at=datetime.now(UTC).isoformat(), stop_requested=False,
                            owner_pid=os.getpid(), owner_process_start=_process_start(os.getpid()),
