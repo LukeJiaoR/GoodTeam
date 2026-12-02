@@ -1,6 +1,6 @@
 """[INPUT]: 本地 Worker 作业、隔离工作区、运行配置和任务锁。
 [OUTPUT]: WorkerJobStore、CLI 与会话执行入口，以及已注册后端的模型目录和本地就绪报告。
-[POS]: 列出已发布作业，调用原生运行器并持久化终态；Pi 共用回执解码和终态投影；CLI 策略证据共用诊断投影。
+[POS]: 列出已发布作业，调用原生运行器并持久化终态；Pi 共用回执解码和终态投影；CLI 策略证据共用诊断投影，版本探测复用命令和输出读取但保留各自的环境。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import fcntl
@@ -3468,31 +3468,31 @@ def _cli_runtime_evidence(
     }
 
 
+def _probe_cli_version(binary: str, env: dict[str, str]) -> tuple[str, int]:
+    completed = subprocess.run(
+        [binary, "--version"], env=env, check=False, capture_output=True, text=True, timeout=5,
+    )
+    lines = (completed.stdout or completed.stderr or "").strip().splitlines() if completed.returncode == 0 else []
+    return (lines[0].strip() if lines else ""), completed.returncode
+
+
 def _runtime_version_evidence(binary: str, *, available: bool, detect: bool) -> dict[str, Any]:
     if not available:
         return _unknown_runtime_version("runtime binary unavailable")
     if not detect:
         return _unknown_runtime_version("version detection not attempted")
     try:
-        completed = subprocess.run(
-            [binary, "--version"],
-            env=provider_environment(),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
+        version, returncode = _probe_cli_version(binary, provider_environment())
     except subprocess.TimeoutExpired:
         return _unknown_runtime_version("version command timed out")
     except (OSError, TypeError):
         return _unknown_runtime_version("version command failed to start")
-    if completed.returncode != 0:
-        return _unknown_runtime_version(f"version command exited with code {completed.returncode}")
-    version = (completed.stdout or completed.stderr or "").strip().splitlines()
+    if returncode != 0:
+        return _unknown_runtime_version(f"version command exited with code {returncode}")
     if not version:
         return _unknown_runtime_version("version command returned empty output")
     return {
-        "runtime_version": version[0].strip(),
+        "runtime_version": version,
         "runtime_version_warning": False,
         "runtime_version_warning_reason": "",
         "runtime_version_failure_reason": "",
@@ -3737,20 +3737,10 @@ def _local_cli_version(spec: CliBackendSpec, binary: str) -> str | None:
                     "XDG_CONFIG_HOME": isolated_home,
                 }
             )
-            completed = subprocess.run(
-                [binary, "--version"],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=5,
-                env=safe_env,
-            )
+            version, _returncode = _probe_cli_version(binary, safe_env)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if completed.returncode != 0:
-        return None
-    output = (completed.stdout or completed.stderr).strip().splitlines()
-    return _redact_version(output[0]) if output else None
+    return _redact_version(version) if version else None
 
 
 def _redact_version(value: str) -> str:
