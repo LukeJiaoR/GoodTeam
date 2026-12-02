@@ -1,6 +1,6 @@
 """[INPUT]: 本地 Worker 作业、隔离工作区、运行配置和任务锁。
 [OUTPUT]: WorkerJobStore、CLI 与会话执行入口，以及已注册后端的模型目录和本地就绪报告。
-[POS]: 列出已发布作业，调用原生运行器并持久化终态；Pi 共用回执解码和终态投影。
+[POS]: 列出已发布作业，调用原生运行器并持久化终态；Pi 共用回执解码和终态投影；CLI 策略证据共用诊断投影。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import fcntl
@@ -3509,85 +3509,12 @@ def _unknown_runtime_version(reason: str) -> dict[str, Any]:
 
 
 def _runtime_policy_evidence(command: list[str]) -> dict[str, Any]:
-    values = [str(item) for item in command]
-    if "--dangerously-bypass-approvals-and-sandbox" in values:
-        return _runtime_policy(
-            sandbox_mode="disabled",
-            approval_policy="bypass",
-            unsafe=True,
-            warning_reason="runtime_policy_unsafe",
-        )
-    if "--dangerously-skip-permissions" in values:
-        return _runtime_policy(
-            sandbox_mode="unknown",
-            approval_policy="bypass",
-            unsafe=True,
-            warning_reason="runtime_policy_unsafe",
-        )
-    if _has_flag_value(values, "--approval-mode", "yolo"):
-        return _runtime_policy(
-            sandbox_mode="unknown",
-            approval_policy="yolo",
-            unsafe=True,
-            warning_reason="runtime_policy_unsafe",
-        )
-    if _has_flag_value(values, "--sandbox", "read-only") or 'sandbox_mode="read-only"' in values:
-        return _runtime_policy(
-            sandbox_mode="read-only",
-            approval_policy="non-interactive",
-            unsafe=False,
-            warning_reason="",
-        )
-    if _has_flag_value(values, "--sandbox", "workspace-write"):
-        return _runtime_policy(
-            sandbox_mode="workspace-write",
-            approval_policy="non-interactive",
-            unsafe=False,
-            warning_reason="",
-        )
-    if "--safe-mode" in values and _has_flag_value(values, "--tools", "webfetch"):
-        return _runtime_policy(
-            sandbox_mode="web-fetch-only",
-            approval_policy="non-interactive",
-            unsafe=False,
-            warning_reason="",
-        )
-    if "--safe-mode" in values and _has_flag_value(values, "--tools", ""):
-        return _runtime_policy(
-            sandbox_mode="tools-disabled",
-            approval_policy="no-tools",
-            unsafe=False,
-            warning_reason="",
-        )
-    if _has_flag_value(values, "--approval-mode", "plan") or _has_flag_value(values, "--mode", "plan"):
-        return _runtime_policy(
-            sandbox_mode="plan",
-            approval_policy="plan",
-            unsafe=False,
-            warning_reason="",
-        )
-    if _has_flag_value(values, "--agent", "plan"):
-        return _runtime_policy(
-            sandbox_mode="plan",
-            approval_policy="plan",
-            unsafe=False,
-            warning_reason="",
-        )
-    return _runtime_policy(
-        sandbox_mode="unknown",
-        approval_policy="unknown",
-        unsafe=False,
-        warning_reason="runtime_policy_unverified",
+    # Evidence only: the backend command and execution boundary are set earlier.
+    sandbox_mode, approval_policy = _reported_runtime_policy([str(item) for item in command])
+    unsafe = approval_policy in {"bypass", "yolo"}
+    warning_reason = "runtime_policy_unsafe" if unsafe else (
+        "runtime_policy_unverified" if approval_policy == "unknown" else ""
     )
-
-
-def _runtime_policy(
-    *,
-    sandbox_mode: str,
-    approval_policy: str,
-    unsafe: bool,
-    warning_reason: str,
-) -> dict[str, Any]:
     return {
         "runtime_sandbox_mode": sandbox_mode,
         "runtime_approval_policy": approval_policy,
@@ -3595,6 +3522,27 @@ def _runtime_policy(
         "runtime_policy_warning": bool(warning_reason),
         "runtime_policy_warning_reason": warning_reason,
     }
+
+
+def _reported_runtime_policy(values: list[str]) -> tuple[str, str]:
+    if "--dangerously-bypass-approvals-and-sandbox" in values:
+        return "disabled", "bypass"
+    if "--dangerously-skip-permissions" in values:
+        return "unknown", "bypass"
+    if _has_flag_value(values, "--approval-mode", "yolo"):
+        return "unknown", "yolo"
+    if _has_flag_value(values, "--sandbox", "read-only") or 'sandbox_mode="read-only"' in values:
+        return "read-only", "non-interactive"
+    if _has_flag_value(values, "--sandbox", "workspace-write"):
+        return "workspace-write", "non-interactive"
+    if "--safe-mode" in values:
+        if _has_flag_value(values, "--tools", "webfetch"):
+            return "web-fetch-only", "non-interactive"
+        if _has_flag_value(values, "--tools", ""):
+            return "tools-disabled", "no-tools"
+    if any(_has_flag_value(values, flag, "plan") for flag in ("--approval-mode", "--mode", "--agent")):
+        return "plan", "plan"
+    return "unknown", "unknown"
 
 
 def _has_flag_value(values: list[str], flag: str, expected: str) -> bool:
