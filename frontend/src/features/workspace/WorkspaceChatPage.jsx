@@ -14,6 +14,8 @@ import { uploadWorkspaceAttachment, workspaceAttachmentUrl } from './workspaceAp
 import { AttachmentList, AttachmentPicker } from '../runs/workspace/ConversationAttachments';
 import { useConversationAttachments } from '../runs/workspace/useConversationAttachments';
 import { shouldSubmitConversationOnEnter } from '../runs/workspace/conversationFeedback';
+import ManagerProfileEditor from './ManagerProfileEditor';
+import { useManagerProfile } from './managerProfile';
 import './workspaceEntry.css';
 
 function messageTime(item) {
@@ -151,12 +153,12 @@ function ProjectEntryDialog({ action, messages, defaultParent, busy, onClose, on
   );
 }
 
-function WorkspaceMessage({ item, t }) {
+function WorkspaceMessage({ item, t, managerName }) {
   const user = item.actor === 'user';
   return (
     <article className={`workspace-entry-message${user ? ' workspace-entry-message--user' : ''}`}>
       <div className="workspace-entry-message__meta">
-        <span>{user ? t('workspaceEntry.user') : t('workspaceEntry.bot')}</span>
+        <span><bdi>{user ? t('workspaceEntry.user') : managerName}</bdi></span>
         <time dateTime={item.created_at}>{messageTime(item)}</time>
       </div>
       <p>{item.content}</p>
@@ -167,6 +169,7 @@ function WorkspaceMessage({ item, t }) {
 
 export default function WorkspaceChatPage() {
   const { t, language } = useOutletContext();
+  const { profile } = useManagerProfile();
   const navigate = useNavigate();
   const { data, error, status, busy, pendingText, send, createEmptyProject, pendingEmptyProjectName,
     resumeEmptyProject, importProject, git, gitError, changeGit,
@@ -242,9 +245,13 @@ export default function WorkspaceChatPage() {
 
       <section className="workspace-entry-card" aria-labelledby="workspace-entry-conversation-title">
         <div className="workspace-entry-card__topline">
-          <h2 id="workspace-entry-conversation-title"><MessageCircle size={18} aria-hidden="true" />{t('workspaceEntry.conversation')}</h2>
+          <h2 id="workspace-entry-conversation-title"><MessageCircle size={18} aria-hidden="true" />
+            <bdi>{profile.display_name || t('workspaceEntry.conversation')}</bdi>
+          </h2>
           <span className="workspace-entry-scope">{t('workspaceEntry.scope')}</span>
         </div>
+        {profile.username ? <bdi className="workspace-manager-profile__username">@{profile.username}</bdi> : null}
+        <ManagerProfileEditor t={t} />
         {!runtime.configured ? (
           <InlineNotice tone="info" title={t('workspaceEntry.connection.title')}
             action={<Link className="workspace-entry-settings-link" to={runtime.agent_settings_url || '/settings?section=agents&return=%2F'}><Settings2 size={14} aria-hidden="true" />{t('workspaceEntry.connection.action')}</Link>}>
@@ -253,7 +260,7 @@ export default function WorkspaceChatPage() {
         ) : null}
         <div className="workspace-entry-timeline" role="log" aria-live="polite" aria-label={t('workspaceEntry.history')}>
           {!timeline.length ? <p className="workspace-entry-empty">{t('workspaceEntry.empty')}</p> : null}
-          {timeline.map(item => <WorkspaceMessage key={item.message_id} item={item} t={t} />)}
+          {timeline.map(item => <WorkspaceMessage key={item.message_id} item={item} t={t} managerName={profile.display_name || t('workspaceEntry.bot')} />)}
         </div>
         {error ? <ProductError error={error} onRetry={draft.trim() ? sendDraft : refresh} t={t} /> : null}
         {pendingEmptyProjectName && !dialogAction ? (

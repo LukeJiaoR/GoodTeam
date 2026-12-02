@@ -189,7 +189,7 @@ def test_workspace_import_binds_only_selected_messages_and_opens_original_projec
     revision = _seed(source)
     local = tmp_path / "local"
     local.mkdir()
-    monkeypatch.setattr(workspace_bot, "run_workspace_turn", lambda _history, _files: {
+    monkeypatch.setattr(workspace_bot, "run_workspace_turn", lambda _history, _files, **_: {
         "text": "Choose the checkout destination.", "project_name": "Inventory",
         "entry_kind": "clone_git_project", "source": str(source), "thread_id": "fixture-thread", "turn_id": "fixture-turn",
     })

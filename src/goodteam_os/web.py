@@ -86,7 +86,7 @@ from goodteam_os.assistant_workspace import build_project_assistant
 from goodteam_os.assistant_queue import QUEUE_ACTIONS, handle_queue_action
 from goodteam_os.workers import BUILTIN_WORKER_MODES, CLI_BACKENDS, SESSION_BACKENDS, WorkerJobStore, discover_installed_agents
 from goodteam_os.cross_project_memory import retrieve_report as retrieve_cross_project_memory
-from goodteam_os.workspace_entry import WorkspaceEntryError, WorkspaceProjectEntryService
+from goodteam_os.workspace_entry import WorkspaceConversationStore, WorkspaceEntryError, WorkspaceProjectEntryService
 
 if TYPE_CHECKING:
     from goodteam_os.skills.codex_runtime import CodexReviewAdmission
@@ -2049,6 +2049,11 @@ def handle_project_api_get(
         return _personal_skill_response(workspace, path)
     if path == "/api/workspace/chat":
         return 200, WorkspaceProjectEntryService(workspace).session()
+    if path == "/api/workspace/manager-profile":
+        try:
+            return 200, WorkspaceConversationStore(workspace).manager_profile()
+        except WorkspaceEntryError as exc:
+            raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
     entry_match = re.fullmatch(r"/api/workspace/projects/([^/]+)", path)
     if entry_match:
         try:
@@ -2170,6 +2175,11 @@ def handle_project_api_post(
 
     if path in _PERSONAL_SKILL_PATHS:
         return _personal_skill_response(workspace, path, request)
+    if path == "/api/workspace/manager-profile":
+        try:
+            return 200, WorkspaceConversationStore(workspace).save_manager_profile(request)
+        except WorkspaceEntryError as exc:
+            raise ProjectApiError(exc.code, exc.message, exc.status, details=exc.details, recovery=exc.recovery) from exc
     if path == "/api/workspace/chat/messages":
         try:
             return 200, WorkspaceProjectEntryService(workspace).send_message(
@@ -2747,7 +2757,8 @@ def _check_local_settings_request(handler, path, *, read=False):
 
 def _is_project_api_post_path(path: str) -> bool:
     return bool(
-        path in _PERSONAL_SKILL_PATHS or path in {"/api/workspace/chat/messages", "/api/workspace/chat/attachments", "/api/workspace/projects",
+        path in _PERSONAL_SKILL_PATHS or path in {"/api/workspace/manager-profile",
+                 "/api/workspace/chat/messages", "/api/workspace/chat/attachments", "/api/workspace/projects",
                  "/api/projects/import", "/api/settings", "/api/providers",
                  "/api/providers/models", "/api/providers/test"}
         or re.fullmatch(r"/api/workspace/projects/[^/]+/(cancel|retry|complete)", path)

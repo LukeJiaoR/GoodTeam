@@ -12,6 +12,7 @@ import { timelineCopy } from './timelineCopy';
 import { ChevronRight, Settings } from 'lucide-react';
 import ProductError from '../../../components/ui/ProductError';
 import StatusBadge from '../../../components/ui/StatusBadge';
+import { useManagerProfile } from '../../workspace/managerProfile';
 import { TimelineItem } from './ConversationTimeline';
 import { ProjectPreparationAttention } from './TaskAttention';
 import AssistantControls from './AssistantControls';
@@ -101,6 +102,7 @@ export default function ProjectConversation({
     || ['pending', 'stale', 'failed'].includes(assistantState?.pending_team_decision?.status);
   const needsAttention = needsAssistantAttention || Boolean(continuationNotice?.kind);
   const managerTone = responding ? 'active' : needsAttention ? 'warning' : 'neutral';
+  const { profile } = useManagerProfile();
   const managerStatus = t(responding ? 'assistant.project.responding' : needsAttention ? 'assistant.project.needsAttention' : 'assistant.project.available');
   const deliveryKey = (timeline || []).find((item) => item.delivery_status === 'sending')?.id || '';
   const lastTurn = timeline?.findLast(item => item.actor === 'user'
@@ -122,10 +124,11 @@ export default function ProjectConversation({
   ]);
 
   return (
-    <section className="team-pane team-pane--manager" aria-label={t('work.manager.name')} {...sectionProps}>
+    <section className="team-pane team-pane--manager" aria-label={profile.display_name || t('work.manager.name')} {...sectionProps}>
       <header className="project-conversation-toolbar">
         <div className="project-conversation-scope">
-          <h2>{t('assistant.project.projectContext')}</h2>
+          <h2><bdi>{profile.display_name || t('assistant.project.projectContext')}</bdi></h2>
+          {profile.username ? <bdi>@{profile.username}</bdi> : null}
         </div>
         <div className="project-conversation-toolbar__actions">
           <StatusBadge tone={managerTone}>{managerStatus}</StatusBadge>
@@ -166,10 +169,11 @@ export default function ProjectConversation({
             <ol className="team-manager-timeline" aria-label={t('assistant.project.history')}>
               {(timeline || []).map((item) => <TimelineItem item={item} key={item.id || item.message_id} language={language} t={t}
                 onReplyChoices={item === lastTurn && item.actor !== 'user' && !mission?.read_only ? onStart : undefined}
+                managerName={profile.display_name}
                 replyBusy={assistantBusy}
                 continuationNoticeId={continuationNotice?.kind ? continuationNotice.id : undefined} />)}
               {Object.entries(assistantState?.assistant_requests || {}).filter(([, request]) => request.status === 'running').map(([id, request]) => (
-                <AssistantPendingReply key={`${id}:${request.attempt}`} request={request} t={t}
+                <AssistantPendingReply key={`${id}:${request.attempt}`} request={request} t={t} managerName={profile.display_name}
                   onStop={onAssistantAction && ['model', 'applying'].includes(request.phase)
                     ? () => onAssistantAction({ action: 'stop_manager_request', message_id: id, expected_attempt: request.attempt }) : undefined} />
               ))}

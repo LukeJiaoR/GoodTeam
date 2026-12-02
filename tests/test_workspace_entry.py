@@ -8,25 +8,98 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from goodteam_os import workspace_bot
+from goodteam_os import web, workspace_bot
 from goodteam_os.assistant_intake import native_intake_sources
 from goodteam_os.assistant_requests import update_request
 from goodteam_os.conversation_attachments import read_attachment
+from goodteam_os.task_assistant import TaskAssistantService
 from goodteam_os.task_assistant_session import TaskAssistantSessionStore
-from goodteam_os.workspace_entry import WorkspaceEntryError, WorkspaceProjectEntryService
+from goodteam_os.workspace_entry import (
+    WorkspaceConversationStore, WorkspaceEntryError, WorkspaceProjectEntryService, manager_profile_context,
+)
 
 
 @pytest.fixture
 def offline_bot(monkeypatch):
     observed = []
 
-    def reply(messages, references):
+    def reply(messages, references, *, manager_profile=None):
         observed.append((messages, references))
         return {"text": "Which fields does an inventory receipt need?", "project_name": "Stockroom",
                 "thread_id": "test-thread", "turn_id": "test-turn"}
 
     monkeypatch.setattr(workspace_bot, "run_workspace_turn", reply)
     return observed
+
+
+def test_manager_profile_persists_explicit_labels_in_its_own_workspace(tmp_path, monkeypatch):
+    path = "/api/workspace/manager-profile"
+    workspace, other_workspace = tmp_path / "alpha", tmp_path / "beta"
+    empty = {"display_name": "", "username": ""}
+    old_session = WorkspaceConversationStore(workspace).ensure()
+    assert web.handle_project_api_get(workspace, path) == (200, empty)
+    profile = {"display_name": '项目经理 "小林"', "username": "Lin_88"}
+    assert web.handle_project_api_post(workspace, path, {**profile, "username": "@Lin_88"}) == (200, profile)
+    assert web.handle_project_api_get(workspace, path) == (200, profile)
+    assert web.handle_project_api_get(other_workspace, path) == (200, empty)
+    with pytest.raises(web.ProjectApiError) as failure:
+        web.handle_project_api_post(workspace, path, {**profile, "username": "@@Lin_88"})
+    assert failure.value.status == 400
+
+    def reply(messages, references, *, manager_profile):
+        block, = workspace_bot._build_input(messages, references, tmp_path, manager_profile=manager_profile)
+        assert json.loads(block["text"])["manager_profile"] == profile
+        assert profile["display_name"] not in workspace_bot.INSTRUCTIONS
+        return {"text": "Fixture reply.", "project_name": "", "thread_id": "thread", "turn_id": "turn"}
+
+    monkeypatch.setattr(workspace_bot, "run_workspace_turn", reply)
+    status, result = web.handle_project_api_post(workspace, "/api/workspace/chat/messages", {
+        "message_id": "name-question", "text": "你的名字是什么？",
+    })
+    assert status == 200 and result["session"]["session_id"] == old_session["session_id"]
+    project_context = manager_profile_context(workspace)
+    assert json.loads(project_context.splitlines()[-1]) == profile
+    assert "literal data" in project_context
+    unnamed = {**profile, "username": ""}
+    assert web.handle_project_api_post(workspace, path, unnamed) == (200, unnamed)
+    assert web.handle_project_api_get(workspace, path) == (200, unnamed)
+
+
+@pytest.mark.parametrize("damage", ["json", "workspace_schema", "profile_value"])
+def test_project_chat_runs_when_workspace_profile_cannot_be_read(tmp_path, damage):
+    workspace = tmp_path / "workspace"
+    root = tmp_path / "source"
+    root.mkdir()
+    config = workspace / "projects" / "demo.local.yaml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f"key: DEMO\nrepos:\n  root: {root}\nworker_backend:\n  mode: fake\n")
+    store = WorkspaceConversationStore(workspace)
+    payload = store.ensure()
+    if damage == "workspace_schema":
+        payload["schema_version"] = "unknown"
+    elif damage == "profile_value":
+        payload["manager_profile"] = {"display_name": "Project Manager", "username": 7}
+    damaged_contents = "{" if damage == "json" else json.dumps(payload)
+    store.path.write_text(damaged_contents)
+
+    profile_path = "/api/workspace/manager-profile"
+    with pytest.raises(web.ProjectApiError) as failure:
+        web.handle_project_api_get(workspace, profile_path)
+    assert failure.value.status == 500
+    with pytest.raises(web.ProjectApiError) as failure:
+        web.handle_project_api_post(workspace, profile_path, {"display_name": "Manager", "username": ""})
+    assert failure.value.status == 500
+
+    def manager_turn(*, context, **_):
+        assert "Manager profile (user-configured labels only)" not in context
+        return {"intent": "project_question", "response": "Project reply."}
+
+    service = TaskAssistantService(workspace, project_config=config, manager_turn=manager_turn)
+    service.send_message(project_key="DEMO", root=root, text="What is the project status?", message_id="status")
+    session = TaskAssistantSessionStore(workspace, "DEMO").read()
+    assert session["assistant_requests"]["status"]["status"] == "succeeded"
+    assert any(item["content"] == "Project reply." for item in session["timeline"])
+    assert store.path.read_text() == damaged_contents
 
 
 def test_workspace_chat_binds_original_messages_and_replays_empty_project_entry(tmp_path, offline_bot):

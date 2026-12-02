@@ -1,16 +1,16 @@
 # GoodTeam Current Status
 
-Source baseline verified on 2026-11-24: [main at 5229031](https://github.com/LukeJiaoR/GoodTeam/commit/52290315e8e9c84c7896170f05e5f78b6bc95f8f).
+Manager and workspace entry status checked on 2026-12-02 against [main at 30b3a03](https://github.com/LukeJiaoR/GoodTeam/commit/30b3a030374426c729ac3a3ffbd9c763b617a9de).
 
 This file is the short-lived current-state entry point for contributors and agents. Its implementation statements describe the code revision containing this document; a PR branch is not a deployed release. Historical implementation footprints remain in [`current-progress.md`](current-progress.md); active work belongs in GitHub Issues and pull requests rather than a second backlog here.
 
-## Open Issues at this baseline
+## Issues and acceptance records
 
 | Scope | Owner and remaining work |
 | --- | --- |
-| Project iterations | [#381](https://github.com/LukeJiaoR/GoodTeam/issues/381) tracks the product direction. [#419](https://github.com/LukeJiaoR/GoodTeam/issues/419) owns real acceptance, including the five-task, two-project scorecard inherited from closed [#411](https://github.com/LukeJiaoR/GoodTeam/issues/411). |
-| Manager runtime | [#738](https://github.com/LukeJiaoR/GoodTeam/issues/738) tracks the [Codex app-server Manager](manager-app-server.md), including real delegation, user priority and recovery. |
-| Provider and Role Skills | [#438](https://github.com/LukeJiaoR/GoodTeam/issues/438) tracks cross-agent reuse. PR #752 landed [shared Codex/Pi Providers](codex-providers.md) and [locked QA Skill input](role-skill-input-contract.md) for ordinary isolated read-only QA. StockFlow browser evidence remains due in [#419](https://github.com/LukeJiaoR/GoodTeam/issues/419). |
+| Project iterations | [#381](https://github.com/LukeJiaoR/GoodTeam/issues/381) tracks the product direction. [#419](https://github.com/LukeJiaoR/GoodTeam/issues/419) closed on November 26 with the single-machine acceptance record for five deliveries across two projects. |
+| Manager runtime | [#738](https://github.com/LukeJiaoR/GoodTeam/issues/738) tracks the remaining live checks for the [Codex app-server Manager](manager-app-server.md). These cover a user's reply taking priority during background work and a Worker reporting the same blocker that the Manager is already investigating. |
+| Provider and Role Skills | [#438](https://github.com/LukeJiaoR/GoodTeam/issues/438) tracks cross-agent reuse. PR #752 landed [shared Codex/Pi Providers](codex-providers.md) and [locked QA Skill input](role-skill-input-contract.md) for ordinary isolated read-only QA. [The November 26 acceptance record](https://github.com/LukeJiaoR/GoodTeam/issues/419#issuecomment-7182612708) records the permissions and operator involvement in the StockFlow runs. |
 | Runtime permissions | [#751](https://github.com/LukeJiaoR/GoodTeam/issues/751) tracks project defaults, Role overrides, Manager selection and native sandbox and approval settings. |
 | Later experiment | [#749](https://github.com/LukeJiaoR/GoodTeam/issues/749) records the proposed BabelTele context-compression experiment. |
 | Parked | [#409](https://github.com/LukeJiaoR/GoodTeam/issues/409) covers workspace-wide Team configuration, [#420](https://github.com/LukeJiaoR/GoodTeam/issues/420) mobile Team layout and [#424](https://github.com/LukeJiaoR/GoodTeam/issues/424) diagnostics for a repository-context check. |
@@ -62,13 +62,13 @@ Implementation, simulated verification and real product acceptance are separate 
 
 - Representative tests exercise HTTP, real local subprocesses, isolated Git workspaces, retained quality/review receipts and landed delivery. Outcome discovery's offline CLI fixture uses the production Manager planning interface, then creates a follow-up that was absent from the initial ledger. These controlled responses are not evidence of real-model prioritization quality.
 - The owner's lean-testing policy retains one meaningful check per distinct behavior. Automatic GitHub CI is paused; report actual local test/lint/build results for the current commit and any missing browser or real-provider evidence. Historical CI results do not validate a new revision.
-- The [two-iteration run at d190831](https://github.com/LukeJiaoR/GoodTeam/issues/419#issuecomment-7033914597) recorded two autonomous selections. The first delivered. Independent review blocked the second. The five-task, two-project scorecard remains open in [#419](https://github.com/LukeJiaoR/GoodTeam/issues/419).
+- On November 26, 2026, the single-machine acceptance closed with five delivered changes across GoodTeam and StockFlow. In a separate run, one authorization covered three consecutive deliveries. The Manager selected the second and third changes from the preceding delivery receipts. Resuming an in-flight batch after a controller restart required replaying its original confirmation. See the [acceptance record](https://github.com/LukeJiaoR/GoodTeam/issues/419#issuecomment-7189429324).
 
 A catalog, installed CLI, Worker exit code, readable report or committed change decision cannot by itself establish that the requested result is accepted. Missing verification remains missing; fake results remain simulated.
 
 ## Current naming and remaining scope
 
-`orchestrator` remains the stable internal key; the UI uses **Task Assistant / 任务助手**. Historical documents may say Manager or Orchestrator.
+Workspace chat and project Work display the Manager name set on the home page. The optional username is chosen by the user and can be cleared. Unconfigured workspaces use the existing Bot and Task Assistant labels. The internal Manager key is `orchestrator`.
 
 The M0 acceptance target is desktop Web, an explicitly configured local Git repository, a verified real provider/model configuration and bounded coding work. Project-level repeated iterations remain the product target in #381 and the real acceptance record in #419. The implemented discovery mode has finite preapproved scope and still stops for independent delivery decisions. Arbitrary mid-Worker changes, natural-language approval, workspace-shared Team migration ([#409](https://github.com/LukeJiaoR/GoodTeam/issues/409)), external Planner/MCP expansion and commercial packaging are not silently included. Use the supported runtime documented in the project’s verification records.
 

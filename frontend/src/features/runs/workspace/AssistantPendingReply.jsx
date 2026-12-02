@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Square } from 'lucide-react';
 import Button from '../../../components/ui/Button';
 
-export default function AssistantPendingReply({ request, onStop, t }) {
+export default function AssistantPendingReply({ request, onStop, t, managerName }) {
   const [observedAt] = useState(() => Date.now());
   const [now, setNow] = useState(observedAt);
   const [stopping, setStopping] = useState(false);
@@ -32,7 +32,7 @@ export default function AssistantPendingReply({ request, onStop, t }) {
   return (
     <li className="team-manager-event assistant-pending-reply" data-actor="assistant">
       <div className="team-manager-event__bubble">
-        <strong className="sr-only">{t('work.manager.name')}</strong>
+        <strong className="sr-only">{managerName || t('work.manager.name')}</strong>
         <div className="assistant-pending-reply__status" role="status">
           <span className="assistant-pending-reply__dots" aria-hidden="true"><i /><i /><i /></span>
           <span>{t('assistant.project.responding')}</span>

@@ -7,6 +7,7 @@
 import { ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ProjectSidebar from './ProjectSidebar';
+import { ManagerProfileContext, useManagerProfileState } from '../features/workspace/managerProfile';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useAppearancePreferences } from '../hooks/useAppearancePreferences';
 import { projectNavigationDestinations, rememberProjectLocation } from '../lib/routing/projectNavigation';
@@ -52,6 +53,7 @@ export default function ProductLayout() {
   const isWorkRoute = Boolean(projectKey);
   const sectionTitle = t(isWorkspaceRoute ? 'product.studio.chat' : (PROJECT_PAGE_LABELS[pathname === '/settings' ? 'settings' : currentSection] || 'product.studio.projects'));
   const workRoute = currentSection === 'work';
+  const managerProfile = useManagerProfileState(isWorkspaceRoute || workRoute);
   const sidebarLabel = t(sidebarExpanded ? 'work.navigation.collapse' : 'work.navigation.expand');
   const closeProjectNavigation = () => {
     if (!narrowSidebar || !sidebarExpanded) return;
@@ -95,7 +97,9 @@ export default function ProductLayout() {
         query={workQuery} setQuery={setWorkQuery} toggle={narrowSidebar ? null : sidebarToggle}
         onNavigate={closeProjectNavigation} onEscape={handleSidebarEscape} />
       <div className="studio-main">
-        <Outlet context={{ language, t, preferences, projectNavigationHost, workQuery, openProjectNavigation, closeProjectNavigation }} />
+        <ManagerProfileContext.Provider value={managerProfile}>
+          <Outlet context={{ language, t, preferences, projectNavigationHost, workQuery, openProjectNavigation, closeProjectNavigation }} />
+        </ManagerProfileContext.Provider>
       </div>
     </div>
   );

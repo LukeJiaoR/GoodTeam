@@ -13,7 +13,7 @@ ContinuationActivity.test.jsx: 检查阻塞状态与等待阶段的同次续跑�
 ConversationAttachments.jsx: 会话附件选择与列表。
 ConversationChoiceForm.jsx: 将助手的选择题合并为一条用户回复。
 ConversationComposer.jsx: 会话输入、附件与发送操作。
-ConversationTimeline.jsx: 会话时间线及消息展示。
+ConversationTimeline.jsx: 会话时间线、消息和 Manager 的说话人名称。
 ConversationTimeline.test.jsx: 会话时间线展示检查。
 CurrentWorkContext.jsx: 当前任务上下文与刷新入口。
 GoalContinuationPanel.jsx: Goal 持续执行的控制面板。
@@ -23,7 +23,7 @@ PreparationFacts.jsx: 项目准备步骤所需事实。
 ProjectContinuationControls.jsx: 项目续跑设置与恢复操作。等待反馈时展示本次续跑已登记的交付批次。
 ProjectContinuationControls.test.jsx: 续跑设置、恢复和交付凭据的界面检查。
 ProjectContinuationHandoff.test.jsx: 持续迭代交接状态检查。
-ProjectConversation.jsx: 项目会话、草稿及任务准备。
+ProjectConversation.jsx: 项目会话、Manager 资料、草稿及任务准备。
 ProjectConversation.priority.test.jsx: 回复期间追加输入与停止检查。
 ProjectIterationSuggestion.jsx: 展示项目下一轮建议，提供立即执行和稍后排队入口。
 ProjectIterationSuggestion.test.jsx: 迭代建议展示检查。
