@@ -301,12 +301,12 @@ def _claim_batch(*, workspace, project_key, root, project_config, proposal_ids, 
                 raise ValueError("The batch belongs to a different automatic continuation.")
             from goodteam_os.project_iteration_recovery import effective_dispatch_id, reconcile_recovery_tasks
 
-            from goodteam_os.project_batch_process import batch_process_active
+            from goodteam_os.project_batch_process import BATCH_PROCESS_EXIT_ERROR, batch_process_active
 
-            if batch_process_active(root, batch):
+            if batch_process_active(root, batch) or batch.get("error") == BATCH_PROCESS_EXIT_ERROR:
                 return batch
             report_path = dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json"
-            if batch.get("status") not in {"delivered", "abandoned"} and not report_path.exists():
+            if batch.get("status") not in {"delivered", "abandoned", "review"} and not report_path.exists():
                 # A blocked attempt may have released its slot before a report
                 # existed. Resuming is execution, so re-admit against current
                 # Goal/batch authority, then reserve the same slot.
@@ -525,12 +525,16 @@ def batch_worker_results(root, report):
     return results
 
 
+def _batch_result_event_id(batch):
+    return "batch-result:" + batch["run_id"] + ":" + str(batch.get("current_recovery_attempt", "initial"))
+
+
 def _publish_batch_result(workspace, project_key, root, batch, report, status):
     """Publish retained Worker output to chat as review evidence."""
     import re
 
     store = TaskAssistantSessionStore(workspace, project_key)
-    event_id = "batch-result:" + batch["run_id"] + ":" + str(batch.get("current_recovery_attempt", "initial"))
+    event_id = _batch_result_event_id(batch)
     session = store.read()
     previous = next((item for item in session.get("timeline", []) if item.get("message_id") == event_id), None)
     if previous is not None:
@@ -620,6 +624,7 @@ def _dispatch_initial_batch(*, workspace, project_key, root, batch):
 
 def _execute_batch(*, workspace, project_key, root, batch):
     from goodteam_os.dispatch_workspace import dispatch_workspace_lock
+    from goodteam_os.project_batch_process import BATCH_PROCESS_EXIT_ERROR
     from goodteam_os.project_iteration_recovery import effective_dispatch_id
 
     with dispatch_workspace_lock(Path(root), effective_dispatch_id(batch)):
@@ -630,6 +635,8 @@ def _execute_batch(*, workspace, project_key, root, batch):
         try:
             if (dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json").exists():
                 report = iteration_batch_report(**scope, run_id=batch["run_id"])
+            elif batch.get("error") == BATCH_PROCESS_EXIT_ERROR or batch.get("status") == "review":
+                return {"run_id": batch["run_id"], "status": batch["status"], "execution_started": False}
             elif batch.get("current_recovery_attempt"):
                 from goodteam_os.project_iteration_recovery import dispatch_recovery
 
@@ -683,6 +690,8 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
     """
     root, workspace = Path(root).resolve(), Path(workspace).resolve()
     if background:
+        from goodteam_os.project_batch_process import BATCH_PROCESS_EXIT_ERROR, start_batch_process, uses_batch_process
+
         identity = (str(workspace), project_key, _identity(proposal_ids, expected_revisions)[0])
         with _BACKGROUND_LOCK:
             active = _BACKGROUND_THREADS.get(identity)
@@ -705,15 +714,25 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
                     expected_authority=expected_authority, expected_continuation_id=expected_continuation_id,
                     selected_proposal_id=selected_proposal_id, expected_team_revision=expected_team_revision,
                     manager_operation_id=manager_operation_id)
-                from goodteam_os.project_batch_process import start_batch_process, uses_batch_process
-
-                if uses_batch_process(workspace, batch):
-                    if batch.get("status") not in {"delivered", "abandoned", "review"}:
-                        start_batch_process(workspace, project_key, root, batch)
+                if batch.get("error") == BATCH_PROCESS_EXIT_ERROR:
+                    pass
+                elif uses_batch_process(workspace, batch):
+                    status = batch.get("status")
+                    if status not in {"delivered", "abandoned"}:
+                        if status == "review":
+                            session = TaskAssistantSessionStore(workspace, project_key).read()
+                            ids = {_batch_result_event_id(batch), _batch_result_event_id(batch) + ":worker-results"}
+                            if not any(event["message_id"] in ids and event["event"] == "conversation_replied"
+                                       and event.get("details", {}).get("source_evidence", {}).get("worker_results")
+                                       for event in session["timeline"]):
+                                start_batch_process(workspace, project_key, root, batch)
+                        else:
+                            start_batch_process(workspace, project_key, root, batch)
                 else:
                     _start_batch_thread(identity, workspace, project_key, root, batch)
             return {"run_id": batch["run_id"], "dispatch_run_id": batch.get("current_dispatch_run_id", batch["dispatch_run_id"]),
-                    "status": batch["status"], "execution_started": batch.get("status") not in {"delivered", "abandoned"},
+                    "status": batch["status"], "execution_started": (
+                        batch.get("status") not in {"delivered", "abandoned"} and batch.get("error") != BATCH_PROCESS_EXIT_ERROR),
                     "task_assistant_session": TaskAssistantSessionStore(workspace, project_key).read()}
     batch = _claim_batch(workspace=workspace, project_key=project_key, root=root, project_config=project_config,
         proposal_ids=proposal_ids, expected_revisions=expected_revisions, confirmed=confirmed,

@@ -111,3 +111,6 @@ invocation. Pending tasks still pass the original authority and capacity
 checks before launch. A retained invocation with unresolved terminal evidence
 continues to require reconciliation. Results enter review for separate
 acceptance.
+The POSIX Web process may exit while its confirmed batch is working. Use the
+original Worker Stop to stop its job. A host restart or system service manager
+that terminates the entire process group can still interrupt the batch.
