@@ -4094,13 +4094,15 @@ def serve(
         # is the sole source of continuation; GET handlers remain projections.
         from goodteam_os.goal_continuation import start_goal_service
 
-        goal_service_stop = start_goal_service(workspace)
-        if heartbeat_callback is not None:
-            heartbeat_callback()
-        if ready_file is not None:
-            ready_file.write_text(ready_token, encoding="utf-8")
         from goodteam_os.personal_skill_host import listener_scope
-        with listener_scope(getattr(server, "server_address", (host, port))[0]):
+        from goodteam_os.project_batch_process import preserve_web_batches
+
+        with preserve_web_batches(workspace), listener_scope(getattr(server, "server_address", (host, port))[0]):
+            goal_service_stop = start_goal_service(workspace)
+            if heartbeat_callback is not None:
+                heartbeat_callback()
+            if ready_file is not None:
+                ready_file.write_text(ready_token, encoding="utf-8")
             server.serve_forever()
     finally:
         stopping = True

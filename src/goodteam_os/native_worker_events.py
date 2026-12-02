@@ -6,6 +6,7 @@ acceptance authority. A saved PID is not sufficient permission to signal a proce
 from __future__ import annotations
 
 import codecs
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import json
@@ -27,6 +28,12 @@ class _OwnedProcess:
 
 _processes: dict[str, _OwnedProcess] = {}
 _process_lock = threading.Lock()
+_cross_process = False
+
+
+def enable_cross_process_control():
+    global _cross_process
+    _cross_process = True
 
 
 class NativeWorkerAborted(RuntimeError):
@@ -39,6 +46,10 @@ def native_worker_capabilities(job_root: Path) -> dict:
     with _process_lock:
         owner = _processes.get(str(job_root.resolve()))
         active = owner is not None and not owner.settled.is_set()
+    if not active and os.name == "posix":
+        from goodteam_os.native_worker_control import live_owner
+
+        active = live_owner(job_root) is not None
     return {"event_stream": True, "abort": active, "steer": False, "follow_up": False,
             "process_owned": active}
 
@@ -47,9 +58,16 @@ def abort_native_worker(job_root: Path, *, wait_for_ack: bool = True) -> dict:
     """Stop only the live process registered by this host for this exact job."""
     with _process_lock:
         owner = _processes.get(str(job_root.resolve()))
-        if owner is None or owner.settled.is_set():
-            return {"accepted": False, "control_state": "not_running", "action": "abort"}
-        owner.cancel.set()
+        if owner is not None and not owner.settled.is_set():
+            owner.cancel.set()
+        else:
+            owner = None
+    if owner is None:
+        if os.name == "posix":
+            from goodteam_os.native_worker_control import request_stop
+
+            return request_stop(job_root, wait_for_ack=wait_for_ack)
+        return {"accepted": False, "control_state": "not_running", "action": "abort"}
     if wait_for_ack:
         owner.settled.wait(5)
     return {"accepted": True, "action": "abort",
@@ -151,7 +169,10 @@ def communicate_native_worker(process, prompt, *, timeout, job_root, job, redact
     pending = {"stdout": "", "stderr": ""}
     decoders = {name: codecs.getincrementaldecoder("utf-8")("replace") for name in chunks}
     try:
-        with (job_root / "stdout.txt").open("w", encoding="utf-8") as out, \
+        if _cross_process:
+            from goodteam_os.native_worker_control import acknowledge_stop, cancellation_requested, owned_control
+        control_context = owned_control(job_root) if _cross_process else nullcontext()
+        with control_context as control, (job_root / "stdout.txt").open("w", encoding="utf-8") as out, \
                 (job_root / "stderr.txt").open("w", encoding="utf-8") as err, \
                 (job_root / "native_events.jsonl").open("a", encoding="utf-8") as events, \
                 selectors.DefaultSelector() as selector:
@@ -178,9 +199,11 @@ def communicate_native_worker(process, prompt, *, timeout, job_root, job, redact
                 os.set_blocking(stream.fileno(), False)
                 selector.register(stream, mask, name)
             while selector.get_map() or process.poll() is None:
-                if owner.cancel.is_set():
+                if owner.cancel.is_set() or (control is not None and cancellation_requested(control)):
                     _terminate(process)
                     owner.stopped = True
+                    if control is not None:
+                        acknowledge_stop(control)
                     raise NativeWorkerAborted("".join(chunks["stdout"]), "".join(chunks["stderr"]))
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:

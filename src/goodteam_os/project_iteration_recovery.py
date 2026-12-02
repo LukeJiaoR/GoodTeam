@@ -188,6 +188,10 @@ def project_batch_recovery_evidence(*, workspace, project_key, root, run_id):
     proofs, raw, invalid_results = {}, None, []
     current = store.read().get("project_continuation") or {}
     try:
+        from goodteam_os.project_batch_process import batch_process_active
+
+        if batch_process_active(root, batch):
+            raise ValueError("The original batch process still owns its execution and result publication.")
         raw = read_bytes(dispatch_artifact_root(root, dispatch_id) / "report.json")
         if raw is None:
             proofs = _stopped_batch_proofs(workspace, project_key, root, batch, current)

@@ -63,6 +63,7 @@ memory_writeback.py: Private observations of the legacy Worker memory write-back
 model_discovery.py: 按后端注册表解析模型目录别名。进程内缓存有上限，仅缓存成功的探测结果。
 models.py: 读取项目配置的映射与标量列表，解析模型档位与角色覆盖。
 native_picker.py: 本机可执行文件与运行路径选择。
+native_worker_control.py: Bind cross-process Stop requests to the exact live native Worker owner.
 native_worker_events.py: Live observations and owned-process cancellation for native Codex Workers.
 operator_github.py: 校验仓库身份并读取 Issue 快照。
 operator_manager_intake.py: 按来源版本写入输入并交给 Manager。
@@ -88,6 +89,7 @@ project_import.py: 项目导入、工作台入口、模式确认与 readiness �
 project_investigation_feedback.py: Observe settled investigation output without accepting it as delivery.
 project_iteration.py: 从任务账投影候选，保留完整验收标准。校验执行选择，保留 Manager 的比较与理由。
 project_iteration_continuation.py: 复用队列续跑，核对接受凭据和候选，登记 Git 交付。
+project_batch_process.py: Keep an already-confirmed ordinary Web batch alive across POSIX controller restarts.
 project_iteration_execution.py: Manager 派工、人工确认和续跑共用隔离 Worker 池，按绑定作业读取结果正文。
 project_iteration_planner.py: 用自然语言把候选与授权上下文交给 Manager 判断，保存只读建议。
 project_iteration_quality.py: 统一读取 Manager 接受凭据与专项质量凭据。
