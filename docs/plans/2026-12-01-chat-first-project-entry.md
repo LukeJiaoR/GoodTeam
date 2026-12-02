@@ -185,3 +185,9 @@ GitHub CI 仍按所有者决定暂停。不发布 candidate 分支、不触发�
 
 - **项目 Work 的 Manager 资料。** 在独立 Chromium 中从首页保存「榕桥经理」，两次直接进入项目 Work 并刷新。使用已有 ChatGPT 原生登录，原生 Codex 均读出「榕桥经理」。用户名留空时回复「未设置」，保存 `@RongQiao_QA42` 后回复 `RongQiao_QA42`。从发送到浏览器显示答复分别用时 5.354 秒和 5.344 秒，Worker 数为 0。成功复跑使用独立的原生登录目录，以排除首次运行的全局 MCP 握手超时。[PR #784](https://github.com/LukeJiaoR/GoodTeam/pull/784)
 - **产品 Git 入口的私有 HTTPS 克隆。** 在仅启用回环网络的 Debian 容器中，用容器自己的 CA、系统 Git 2.56.0 和 Kerberos 验证合成私有仓库。无票据时，产品返回 `clone_auth_required` 并拒绝登记。取得票据后，服务处理了认证的 refs 和 upload-pack 请求。产品回执与实际检出的 origin、目标目录、`main` 和提交 `ec32335aeba4da5fb64a5288a434eec0b0e4c396` 一致。登记后项目 Work 状态接口返回 HTTP 200，重放完成请求复用同一项目。本次覆盖容器内认证服务，托管私库未实测。[Issue #778](https://github.com/LukeJiaoR/GoodTeam/issues/778)
+
+## 项目内的 Manager 接续（2026 年 12 月 3 日，Asia/Singapore）
+
+- **用户在后台工作中改要求。** Manager 巡检读到原 Worker 的阻塞报告。同一项阻塞只留下一个 Worker 和一次对应判断。用户让原 Worker 完成后暂缓交付。22:07:07.757 提交后，22:07:12.198 收到包含仓库事实的回复（4.44 秒），后台判断于 22:07:15.418 结束。下一轮读取用户原话，把候选留在 `review` 并等待人工决定。[#738 现场记录](https://github.com/LukeJiaoR/GoodTeam/issues/738#issuecomment-7349463337)
+- **控制器重启。** 已停止的普通 Codex Worker 保留原身份。原续跑授权已停止、全部原作业均有可信停止回执且批次报告缺失时，Work 可显式放弃原批次并取消任务。另一次实跑在 Worker 正运行时终止 Web 控制器，原 Worker 完成后将候选送审。另一案例在重启后并发重放原确认三次，均返回原批次。Manager 随后停止原 Worker，作业进入 `aborted`，批次进入 `blocked`，当时的续跑授权仍为 `active`。活 Worker 接续的覆盖范围为 POSIX Web 上普通 Codex 的初次异步批次。旧作业缺少可信终态时仍需人工核对。[已停止作业 #786](https://github.com/LukeJiaoR/GoodTeam/pull/786) · [运行中作业 #788](https://github.com/LukeJiaoR/GoodTeam/pull/788)
+- **普通 Codex Worker 权限。** Team 的项目默认、Role 继承或覆盖、Manager 有界选择均从原队列进入批次。真实直接派工和自动续跑记录了相同的最终权限和来源。StockFlow QA 在 A 仓看到可用 18、B 仓看到 0 和低库存预警，该作业关联的 Codex Guardian 记录了八次允许。浏览器等待期间停止后，下一次点击没有发出。Manager 自身及其他运行器的权限、已发出点击的取消和原生拒绝尚待验证。[QA 截图和回执](../verification/qa-codex-auto-review-20261202.md) · [#751](https://github.com/LukeJiaoR/GoodTeam/issues/751#issuecomment-7349463890)

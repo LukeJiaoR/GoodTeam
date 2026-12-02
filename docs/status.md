@@ -1,6 +1,6 @@
 # GoodTeam Current Status
 
-Manager and workspace entry status checked on 2026-12-02 against [main at 30b3a03](https://github.com/LukeJiaoR/GoodTeam/commit/30b3a030374426c729ac3a3ffbd9c763b617a9de).
+Manager and workspace entry status checked on 2026-12-03 against [main at 65c66160](https://github.com/LukeJiaoR/GoodTeam/commit/65c661607c78337430a7397410d1fb8eac562875).
 
 This file is the short-lived current-state entry point for contributors and agents. Its implementation statements describe the code revision containing this document; a PR branch is not a deployed release. Historical implementation footprints remain in [`current-progress.md`](current-progress.md); active work belongs in GitHub Issues and pull requests rather than a second backlog here.
 
@@ -9,7 +9,7 @@ This file is the short-lived current-state entry point for contributors and agen
 | Scope | Owner and remaining work |
 | --- | --- |
 | Project iterations | [#381](https://github.com/LukeJiaoR/GoodTeam/issues/381) tracks the product direction. [#419](https://github.com/LukeJiaoR/GoodTeam/issues/419) closed on November 26 with the single-machine acceptance record for five deliveries across two projects. |
-| Manager runtime | The foreground Manager answered a user's revised instruction in 4.44 seconds during background analysis. A subsequent Manager decision kept the candidate in review. After a controller restart, replaying a committed assignment retained its original task and batch. See the [live runs on #738](https://github.com/LukeJiaoR/GoodTeam/issues/738#issuecomment-7349463337) and [native recovery contract](manager-app-server.md). |
+| Manager runtime | The foreground Manager answered a revised instruction in 4.44 seconds during background analysis. The next decision kept the candidate in review. Across a POSIX Web controller restart, the original ordinary Codex Worker completed its batch or accepted an explicit Stop. See the [live runs on #738](https://github.com/LukeJiaoR/GoodTeam/issues/738#issuecomment-7349463337) and [batch lifecycle](project-task-batches.md). |
 | Provider and Role Skills | [#438](https://github.com/LukeJiaoR/GoodTeam/issues/438) tracks cross-agent reuse. PR #752 landed [shared Codex/Pi Providers](codex-providers.md) and [locked QA Skill input](role-skill-input-contract.md) for ordinary isolated read-only QA. [The November 26 acceptance record](https://github.com/LukeJiaoR/GoodTeam/issues/419#issuecomment-7182612708) records the permissions and operator involvement in the StockFlow runs. |
 | Runtime permissions | Team settings supply ordinary Codex Workers with project defaults, Role overrides and bounded Manager selection. Work shows the effective settings and available native approval observations for each attempt. The [StockFlow QA record](verification/qa-codex-auto-review-20261202.md) includes browser screenshots and a stopped Worker. [#751](https://github.com/LukeJiaoR/GoodTeam/issues/751) tracks the Manager's own policy and other runners. |
 | Later experiment | [#749](https://github.com/LukeJiaoR/GoodTeam/issues/749) records the proposed BabelTele context-compression experiment. |
