@@ -20,7 +20,7 @@ from goodteam_os.providers import valid_reference
 from .availability import SkillAvailabilityStore
 from .filesystem import directory, exclusive_file_lock, regular_file, replace_file, subdirectory, write_new
 from .library import LOCAL_SCOPE_OWNER, SkillLibraryService
-from .pi_methods import METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, READONLY_CODEX_METHODS, RoleMethodInput
+from .pi_methods import METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, CODEX_METHODS, CONFIGURED_CODEX_METHODS, RoleMethodInput
 from .models import SkillConflict, SkillError, SkillScope, canonical_json, content_digest, decode_stored_object
 from .task_context import task_skill_context, validate_task_skill_context
 from .task_locks import MAX_REGISTRY_BYTES, MAX_RESOURCE_BYTES, REGISTRY_SCHEMA, SNAPSHOT_SCHEMA, TaskSkillIdentity, TaskSkillLockStore
@@ -125,6 +125,14 @@ def reject_legacy_key_collision(store, command_key: str) -> None:
 
 def _request(values: dict[str, Any]) -> dict[str, Any]:
     request = deepcopy({key: value for key, value in values.items() if key not in _INPUT_EXCLUSIONS})
+    if request.get("worker_permissions") is None:
+        request.pop("worker_permissions", None)
+    elif request.get("method_loading_mode") == CONFIGURED_CODEX_METHODS:
+        from goodteam_os.worker_permissions import confirmed_permissions
+
+        request["worker_permissions"] = confirmed_permissions(request["worker_permissions"])
+    else:
+        raise SkillError("ordinary_method_mode_unsupported", "Worker permissions require a configured QA Codex task.")
     if not request.get("method_loading_mode"):
         request.pop("method_loading_mode", None)
     else:
@@ -322,7 +330,7 @@ def create_skill_worker_job(store, values: dict[str, Any], *, capture_provider=F
     if (request.get("method_loading_mode") == "manager_pi_methods.v1"
             and (task.kind != "manager_message" or subject != "manager:orchestrator")):
         raise SkillError("manager_method_identity_invalid", "Manager methods require the original Manager producer task.")
-    if (request.get("method_loading_mode") in {"readonly_pi_methods.v1", READONLY_CODEX_METHODS}
+    if (request.get("method_loading_mode") in ({"readonly_pi_methods.v1"} | CODEX_METHODS)
             and task.kind != "direct_task"):
         raise SkillError("readonly_method_identity_invalid", "Read-only methods require their original Role dispatch.")
     if task.kind == "issue_execution" and request.get("execution_id") != task.logical_id:
@@ -348,9 +356,15 @@ def create_skill_worker_job(store, values: dict[str, Any], *, capture_provider=F
             lock = locks.read(context["task_lock_ref"], task=task)
             confirmed = lock.get("start_input", {}).get("request", {}).get("confirmed_input", {})
             mode = request.get("method_loading_mode")
-            if mode == READONLY_CODEX_METHODS or mode == "readonly_pi_methods.v1" and request["role"] == "qa":
+            if mode in CODEX_METHODS or mode == "readonly_pi_methods.v1" and request["role"] == "qa":
                 if confirmed.get("method_loading_mode") != mode:
                     raise SkillError("readonly_method_identity_invalid", "QA methods require the original Role dispatch mode.")
+            if mode == CONFIGURED_CODEX_METHODS:
+                matches = [track for track in confirmed.get("tracks", [])
+                           if track.get("track_id") == request.get("track_id")]
+                if (len(matches) != 1 or matches[0].get("worker_permissions") != request["worker_permissions"]
+                        or matches[0].get("project_task_id") != request.get("project_task_id")):
+                    raise SkillError("ordinary_method_identity_invalid", "Codex permissions differ from the original dispatch.")
             binding = confirmed.get("producer_binding")
             if binding is not None and binding.get("worker_root") != str(root):
                 raise SkillError("snapshot_scope_mismatch", "Worker root differs from the authorized task start.")
@@ -483,7 +497,7 @@ def run_skill_worker_job(store, job_id: str, *, sandbox_context=None) -> dict[st
     if checked == "verified" and expected.get("method_loading_mode") in METHOD_MODES:
         method_input = RoleMethodInput(store, job_id)
         method_input.bind_workspace(sandbox_context)
-        if expected["method_loading_mode"] == READONLY_CODEX_METHODS:
+        if expected["method_loading_mode"] in CODEX_METHODS:
             return store._run_role_codex(store.root / job_id, expected, method_input=method_input)
         return store._run_session_backend(store.root / job_id, expected, method_input=method_input)
     if checked == "verified":

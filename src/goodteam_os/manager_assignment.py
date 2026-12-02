@@ -22,7 +22,7 @@ def queue_assignment(service, *, store, root, message_id, sources, action, works
     if policy == "read_only" and domains == []:
         normalized = []
     elif policy == "workspace_write":
-        normalized = normalize_write_domains(domains)
+        normalized = [] if domains == [] else normalize_write_domains(domains)
     else:
         normalized = None
     if normalized is None:
@@ -74,12 +74,14 @@ def queue_assignment(service, *, store, root, message_id, sources, action, works
     task = matches[0] if matches else tasks.create_task(
         title=text.splitlines()[0][:180], description=text, role=action["role"],
         acceptance_criteria=action["acceptance_criteria"], external_refs=[reference],
-        execution_policy=action["execution_policy"], write_domains=action["write_domains"] or None,
+        execution_policy=action["execution_policy"], write_domains=action["write_domains"],
+        runtime_permissions=action.get("runtime_permissions"),
         delegation=delegation, dependencies=dependencies,
     )
     if (task["description"] != text or task["role"] != action["role"]
             or task.get("execution_policy", "workspace_write") != action["execution_policy"]
             or task.get("write_domains", []) != action["write_domains"]
+            or task.get("runtime_permissions", {}) != action.get("runtime_permissions", {})
             or task.get("delegation") != delegation
             or task.get("dependencies", []) != dependencies
             or task.get("worker_id") is not None
@@ -90,7 +92,7 @@ def queue_assignment(service, *, store, root, message_id, sources, action, works
                                      source_message_ids=[item["message_id"] for item in sources])
     proposal.update(source_event_id="reply:" + message_id, web_search=task.get("web_search"),
                     assignment={key: action[key] for key in ("role", "execution_policy", "write_domains",
-                                "acceptance_criteria", "delegation", "dependencies") if key in action})
+                                "acceptance_criteria", "delegation", "dependencies", "runtime_permissions") if key in action})
 
     def append(session):
         queue = session.setdefault("queued_task_proposals", [])

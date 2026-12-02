@@ -49,7 +49,8 @@ def capture_task_start(
             and (task.kind != "manager_message" or subjects != ("manager:orchestrator",))):
         raise SkillError("task_scope_unknown", "Manager methods require the original Manager producer.")
     readonly_subjects = {"readonly_pi_methods.v1": (("role:research",), ("role:planner",), ("role:qa",)),
-                         "readonly_codex_methods.v1": (("role:qa",),)}
+                         "readonly_codex_methods.v1": (("role:qa",),),
+                         "configured_codex_methods.v1": (("role:qa",),)}
     supported_subjects = readonly_subjects.get(confirmed_input.get("method_loading_mode"))
     if supported_subjects and (task.kind != "direct_task" or subjects not in supported_subjects):
         raise SkillError("task_scope_unknown", "Read-only methods require an explicit supported Role dispatch.")

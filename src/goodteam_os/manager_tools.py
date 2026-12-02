@@ -183,8 +183,15 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
                 _spec("goodteam_delegate", "Submit concrete work to a native Role through the shared Worker queue. Returns the task, proposal and batch run IDs and the batch status.", {
                     "operation_id": _STRING, "role": _STRING, "source_message_ids": {**_STRINGS,
                         "description": "Defaults to the single current user message. For a multi-message requirement select exact IDs from goodteam_project's intake view."},
-                    "execution_policy": {"type": "string", "enum": ["read_only", "workspace_write"]},
-                    "write_domains": {**_STRINGS, "description": "Use [] for read_only. For workspace_write, name files or directories relative to the project, such as README.md or src. Do not use '.' or Git metadata."},
+                    "execution_policy": {"type": "string", "enum": ["read_only", "workspace_write"],
+                                         "description": "Use read_only for strict inspection. Use workspace_write with an empty write scope for configured QA that needs test outputs."},
+                    "write_domains": {**_STRINGS, "description": "Use [] when no source changes are deliverable, including QA. "
+                                      "For source changes, name files or directories relative to the project. Do not use '.' or Git metadata."},
+                    "runtime_permissions": {"type": "object", "additionalProperties": False,
+                        "description": "Optional per-task Codex settings for Roles with Manager mode. "
+                                       "Choose only configured capabilities or tighten them.",
+                        "properties": {"sandbox": {"type": "string", "enum": ["read-only", "workspace-write"]},
+                                       "approval": {"type": "string", "enum": ["never", "auto_review"]}}},
                     "acceptance_criteria": {"type": "array", "minItems": 1, "maxItems": 8,
                                             "items": {"type": "string", "minLength": 1}},
                     "dependencies": _STRINGS,
@@ -308,8 +315,8 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
                 if domains != []:
                     raise ValueError("Read-only assignments must use an empty write_domains list.")
             else:
-                normalized = normalize_write_domains(domains)
-                if not normalized or not write_domains_within_scope(normalized, ["."]):
+                normalized = [] if domains == [] else normalize_write_domains(domains)
+                if normalized is None or not write_domains_within_scope(normalized, ["."]):
                     raise ValueError("Writing assignments require concrete project-relative paths such as README.md or src. "
                                      "'.' and repository metadata are reserved. To initialize Git, use Git baseline and recovery in Work.")
             criteria = arguments["acceptance_criteria"]

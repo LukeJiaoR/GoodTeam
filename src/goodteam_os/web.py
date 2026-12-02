@@ -2171,6 +2171,7 @@ def handle_project_api_post(
     *,
     codex_review_admission: "CodexReviewAdmission | None" = None,
     codex_correction_admission=None,
+    local_worker_permissions_authorized=False,
 ) -> tuple[int, dict[str, object]] | None:
 
     if path in _PERSONAL_SKILL_PATHS:
@@ -2548,6 +2549,10 @@ def handle_project_api_post(
         return 202, selected_result
     team_commands_match = re.fullmatch(r"/api/projects/([^/]+)/team/commands", path)
     if team_commands_match:
+        from goodteam_os.worker_permissions import modifies_worker_permissions
+
+        if modifies_worker_permissions(request.get("commands")) and local_worker_permissions_authorized is not True:
+            raise ProjectApiError("same_origin_required", "Configure Codex Worker permissions from the local GoodTeam origin.", 403)
         key = _decode_project_api_key(team_commands_match.group(1))
         config_path = _project_config_for_key(workspace, key)
         raw_commands = request.get("commands", [])
@@ -2734,8 +2739,8 @@ def _local_workspace_path(path):
     return path.startswith("/api/workspace/")
 
 
-def _check_local_settings_request(handler, path, *, read=False):
-    if (path not in _PERSONAL_SKILL_PATHS and not _local_workspace_path(path)
+def _check_local_settings_request(handler, path, *, read=False, worker_permissions=False):
+    if (not worker_permissions and path not in _PERSONAL_SKILL_PATHS and not _local_workspace_path(path)
             and path not in {"/api/providers", "/api/providers/models", "/api/providers/test"}):
         return
     client = ipaddress.ip_address(str(handler.client_address[0]))
@@ -2744,12 +2749,14 @@ def _check_local_settings_request(handler, path, *, read=False):
         server_host=str(handler.server.server_address[0]), server_port=handler.server.server_port,
         fetch_site=str(handler.headers.get("Sec-Fetch-Site", "")),
     ):
-        message = ("Open Workspace chat from the local GoodTeam origin." if _local_workspace_path(path) else
+        message = ("Configure Codex Worker permissions from the local GoodTeam origin." if worker_permissions else
+                   "Open Workspace chat from the local GoodTeam origin." if _local_workspace_path(path) else
                    "Open Personal Skill from the local GoodTeam origin." if path in _PERSONAL_SKILL_PATHS
                    else "Configure providers from the local GoodTeam origin.")
         raise ProjectApiError("same_origin_required", message, 403)
     if not read and str(handler.headers.get("Content-Type", "")).split(";", 1)[0].strip().lower() != "application/json":
-        message = ("Workspace requests require application/json." if _local_workspace_path(path) else
+        message = ("Codex Worker permission settings require application/json." if worker_permissions else
+                   "Workspace requests require application/json." if _local_workspace_path(path) else
                    "Personal Skill requests require application/json." if path in _PERSONAL_SKILL_PATHS
                    else "Provider requests require application/json.")
         raise ProjectApiError("json_content_type_required", message, 415)
@@ -3918,8 +3925,15 @@ def serve(
                 raw_body = read_request_body(self)
                 if is_project_path or is_skill_path:
                     request = _parse_project_api_request(raw_body)
+                    from goodteam_os.worker_permissions import modifies_worker_permissions
+
+                    local_worker_permissions = (bool(re.fullmatch(r"/api/projects/[^/]+/team/commands", project_path))
+                                                and modifies_worker_permissions(request.get("commands")))
+                    if local_worker_permissions:
+                        _check_local_settings_request(self, project_path, worker_permissions=True)
                     project_response = (
-                        handle_project_api_post(workspace, project_path, request, **runtime_kwargs, **correction_kwargs)
+                        handle_project_api_post(workspace, project_path, request, **runtime_kwargs, **correction_kwargs,
+                                                **({"local_worker_permissions_authorized": True} if local_worker_permissions else {}))
                         if is_project_path
                         else handle_skill_api_post(workspace, project_path, request)
                     )

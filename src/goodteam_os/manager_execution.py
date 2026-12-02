@@ -185,10 +185,11 @@ def _parse_chat_turn(output: str, *, require_task_intake: bool = True, require_d
         action = payload["task_action"]
         from goodteam_os.team_control_plane import ROLE_KEYS
         from goodteam_os.project_iteration import normalize_write_domains
+        from goodteam_os.worker_permissions import permission_values
 
         fields = {"kind", "role", "execution_policy", "write_domains", "acceptance_criteria"}
         if (intent != "work_request" or not isinstance(action, dict)
-                or set(action) - {"dependencies"} not in ((fields | {"delegation"},) if require_delegation else (fields, fields | {"delegation"}))
+                or set(action) - {"dependencies", "runtime_permissions"} not in ((fields | {"delegation"},) if require_delegation else (fields, fields | {"delegation"}))
                 or not isinstance(action.get("dependencies", []), list)
                 or any(not isinstance(item, str) or not item.strip() for item in action.get("dependencies", []))
                 or len(set(action.get("dependencies", []))) != len(action.get("dependencies", []))
@@ -197,12 +198,16 @@ def _parse_chat_turn(output: str, *, require_task_intake: bool = True, require_d
                 or not isinstance(action.get("write_domains"), list)
                 or (action["write_domains"] and normalize_write_domains(action["write_domains"]) is None)
                 or (action["execution_policy"] == "read_only" and action["write_domains"])
-                or (action["execution_policy"] == "workspace_write" and not action["write_domains"])
                 or not isinstance(action.get("acceptance_criteria"), list)
                 or not 1 <= len(action["acceptance_criteria"]) <= 8
                 or any(not isinstance(item, str) or not item.strip()
                        for item in action["acceptance_criteria"])):
             raise ManagerExecutionError("The Manager returned an invalid task action.")
+        if "runtime_permissions" in action:
+            try:
+                permission_values(action["runtime_permissions"])
+            except ValueError as exc:
+                raise ManagerExecutionError("The Manager returned invalid Worker permissions.") from exc
         if "delegation" in action:
             from goodteam_os.task_delegation import validate_delegation
 

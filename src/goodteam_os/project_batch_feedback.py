@@ -83,7 +83,7 @@ def _read_observation(*, workspace, project_key, root, value, run_id):
         captured = None
         if job.get("attribution_status") == "captured":
             captured = verify_dispatch_result(root, {**job, "dispatch_run_id": job_dispatch})
-            if task.get("execution_policy") == "read_only" and captured.get("changed_files") != []:
+            if (task.get("execution_policy") == "read_only" or task.get("write_domains") == []) and captured.get("changed_files") != []:
                 raise ValueError("Read-only batch output changed project files.")
         elif success:
             raise ValueError("Successful batch output requires captured attribution.")
@@ -120,7 +120,8 @@ def can_observe_discovered_readonly(value, tasks):
 
     return (bool(tasks) and all(task.get("id") in value.get("discovered_task_ids", [])
         and _authorized_read_only_role(value, task.get("role"))
-        and task.get("execution_policy") == "read_only" and task.get("write_domains", []) == []
+        and (task.get("execution_policy") == "read_only" and task.get("write_domains", []) == []
+             or "runtime_permissions" in task and task.get("write_domains") == [])
         and task.get("status") in {"review", "blocked"} and task.get("delivery_verified") is not True
         for task in tasks))
 

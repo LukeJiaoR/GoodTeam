@@ -448,7 +448,7 @@ def _dispatch_tracks(
                 continue
             from goodteam_os.project_iteration import normalize_write_domains
 
-            allowed = normalize_write_domains(domains)
+            allowed = [] if domains == [] else normalize_write_domains(domains)
             changed = job.get("changed_files")
             valid = isinstance(changed, list) and (
                 not changed if track.get("execution_policy") == "read_only" else
@@ -560,6 +560,8 @@ def _create_track_job(
     from goodteam_os.skills.review_protocol import review_execution_fields
 
     fields.update(review_execution_fields(store, method_context, role=str(track["role"])))
+    if "worker_permissions" in track:
+        fields["worker_permissions"] = track["worker_permissions"]
     if "review_target" in track:
         fields["review_target"] = track["review_target"]
     job, _created = store.create_or_reuse_job(

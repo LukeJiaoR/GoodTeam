@@ -325,11 +325,33 @@ def _packet(workspace, project_key, root, value, outcome, *, project_config=None
     packet["role_capabilities"] = [
         {"role": role["role"], "state": role.get("state"), "capability": role.get("capability", ""),
          **({"label": role.get("label", role["role"])} if all_team_roles else {}),
+         **({"worker_permissions": role["worker_permissions"]} if
+             role.get("worker_permissions", {}).get("mode") in {"custom", "manager"} else {}),
          "dispatchable": role.get("state") == "enabled"
              and role.get("capability") == "ready"}
         for role in team.get("roles", []) if role.get("role") != MANAGER_ROLE
         and (all_team_roles or role.get("role") in allowed_roles)
     ]
+    if (value.get("authority") or {}).get("worker_permissions_sha256") and project_config is not None:
+        from goodteam_os.projects import load_project_target
+        from goodteam_os.team_control_plane import attached_team_state, TeamDispatchBlocked, resolve_worker_for_role
+        from goodteam_os.worker_permissions import permission_authority
+
+        target = load_project_target(Path(project_config))
+        state = attached_team_state(target) or {}
+        if permission_authority(state) == value["authority"]["worker_permissions_sha256"]:
+            for role in packet["role_capabilities"]:
+                settings = role.get("worker_permissions")
+                if role["role"] == "code_review" or not role["dispatchable"] or not (settings or team.get("worker_permissions")):
+                    continue
+                try:
+                    worker = resolve_worker_for_role(target, role["role"])
+                except TeamDispatchBlocked:
+                    continue
+                if worker and worker["adapter"] == "codex":
+                    role["configurable_codex_permissions"] = True
+            if any(role.get("configurable_codex_permissions") for role in packet["role_capabilities"]):
+                packet["worker_permissions"] = team.get("worker_permissions", {})
     if value["discovery"].get("allow_investigation") is True:
         role = next((item for item in packet["role_capabilities"] if item["role"] == "research"), {})
         packet["investigation_capability"] = {
@@ -503,6 +525,8 @@ def _validate_discovered_single(packet, response):
     investigation_allowed = packet["discovery"].get("allow_investigation") is True
     planning_allowed = packet["discovery"].get("allow_planning") is True
     optional = {"role"} if team_roles else {"task_type"} if investigation_allowed or planning_allowed else set()
+    if "worker_permissions" in packet:
+        optional.add("runtime_permissions")
     # Only frozen packets from the former member-selection contract accept
     # that field. Newly captured Role capabilities never select an instance.
     if "worker_capabilities" in packet and "role_capabilities" not in packet:
@@ -542,6 +566,16 @@ def _validate_discovered_single(packet, response):
                 or not any(item.get("worker_id") == worker_id and item.get("role") == role and item.get("dispatchable") is True
                            for item in packet.get("worker_capabilities", []))):
             raise ValueError("The requested Worker is unavailable for this authorized task; no replacement was selected.")
+    if "runtime_permissions" in task:
+        from goodteam_os.worker_permissions import permission_values
+
+        role_choice = next((item for item in packet.get("role_capabilities", [])
+                            if item["role"] == task.get("role", "implementation")), {})
+        if (not role_choice.get("configurable_codex_permissions")
+                or role_choice.get("worker_permissions", {}).get("mode") != "manager"
+                or not team_roles and task.get("task_type", "implementation") != "implementation"):
+            raise ValueError("Enable Manager selection for this Role before selecting task runtime permissions.")
+        permission_values(task["runtime_permissions"])
     criteria = task["acceptance_criteria"]
     domains = [] if investigation or planning else normalize_write_domains(task["write_domains"])
     allowed = packet["discovery"]["allowed_write_domains"]
@@ -587,8 +621,14 @@ def _discovered_task_intent(packet, selection, creation_ref):
     if "worker_id" in task:
         intent["worker_id"] = task["worker_id"]
     role = task["role"] if team_roles else "planner" if planning else "research" if investigation else "implementation"
+    configurable = "worker_permissions" in packet
+    role_settings = next((item for item in packet.get("role_capabilities", []) if item["role"] == role), {})
+    uses_codex_permissions = configurable and role_settings.get("configurable_codex_permissions") is True
+    if uses_codex_permissions:
+        intent["runtime_permissions"] = task.get("runtime_permissions", {})
+    ordinary_team_task = uses_codex_permissions and team_roles
     intent.update(role=role, priority="medium",
-                  execution_policy="read_only" if investigation or planning else "workspace_write",
+                  execution_policy="read_only" if (investigation or planning) and not ordinary_team_task else "workspace_write",
                   external_refs=[creation_ref, *task["source_refs"]], artifact_refs=list(task["source_refs"]))
     return intent
 

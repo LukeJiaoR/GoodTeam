@@ -285,6 +285,8 @@ def _sanitize_team_state(payload: object) -> dict[str, object]:
         raise TeamControlPlaneError("Team state must be a JSON object")
     if payload.get("schema_version") != TEAM_CONTROL_PLANE_SCHEMA_VERSION:
         raise TeamControlPlaneError("Team control-plane state is invalid")
+    from goodteam_os.worker_permissions import permission_values, role_permissions
+
     roles_raw = payload.get("roles", {})
     if not isinstance(roles_raw, dict):
         raise TeamControlPlaneError("Team roles must be an object")
@@ -295,6 +297,8 @@ def _sanitize_team_state(payload: object) -> dict[str, object]:
         if state not in TEAM_ROLE_STATES:
             raise TeamControlPlaneError(f"TeamRole {role_key} has invalid state: {state}")
         roles[role_key] = {"state": state, "updated_at": str(dict(raw).get("updated_at", "") or "") if isinstance(raw, dict) else ""}
+        if isinstance(raw, dict) and "worker_permissions" in raw:
+            roles[role_key]["worker_permissions"] = role_permissions(raw["worker_permissions"])
         source = dict(raw).get("runtime_source_worker_id") if isinstance(raw, dict) else None
         if source is not None:
             if not isinstance(source, str) or not source.strip() or len(source) > 200:
@@ -326,6 +330,7 @@ def _sanitize_team_state(payload: object) -> dict[str, object]:
         "workers": [_sanitize_worker_record(item) for item in workers_raw],
         "manager": {"runtime": manager_config, "updated_at": str(dict(manager).get("updated_at", "") or "") if isinstance(manager, dict) else ""},
         "skill_bindings": skill_bindings,
+        **({"worker_permissions": permission_values(payload["worker_permissions"])} if "worker_permissions" in payload else {}),
         "migrated": dict(payload.get("migrated", {}) or {}) if isinstance(payload.get("migrated", {}), dict) else {},
         "executed_commands": dict(payload.get("executed_commands", {}) or {}) if isinstance(payload.get("executed_commands", {}), dict) else {},
         "pending_events": [deepcopy(item) for item in pending_raw],
@@ -540,6 +545,10 @@ class TeamControlPlaneStore:
             raise TeamControlPlaneError("At least one team command is required")
         if any(not isinstance(item, dict) for item in commands):
             raise TeamControlPlaneError("Each team command must be a JSON object")
+        from goodteam_os.worker_permissions import modifies_worker_permissions
+
+        if modifies_worker_permissions(commands) and (actor != "user" or surface != "team_ui"):
+            raise TeamControlPlaneError("Change Codex Worker permissions directly from local Team settings.")
         recoverable_binding_decision = any(
             str(item.get("kind", "") or "") == "set_role_skills"
             for item in commands
@@ -907,6 +916,10 @@ def _apply_command(
     binding_resolver=None,
 ) -> list[dict[str, object]]:
     kind = str(command.get("kind", "")).strip()
+    from goodteam_os.worker_permissions import PERMISSION_COMMANDS
+
+    if kind in PERMISSION_COMMANDS:
+        return _cmd_worker_permissions(state, command, make_event, reason)
     if kind == "set_role_skills":
         return _cmd_set_role_skills(state, command, make_event, reason, binding_resolver=binding_resolver)
     if kind in {"enable_role", "disable_role"}:
@@ -1054,6 +1067,28 @@ def _find_worker(state: dict[str, object], worker_id: object) -> dict[str, objec
         if str(worker["id"]) == identifier:
             return worker
     raise TeamControlPlaneError(f"Unknown worker: {identifier or '(blank)'}")
+
+
+def _cmd_worker_permissions(state, command, make_event, reason):
+    from goodteam_os.worker_permissions import permission_values, role_permissions
+
+    if command["kind"] == "set_project_worker_permissions":
+        target = {"kind": "project", "id": state["project_key"]}
+        record = state
+        value = permission_values(command.get("permissions"))
+    else:
+        role = _command_role(command)
+        if role == MANAGER_ROLE or role == "code_review":
+            raise TeamControlPlaneError("These settings apply to ordinary Codex Worker Roles.")
+        target = {"kind": "team_role", "id": role}
+        record = _roles(state).setdefault(role, {"state": "enabled", "updated_at": ""})
+        value = role_permissions(command.get("permissions"))
+    old = record.get("worker_permissions", {})
+    if old == value:
+        return []
+    record["worker_permissions"] = value
+    return [make_event(event="team.worker_permissions_changed", target=target, reason=reason,
+                       before={"worker_permissions": old}, after={"worker_permissions": value})]
 
 
 def _cmd_set_role_runtime_source(state, command, make_event, reason):
@@ -1458,6 +1493,7 @@ def build_team_capability_view(
                 "label": catalog_item["label"],
                 "state": team_role.get("state", "enabled"),
                 "runtime_source_worker_id": source_id,
+                "worker_permissions": team_role.get("worker_permissions", {"mode": "inherit", "values": {}}),
                 "capability": capability,
                 "skill_binding": binding_for(role_subject(role)),
                 "workers": projected_workers,
@@ -1468,6 +1504,7 @@ def build_team_capability_view(
     return {
         "schema_version": TEAM_CAPABILITY_VIEW_SCHEMA_VERSION,
         "project_key": state["project_key"],
+        "worker_permissions": state.get("worker_permissions", {}),
         "revision": state["revision"],
         "roles": roles,
         "manager": {
