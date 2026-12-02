@@ -32,39 +32,40 @@ class DiscoveryPublicationPending(RuntimeError):
     """A durable decision can replay its create-once publication without a model."""
 
 
+# Dict order preserves diagnostics when multiple permissions are invalid.
+_DISCOVERY_PERMISSION_ERRORS = {
+    "allow_team_roles": "Team Role delegation permission must be an explicit boolean.",
+    "allow_running_human_question": "Running Human questions require explicit running observation permission.",
+    "use_project_backlog": "Project backlog scope must be a boolean.",
+    "allow_backlog_judgment": "Backlog judgment permission must be an explicit boolean.",
+    "allow_investigation": "Investigation permission must be an explicit boolean.",
+    "allow_planning": "Planning permission must be an explicit boolean.",
+    "allow_undelivered_feedback": "Undelivered feedback permission must be an explicit boolean.",
+    "allow_candidate_handoff": "Candidate handoff requires explicit undelivered feedback permission.",
+    "allow_running_observation": "Running observation permission must be an explicit boolean.",
+    "allow_initial_readonly_feedback": "Initial read-only feedback permission must be an explicit boolean.",
+}
+_DISCOVERY_PERMISSION_DEPENDENCIES = {
+    "allow_running_human_question": "allow_running_observation",
+    "allow_candidate_handoff": "allow_undelivered_feedback",
+}
+
+
 def normalize_discovery(value):
     if value is None:
         return None
     required = {"objective", "allowed_write_domains"}
     limits = {"max_new_tasks", "max_planning_calls"}
     if (not isinstance(value, dict) or not required.issubset(value)
-            or set(value) - required - limits - {"allow_investigation", "allow_planning", "allow_team_roles", "allow_undelivered_feedback", "allow_candidate_handoff", "allow_running_observation", "allow_initial_readonly_feedback", "worker_follow_up_limit", "allow_backlog_judgment", "allow_running_human_question", "use_project_backlog"}):
+            or set(value) - required - limits - _DISCOVERY_PERMISSION_ERRORS.keys() - {"worker_follow_up_limit"}):
         raise ValueError("Confirm an explicit discovery objective and paths.")
     if any(value.get(key) is not None and (type(value[key]) is not int or value[key] < 1) for key in limits):
         raise ValueError("Optional task and planning limits must be positive integers.")
-    if "allow_team_roles" in value and type(value["allow_team_roles"]) is not bool:
-        raise ValueError("Team Role delegation permission must be an explicit boolean.")
-    if "allow_running_human_question" in value and (
-            type(value["allow_running_human_question"]) is not bool
-            or value["allow_running_human_question"] and value.get("allow_running_observation") is not True):
-        raise ValueError("Running Human questions require explicit running observation permission.")
-    if "use_project_backlog" in value and type(value["use_project_backlog"]) is not bool:
-        raise ValueError("Project backlog scope must be a boolean.")
-    if "allow_backlog_judgment" in value and type(value["allow_backlog_judgment"]) is not bool:
-        raise ValueError("Backlog judgment permission must be an explicit boolean.")
-    if "allow_investigation" in value and type(value["allow_investigation"]) is not bool:
-        raise ValueError("Investigation permission must be an explicit boolean.")
-    if "allow_planning" in value and type(value["allow_planning"]) is not bool:
-        raise ValueError("Planning permission must be an explicit boolean.")
-    if "allow_undelivered_feedback" in value and type(value["allow_undelivered_feedback"]) is not bool:
-        raise ValueError("Undelivered feedback permission must be an explicit boolean.")
-    if "allow_candidate_handoff" in value and (type(value["allow_candidate_handoff"]) is not bool
-            or value["allow_candidate_handoff"] and value.get("allow_undelivered_feedback") is not True):
-        raise ValueError("Candidate handoff requires explicit undelivered feedback permission.")
-    if "allow_running_observation" in value and type(value["allow_running_observation"]) is not bool:
-        raise ValueError("Running observation permission must be an explicit boolean.")
-    if "allow_initial_readonly_feedback" in value and type(value["allow_initial_readonly_feedback"]) is not bool:
-        raise ValueError("Initial read-only feedback permission must be an explicit boolean.")
+    for key, message in _DISCOVERY_PERMISSION_ERRORS.items():
+        if key in value and (type(value[key]) is not bool or (
+                value[key] and key in _DISCOVERY_PERMISSION_DEPENDENCIES
+                and value.get(_DISCOVERY_PERMISSION_DEPENDENCIES[key]) is not True)):
+            raise ValueError(message)
     if value.get("allow_initial_readonly_feedback") is True and value.get("allow_undelivered_feedback") is not True:
         raise ValueError("Initial read-only feedback also requires undelivered feedback permission.")
     if "worker_follow_up_limit" in value:
