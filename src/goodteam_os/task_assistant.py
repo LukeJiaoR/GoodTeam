@@ -1069,6 +1069,7 @@ def _compact_team_view(team_view: dict[str, object]) -> dict[str, object]:
                 "role": role.get("role", ""),
                 "state": role.get("state", ""),
                 "capability": role.get("capability", ""),
+                "worker_permissions": role.get("worker_permissions", {}),
                 "workers": [
                     {
                         "id": worker.get("id", ""),
@@ -1083,6 +1084,7 @@ def _compact_team_view(team_view: dict[str, object]) -> dict[str, object]:
     manager = dict(team_view.get("manager") or {})
     return {
         "revision": team_view.get("revision", 0),
+        "worker_permissions": team_view.get("worker_permissions", {}),
         "worker_identity_scope": "Persistent Team configuration references for Team management; "
                                  "not invocation handles or targets for new task assignment.",
         "roles": roles,

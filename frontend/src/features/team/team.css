@@ -189,6 +189,10 @@
 .team-dialog__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem 1.1rem; min-width: 0; margin: 0; border: 0; padding: 1.2rem 1.5rem; }
 .team-dialog__fields label { display: grid; gap: 0.3rem; font-size: 0.78rem; }
 .team-dialog__fields label > span { color: var(--product-text-muted); font-weight: 620; }
+.team-permissions-help { margin: 0; padding: 0 1.5rem 1rem; color: var(--product-text-muted); font-size: 0.85rem; }
+.team-permission-field { display: grid; align-content: start; gap: 0.3rem; min-width: 0; }
+.team-permission-field label { color: var(--product-text-muted); font-weight: 620; }
+.team-permission-field select { min-height: 3rem; min-width: 0; }
 .team-dialog__fields select,
 .team-dialog__fields input,
 .team-dialog__fields textarea {

@@ -105,6 +105,7 @@ def authority_snapshot(workspace, project_key, config, root):
         team = {
             "schema_version": team["schema_version"], "project_key": team["project_key"],
             "roles": {role: {"state": value["state"],
+                **({"worker_permissions": value["worker_permissions"]} if value.get("worker_permissions") else {}),
                 **({"runtime_source_worker_id": value["runtime_source_worker_id"]}
                    if value.get("runtime_source_worker_id") else {})} for role, value in team["roles"].items()},
             "manager": {"runtime": team["manager"]["runtime"]},
@@ -114,7 +115,11 @@ def authority_snapshot(workspace, project_key, config, root):
                          if key not in {"name", "updated_at", "released_at", "deleted_at"}}
                         for worker in team["workers"]],
             "skill_bindings": team["skill_bindings"],
+            **({"worker_permissions": team["worker_permissions"]} if team.get("worker_permissions") else {}),
         }
+    from goodteam_os.worker_permissions import permission_authority
+
+    worker_permission_scope = permission_authority(team or {})
     active = ProviderStore().active_connections()
     # Preserve the historical digest shape for existing Codex/Pi grants. Only
     # the effective native protocol/model matters to an Agent's execution.
@@ -126,6 +131,7 @@ def authority_snapshot(workspace, project_key, config, root):
     additional = {agent + "_provider_sha256": provider_digest(agent, connection)
                   for agent, connection in active.items() if agent != "codex"}
     return {"schema_version": "execution_authority.v2", **additional,
+            **({"worker_permissions_sha256": worker_permission_scope} if worker_permission_scope else {}),
             **continuation_project_identity(config, root, target=target),
             "config_sha256": digest(target), "team_sha256": digest(team),
             "model_catalogs": {"batch": catalog(batch_catalog), "manager": catalog(manager_catalog)},

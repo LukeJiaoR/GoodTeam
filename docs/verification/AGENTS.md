@@ -10,5 +10,7 @@ qa-ego-full-access-20261126.md: Full Access 下 QA Worker 的 Ego 验收记录�
 qa-ego-20261126-a-inventory.png: QA Worker 截取的 A 仓可用库存。
 qa-ego-20261126-b-inventory.png: QA Worker 截取的 B 仓可用库存。
 qa-ego-20261126-b-low-stock.png: QA Worker 截取的 B 仓低库存预警。
+qa-codex-auto-review-20261202.md: Codex 原生自动审批、候选范围、Stop 与 StockFlow 浏览器结果。
+qa-codex-20261202-a.png 和 qa-codex-20261202-b.png: 上述 QA 作业截取的 A、B 仓库存。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

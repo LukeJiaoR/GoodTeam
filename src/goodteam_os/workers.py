@@ -28,7 +28,7 @@ from goodteam_os import codebuddy_worker
 from goodteam_os._local_json import replace_json
 from goodteam_os.codex_permissions import WORKSPACE_WRITE_ARGS, read_only_args
 from goodteam_os.skills.pi_methods import (
-    METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, READONLY_CODEX_METHODS, RoleMethodInput,
+    CODEX_METHODS, METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, CONFIGURED_CODEX_METHODS, RoleMethodInput,
 )
 from goodteam_os.web_search import search_policy
 from goodteam_os.database import provider_environment
@@ -579,16 +579,25 @@ def _command_with_execution_policy(
     *,
     adapter: str,
     execution_policy: str,
+    worker_permissions=None,
 ) -> list[str]:
     if adapter == "codex":
-        mode = os.environ.get("GOODTEAM_CODEX_SANDBOX_MODE") or "workspace-write"
-        if mode not in {"workspace-write", "read-only"}:
-            raise ValueError("GOODTEAM_CODEX_SANDBOX_MODE must be workspace-write or read-only.")
-        read_only = execution_policy == "read_only"
+        from goodteam_os.worker_permissions import host_sandbox
+
+        mode = host_sandbox()
+        if worker_permissions is not None:
+            if mode == "read-only" and worker_permissions["sandbox"] != mode:
+                raise ValueError("The host now requires read-only. Confirm a new task to change its original permissions.")
+            mode = worker_permissions["sandbox"]
+        read_only = execution_policy == "read_only" or worker_permissions is not None and mode == "read-only"
         arguments = list(read_only_args(uuid4().hex) if read_only or mode == "read-only" else WORKSPACE_WRITE_ARGS)
         if read_only:
             arguments.extend(("--ignore-user-config", "--ignore-rules", "--ephemeral"))
         command = [value for value in command if value != "--dangerously-bypass-approvals-and-sandbox"]
+        if worker_permissions is not None and worker_permissions["approval"] == "auto_review":
+            index = command.index('approval_policy="never"')
+            command[index:index + 1] = ['approval_policy="on-request"', "-c", 'approvals_reviewer="auto_review"']
+            arguments.extend(("--ignore-rules", "-c", "sandbox_workspace_write.writable_roots=[]"))
         index = command.index("-")
         return [*command[:index], *arguments, *command[index:]]
     if execution_policy != "read_only":
@@ -1139,7 +1148,16 @@ class WorkerJobStore:
         task_input: "TaskExecutionSnapshot | None" = None,
         provider_connection: object = _CAPTURE_PROVIDER_CONNECTION,
         web_search: dict[str, Any] | None = None,
+        worker_permissions: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if worker_permissions is not None:
+            from goodteam_os.worker_permissions import confirmed_permissions
+
+            if (adapter != "codex" or role == "code_review" or task_input is not None
+                    or task_skill_context is not _NO_TASK_SKILL_CONTEXT and method_loading_mode != CONFIGURED_CODEX_METHODS
+                    or execution_policy != "standard" or not (project_task_id and track_id and idempotency_key)):
+                raise ValueError("Runtime permissions require an ordinary isolated Codex Worker.")
+            worker_permissions = confirmed_permissions(worker_permissions)
         if (method_loading_mode or method_workspace_mode) and task_skill_context is _NO_TASK_SKILL_CONTEXT:
             raise ValueError("Method loading mode requires a captured Role task")
         web_search = search_policy(web_search)
@@ -1263,6 +1281,8 @@ class WorkerJobStore:
                 }
             )
         )
+        if worker_permissions is not None:
+            job["worker_permissions"] = worker_permissions
         if task_input is not None:
             job["task_input_snapshot"] = task_input.reference
             authority = self._input_store(task_input)
@@ -1370,6 +1390,8 @@ class WorkerJobStore:
             reject_legacy_key_collision(self, idempotency_key)
             existing = self.find_job_by_idempotency_key(idempotency_key)
             if existing is not None:
+                if existing.get("worker_permissions") != job_spec.get("worker_permissions"):
+                    raise ValueError("The original Worker permissions changed")
                 if existing.get("web_search") != job_spec.get("web_search"):
                     raise ValueError("The original Worker search authorization changed")
                 if is_skill_job_id(existing.get("id")) or has_skill_fields(existing):
@@ -1551,7 +1573,7 @@ class WorkerJobStore:
         from goodteam_os.skills.worker_requests import reject_unverified_runtime_entry
 
         method_input = (RoleMethodInput(self, job_id, prepare=False)
-                        if job.get("method_loading_mode") == READONLY_CODEX_METHODS else None)
+                        if job.get("method_loading_mode") in CODEX_METHODS else None)
         reject_unverified_runtime_entry(job_root, job, method_input=method_input)
         return job_root, job
 
@@ -1739,7 +1761,7 @@ class WorkerJobStore:
                 "status_path": str(retained / "status.json")}
 
     def _ordinary_memory_handoff(self, job_root: Path, job: dict[str, Any]) -> MemoryHandoffStore | None:
-        if job_root.name.startswith(("job-input-", "job-correction-")) or job.get("method_loading_mode") == READONLY_CODEX_METHODS:
+        if job_root.name.startswith(("job-input-", "job-correction-")) or job.get("method_loading_mode") in CODEX_METHODS:
             return None
         if job_root.name != job.get("id"):
             raise ValueError("memory_handoff_job_root_mismatch")
@@ -2618,9 +2640,9 @@ class WorkerJobStore:
         from goodteam_os.skills.worker_requests import reject_unverified_runtime_entry
 
         reject_unverified_runtime_entry(job_root, job, method_input=method_input)
-        if method_input is not None and (job.get("method_loading_mode") != READONLY_CODEX_METHODS
+        if method_input is not None and (job.get("method_loading_mode") not in CODEX_METHODS
                                          or spec is not CLI_BACKENDS["codex"] or package_root is None):
-            raise ValueError("Role method input requires its original read-only Codex runtime.")
+            raise ValueError("Role method input requires its original Codex runtime.")
         task_input = self._admit_input_dispatch(job_root, job)
         providers = ProviderStore()
         resolve = providers.resolve_worker if task_input is None else providers.resolve
@@ -2641,6 +2663,23 @@ class WorkerJobStore:
         preflight = _cli_preflight(spec, binary, model)
         adapter = str(job["adapter"])
         execution_policy = str(job.get("execution_policy") or "standard")
+        permissions = job.get("worker_permissions")
+        if permissions is not None:
+            from goodteam_os.worker_permissions import confirmed_permissions
+
+            permissions = confirmed_permissions(permissions)
+            if (adapter != "codex" or execution_policy != "standard" or task_input is not None
+                    or method_input is not None and job.get("method_loading_mode") != CONFIGURED_CODEX_METHODS
+                    or job["role"] == "code_review"
+                    or runtime_context.runtime_workspace_mode != "dispatch_isolated"):
+                raise ValueError("Runtime permissions require an ordinary isolated Codex Worker.")
+            if permissions["approval"] == "auto_review" and preflight.get("codex_available"):
+                help_text = _model_catalog_output([binary, "exec", "--help"]) or ""
+                if "--approve-for-me" not in help_text:
+                    return self._write_status(job_root, job, "failed",
+                        "This Codex executable does not support native auto-review.",
+                        extra={"invocation_evidence": {"kind": "blocked", "external_invocation": False,
+                            "reason": "codex_auto_review_unsupported", "worker_permissions": permissions}})
         command = spec.build_command(binary, model, runtime_context.runtime_cwd, result_path)
         if adapter == "codebuddy":
             try:
@@ -2660,7 +2699,8 @@ class WorkerJobStore:
             binding = (method_input.workspace_context if method_input is not None else job.get("sandbox_context")) or {}
             worker_env = runtime_environment(binding.get("project_environment"),
                                              worker_env or provider_environment(), workspace=runtime_context.runtime_cwd)
-            command = _command_with_execution_policy(command, adapter=adapter, execution_policy=execution_policy)
+            command = _command_with_execution_policy(command, adapter=adapter, execution_policy=execution_policy,
+                                                       worker_permissions=permissions)
         pythonpath_workspace_src = adapter != "codebuddy" and (runtime_context.runtime_cwd / "src").is_dir()
         if connection:
             preflight["auth_present"] = bool(connection["api_key"])
@@ -2684,6 +2724,7 @@ class WorkerJobStore:
                     index = command.index("-")
                     command[index:index] = ["-c", f"model_catalog_json={json.dumps(catalog_path)}"]
         runtime_evidence = {
+            **({"worker_permissions": permissions} if permissions is not None else {}),
             **({"provider_connection": {key: connection[key] for key in
                 ("id", "revision", "name", "protocol", "base_url")}} if connection else {}),
             **_worker_runtime_evidence(
@@ -2871,9 +2912,9 @@ class WorkerJobStore:
         from goodteam_os.skills.worker_requests import reject_unverified_runtime_entry
 
         reject_unverified_runtime_entry(job_root, job, method_input=method_input)
-        if method_input is not None and (job.get("method_loading_mode") != READONLY_CODEX_METHODS
+        if method_input is not None and (job.get("method_loading_mode") not in CODEX_METHODS
                                          or package_root is None or use_pty):
-            raise ValueError("Role method input requires the read-only Codex pipe transport.")
+            raise ValueError("Role method input requires the Codex pipe transport.")
         task_input = self._admit_input_dispatch(job_root, job)
         from goodteam_os.execution.correction_input import CorrectionAttemptInput
         correction = isinstance(task_input, CorrectionAttemptInput)
@@ -2916,6 +2957,14 @@ class WorkerJobStore:
                   else self._worker_prompt(job_root, job, model=model))
         process_command = _command_with_prompt(command, prompt, prompt_via=prompt_via)
         process_input = None if prompt_via == "arg" else prompt
+        def retain_codex_permissions(output):
+            if job.get("worker_permissions") is not None:
+                from goodteam_os.codex_permission_receipt import native_permission_observation
+
+                observation = native_permission_observation(job_root, output, runtime_context.runtime_cwd)
+                if observation:
+                    base_extra["invocation_evidence"]["native_permission_observation"] = observation
+
         started_at = self._now()
         secret_names = [PROVIDER_KEY_ENV]
         if runtime_evidence.get("provider_connection"):
@@ -3028,6 +3077,7 @@ class WorkerJobStore:
                     returncode = int(process.returncode if process.returncode is not None else 1)
             except NativeWorkerAborted as exc:
                 stop_heartbeat.set()
+                retain_codex_permissions(safe_output(exc.stdout))
                 stdout_path.write_text(safe_output(exc.stdout), encoding="utf-8")
                 stderr_path.write_text(safe_output(exc.stderr), encoding="utf-8")
                 result_path.write_text("Worker stopped by its owner. Result acceptance remains pending.\n", encoding="utf-8")
@@ -3036,6 +3086,7 @@ class WorkerJobStore:
             except subprocess.TimeoutExpired as exc:
                 stop_heartbeat.set()
                 partial_stdout = safe_output(_timeout_text(exc.output))
+                retain_codex_permissions(partial_stdout)
                 stdout_path.write_text(partial_stdout, encoding="utf-8")
                 stderr_path.write_text(safe_output(_timeout_text(exc.stderr)), encoding="utf-8")
                 if process is not None and not correction:
@@ -3072,6 +3123,7 @@ class WorkerJobStore:
             status, summary, extra = terminal_error
             return _WorkerOutcome(self._write_status(job_root, job, status, summary, extra=extra), prompt, transport_ref)
         stdout, stderr = safe_output(stdout), safe_output(stderr)
+        retain_codex_permissions(stdout)
         if (job_root / "setup-result.json").is_file():
             base_extra["worker_setup"] = json.loads((job_root / "setup-result.json").read_text(encoding="utf-8"))
         stdout_path.write_text(stdout, encoding="utf-8")
@@ -3577,17 +3629,21 @@ def _runtime_policy_evidence(command: list[str]) -> dict[str, Any]:
             unsafe=True,
             warning_reason="runtime_policy_unsafe",
         )
+    if (_has_flag_value(values, "--sandbox", "workspace-write")
+            and 'approval_policy="on-request"' in values and 'approvals_reviewer="auto_review"' in values):
+        return {**_runtime_policy(sandbox_mode="workspace-write", approval_policy="on-request",
+                                  unsafe=False, warning_reason=""), "runtime_approvals_reviewer": "auto_review"}
     if _has_flag_value(values, "--sandbox", "read-only") or 'sandbox_mode="read-only"' in values:
         return _runtime_policy(
             sandbox_mode="read-only",
-            approval_policy="non-interactive",
+            approval_policy="never" if 'approval_policy="never"' in values else "non-interactive",
             unsafe=False,
             warning_reason="",
         )
     if _has_flag_value(values, "--sandbox", "workspace-write"):
         return _runtime_policy(
             sandbox_mode="workspace-write",
-            approval_policy="non-interactive",
+            approval_policy="never" if 'approval_policy="never"' in values else "non-interactive",
             unsafe=False,
             warning_reason="",
         )

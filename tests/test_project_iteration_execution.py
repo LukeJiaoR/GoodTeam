@@ -83,8 +83,8 @@ event('end')
     session = TaskAssistantSessionStore(tmp_path, "DEMO")
     session._mutate(lambda current: {**current, "project_continuation": {"id": "permit", "status": "active"}})
     preview = execution._runtime_tracks
-    def revoke_during_preview(*args):
-        tracks = preview(*args)
+    def revoke_during_preview(*args, **kwargs):
+        tracks = preview(*args, **kwargs)
         session._mutate(lambda current: {**current, "project_continuation": {"id": "permit", "status": "stopped"}})
         return tracks
     with monkeypatch.context() as patch:

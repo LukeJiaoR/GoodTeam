@@ -7,7 +7,7 @@ from pathlib import Path
 
 from goodteam_os.skills.models import canonical_json, content_digest, SkillConflict
 from goodteam_os.skills.task_locks import TaskSkillIdentity
-from goodteam_os.skills.pi_methods import ORDINARY_METHODS, READONLY_CODEX_METHODS, RoleMethodInput
+from goodteam_os.skills.pi_methods import ORDINARY_METHODS, READONLY_CODEX_METHODS, CONFIGURED_CODEX_METHODS, RoleMethodInput
 
 
 SCHEMA = 'dispatch_track_methods.v1'
@@ -31,6 +31,13 @@ def readonly_codex(track):
             and track.get('role') == 'qa' and not track.get('review_target'))
 
 
+def configured_codex(track):
+    return (track.get('adapter') == 'codex' and track.get('execution_policy') == 'standard'
+            and track.get('role') == 'qa' and not track.get('review_target')
+            and track.get('worker_permissions') is not None)
+
+
+
 def identity(logical_id, track_id):
     return 'dispatch-track:' + content_digest(canonical_json([logical_id, track_id]).encode())[7:]
 
@@ -45,7 +52,7 @@ def new_plan(scope, root, logical_id, tracks):
 
     homogeneous_defaults = all(ordinary(t) and t.get('role') in ROLE_PACKAGES for t in tracks)
     retry_methods = any(t.get('retry_method_mode') in ORDINARY_METHODS for t in tracks)
-    if not scope or (not retry_methods and not any(readonly(t) or readonly_codex(t) for t in tracks)
+    if not scope or (not retry_methods and not any(readonly(t) or readonly_codex(t) or configured_codex(t) for t in tracks)
                      and (not any(map(ordinary, tracks)) or homogeneous_defaults)):
         return None
     workspace, key = scope
@@ -77,17 +84,20 @@ def new_plan(scope, root, logical_id, tracks):
                 continue
             custom = team['skill_bindings'][subject_for_role(str(track['role']))]['mode'] == 'custom'
             codex_qa = readonly_codex(track)
-            defaults = (ordinary(track) or readonly(track) or codex_qa) and track.get('role') in ROLE_PACKAGES
+            configured_qa = configured_codex(track)
+            defaults = (ordinary(track) or readonly(track) or codex_qa or configured_qa) and track.get('role') in ROLE_PACKAGES
             if track.get('role') == 'qa' and (codex_qa or readonly(track)) and not track.get('project_task_id'):
                 defaults = False
-            if codex_qa and (custom or defaults):
+            if configured_qa and (custom or defaults):
+                mode = 'configured_codex'
+            elif codex_qa and (custom or defaults):
                 mode = 'readonly_codex'
             elif (custom or defaults) and (ordinary(track) or readonly(track)):
                 mode = 'readonly' if readonly(track) else 'ordinary'
             else:
                 mode = 'strict' if custom else 'legacy'
             entries.append({'track_id': tid, 'mode': mode, 'defaults': defaults})
-        return {'schema_version': 'dispatch_track_methods.v3' if retry_methods or any(map(readonly_codex, tracks))
+        return {'schema_version': 'dispatch_track_methods.v3' if retry_methods or any(readonly_codex(t) or configured_codex(t) for t in tracks)
                 else 'dispatch_track_methods.v2' if any(map(readonly, tracks)) else SCHEMA,
                 'team_revision': team['revision'], 'tracks': entries}
 
@@ -107,12 +117,13 @@ def capture_plan(plan, *, scope, root, logical_id, tracks, confirmed_input, pare
     result = []
     for track, route in zip(tracks, plan['tracks']):
         tid = str(track.get('track_id') or track['role'])
-        if (route.get('track_id') != tid or route.get('mode') not in {'ordinary', 'readonly', 'readonly_codex', 'strict', 'legacy', 'retry'}
+        if (route.get('track_id') != tid or route.get('mode') not in {'ordinary', 'readonly', 'readonly_codex', 'configured_codex', 'strict', 'legacy', 'retry'}
                 or type(route.get('defaults')) is not bool
                 or route['mode'] == 'ordinary' and not ordinary(track)
                 or route['mode'] == 'readonly' and (not readonly(track) or plan['schema_version'] == SCHEMA)
                 or route['mode'] == 'readonly_codex' and (not readonly_codex(track) or plan['schema_version'] != 'dispatch_track_methods.v3')
-                or route['defaults'] and route['mode'] not in {'ordinary', 'readonly', 'readonly_codex'}):
+                or route['mode'] == 'configured_codex' and (not configured_codex(track) or plan['schema_version'] != 'dispatch_track_methods.v3')
+                or route['defaults'] and route['mode'] not in {'ordinary', 'readonly', 'readonly_codex', 'configured_codex'}):
             raise ValueError('Original per-track method route changed.')
         if route['mode'] == 'retry':
             old_id = track.get('original_failed_job_id')
@@ -123,6 +134,7 @@ def capture_plan(plan, *, scope, root, logical_id, tracks, confirmed_input, pare
                 raise ValueError('Method retry requires its original failed dispatch.')
             original = RoleMethodInput(WorkerJobStore(root), old_id, prepare=False)
             if (mode not in ORDINARY_METHODS or original.request['method_loading_mode'] != mode
+                    or original.request.get('worker_permissions') != track.get('worker_permissions')
                     or original.request.get('provider_connection') != track.get('provider_connection')
                     or original.request['execution_policy'] != track.get('execution_policy', 'standard')
                     or any(original.request.get(field) != track.get(field) for field in ('role', 'adapter'))):
@@ -131,7 +143,7 @@ def capture_plan(plan, *, scope, root, logical_id, tracks, confirmed_input, pare
             result.append((task_skill_context(TaskSkillIdentity(**snapshot['task']), snapshot['task_lock_ref']), mode))
             continue
         mode = {'readonly': 'readonly_pi_methods.v1', 'ordinary': 'ordinary_pi_methods.v1',
-                'readonly_codex': READONLY_CODEX_METHODS}.get(route['mode'], '')
+                'readonly_codex': READONLY_CODEX_METHODS, 'configured_codex': CONFIGURED_CODEX_METHODS}.get(route['mode'], '')
         context = {}
         if route['mode'] != 'legacy':
             child = identity(logical_id, tid)

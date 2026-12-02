@@ -54,6 +54,7 @@ TASK_INTENT_FIELDS = ("id", "title", "description", "role", "dependencies", "acc
 def project_task_intent(task: dict[str, Any]) -> dict[str, Any]:
     """Bind an explicit Worker target while keeping historical intents unchanged."""
     return {**{key: task.get(key) for key in TASK_INTENT_FIELDS},
+            **({"runtime_permissions": task["runtime_permissions"]} if "runtime_permissions" in task else {}),
             **({"worker_id": task["worker_id"]} if "worker_id" in task else {}),
             **({"delegation": task["delegation"]} if "delegation" in task else {}),
             **({"web_search": task["web_search"]} if "web_search" in task else {})}
@@ -92,6 +93,7 @@ class LocalTaskStore:
         worker_id: str | None = None,
         delegation: dict[str, Any] | None = None,
         web_search: dict[str, Any] | None = None,
+        runtime_permissions: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         from goodteam_os.web_search import search_policy
 
@@ -110,7 +112,10 @@ class LocalTaskStore:
         if worker_id is not None and (not isinstance(worker_id, str) or not worker_id.strip()
                                       or worker_id != worker_id.strip() or len(worker_id) > 256):
             raise ValueError("A Worker target must name an exact configured Worker id.")
-        if write_domains is not None:
+        from goodteam_os.worker_permissions import permission_values
+
+        runtime_permissions = permission_values(runtime_permissions if runtime_permissions is not None else {})
+        if write_domains is not None and write_domains != []:
             from goodteam_os.project_iteration import normalize_write_domains
 
             normalized = normalize_write_domains(write_domains)
@@ -140,6 +145,7 @@ class LocalTaskStore:
             "acceptance_criteria": acceptance_criteria or [],
             "artifact_refs": artifact_refs or [],
             "external_refs": external_refs or [],
+            "runtime_permissions": runtime_permissions,
             **({"write_domains": write_domains} if write_domains is not None else {}),
             **({"execution_policy": execution_policy} if execution_policy != "workspace_write" else {}),
             "created_at": now,
@@ -235,6 +241,10 @@ class LocalTaskStore:
                     "write_domains", "execution_policy", "external_refs", "artifact_refs"}
         from goodteam_os.project_iteration import normalize_write_domains
         from goodteam_os.team_control_plane import MANAGER_ROLE, ROLE_KEYS
+        from goodteam_os.worker_permissions import permission_values
+
+        if isinstance(intent, dict) and "runtime_permissions" in intent:
+            permission_values(intent["runtime_permissions"])
 
         team_role = (isinstance(authorized_roles, frozenset) and isinstance(intent, dict)
                      and isinstance(intent.get("role"), str)
@@ -242,12 +252,13 @@ class LocalTaskStore:
                      and intent.get("role") != MANAGER_ROLE and "worker_id" not in intent
                      and (intent.get("execution_policy") == "read_only" and intent.get("write_domains") == []
                           or intent.get("execution_policy") == "workspace_write"
-                          and normalize_write_domains(intent.get("write_domains")) is not None
-                          and normalize_write_domains(intent.get("write_domains")) == intent.get("write_domains")))
+                          and (intent.get("write_domains") == [] and "runtime_permissions" in intent
+                               or normalize_write_domains(intent.get("write_domains")) is not None
+                               and normalize_write_domains(intent.get("write_domains")) == intent.get("write_domains"))))
 
         if (not isinstance(creation_ref, str) or not creation_ref.startswith("project-discovery:")
                 or len(creation_ref) > 256 or not isinstance(intent, dict) or not required.issubset(intent)
-                or set(intent) - required - {"worker_id"}
+                or set(intent) - required - {"worker_id", "runtime_permissions"}
                 or "worker_id" in intent and (not isinstance(intent["worker_id"], str) or not intent["worker_id"].strip()
                     or intent["worker_id"] != intent["worker_id"].strip() or len(intent["worker_id"]) > 256)
                 or intent["priority"] != "medium"

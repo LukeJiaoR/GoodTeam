@@ -65,3 +65,37 @@ It observes ten concurrent processes, the queued eleventh, and separate task
 results for the same role. A representative scope-violation check proves an
 out-of-scope captured change cannot become a successful candidate. These
 fixtures verify orchestration, not the quality of a paid model's coding work.
+
+
+## Ordinary Codex Worker permissions
+
+Team can set a project default for ordinary Codex Workers and configure each
+Role to inherit it, override individual fields, or let the Manager choose
+within the Role's configured limits. Without explicit configuration, new and
+historical tasks retain their existing launch policy. The supported choices
+are read-only with `never` approval, or workspace-write with `never` or
+native Auto-review. Auto-review requires a compatible Codex executable and an
+explicit setting changed from local Team settings. Codex may approve an individual action beyond its
+default sandbox in that mode. GoodTeam still runs the Worker in the task's
+isolated Git checkout and checks the candidate's delivery scope.
+
+An empty declared write scope means the task may supply evidence without
+delivering any source changes. Keep transient QA screenshots and reports
+under an existing ignored output directory, such as StockFlow's
+`test-results/`, and refer to it relative to the retained job checkout in the
+Worker report. Files tracked by Git remain part of candidate verification.
+A task with declared source write paths requires workspace-write.
+
+Task confirmation saves the requested settings, resolved values and their
+sources. Recovery reuses that confirmation. A continuation that was approved
+with these settings requires a new confirmation if the Team permission policy
+changes. Existing protected review, explicit read-only task contracts and
+foreground Manager permissions retain their original paths. A stricter host
+sandbox still applies. Other Worker adapters use their existing settings.
+
+Work shows the saved permissions, the launch modes and any settings or
+reviewer decisions observed in the Codex session. Native observations can be
+absent when the executable cannot start or does not emit those records.
+
+The [StockFlow QA run](verification/qa-codex-auto-review-20261202.md) records a
+real task selection, the native approval decisions and the Worker's screenshots.

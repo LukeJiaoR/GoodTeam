@@ -1,10 +1,41 @@
 /**
  * [INPUT]: 隔离项目与 Team 命令 API。
- * [OUTPUT]: 验证角色和 Worker 配置的保存与重试。
+ * [OUTPUT]: 验证角色、Worker 及 Codex 权限配置的保存与重试。
  * [POS]: 检查角色配置的写入范围。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, importProject, test } from './fixtures.js';
+
+test('project and Role Codex permission settings survive reload without dispatching a job', async ({ page, fixture }) => {
+  await importProject(page, fixture);
+  await page.goto(`/projects/${fixture.key}/team`);
+  const defaults = page.getByRole('button', { name: 'Codex Worker defaults' });
+  await defaults.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Sandbox', { exact: true }).selectOption('workspace-write');
+  await dialog.getByLabel('Command approval', { exact: true }).selectOption('auto_review');
+  await expect(dialog).toContainText('outside its sandbox');
+  await dialog.getByRole('button', { name: 'Save permissions' }).click();
+  await expect(dialog).toHaveCount(0);
+  const state = async () => {
+    const res = await page.request.get(`/api/state?project=${fixture.key}`);
+    expect(res.ok()).toBeTruthy();
+    return res.json();
+  };
+  const qa = (await state()).team.roles.find(role => role.role === 'qa');
+  const qaRow = page.getByRole('article', { name: qa.label, exact: true });
+  await qaRow.locator('details > summary').click();
+  await qaRow.getByRole('button', { name: 'Codex permissions' }).click();
+  await dialog.getByLabel('Role policy', { exact: true }).selectOption('manager');
+  await dialog.getByLabel('Command approval', { exact: true }).selectOption('never');
+  await dialog.getByRole('button', { name: 'Save permissions' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  const snapshot = await state();
+  expect(snapshot.team.worker_permissions).toEqual({ sandbox: 'workspace-write', approval: 'auto_review' });
+  expect(snapshot.team.roles.find(role => role.role === 'qa').worker_permissions).toEqual({ mode: 'manager', values: { approval: 'never' } });
+  expect(snapshot.worker_jobs).toEqual([]);
+});
 
 test('team settings opens the selected project and saves a worker without dispatching work', async ({ page, fixture }, testInfo) => {
   await importProject(page, fixture);
