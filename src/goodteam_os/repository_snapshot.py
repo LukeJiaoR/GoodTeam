@@ -802,73 +802,40 @@ def _capture_non_git(
     excluded_entries: list[dict[str, object]] = []
     omitted_entries: list[dict[str, object]] = []
     exclusion_reasons: dict[str, int] = {}
-    excluded_files = 0
-    omitted_files = 0
     total_bytes = 0
-    complete = True
+
+    def add_reason(target, entry, reason):
+        _increment(exclusion_reasons, reason)
+        target.append({"path": entry.path, "kind": entry.kind, "reason": reason})
+
     while pending:
-        directory = pending.pop()
-        entries = repository.list_directory(directory)
-        for entry in entries:
+        for entry in repository.list_directory(pending.pop()):
             if entry.kind == "directory":
                 if PurePosixPath(entry.path).name in DEFAULT_IGNORED_DIRECTORIES:
-                    excluded_files += 1
-                    _increment(exclusion_reasons, "ignored_directory")
-                    excluded_entries.append(
-                        {"path": entry.path, "kind": "directory", "reason": "ignored_directory"}
-                    )
+                    add_reason(excluded_entries, entry, "ignored_directory")
                 else:
                     manifest_entries.append({"path": entry.path, "kind": "directory"})
                     pending.append(entry.path)
                 continue
-            if entry.kind == "symlink":
-                excluded_files += 1
-                _increment(exclusion_reasons, "symlink")
-                excluded_entries.append(
-                    {"path": entry.path, "kind": "symlink", "reason": "symlink"}
-                )
-                continue
             if entry.kind != "file":
-                excluded_files += 1
-                _increment(exclusion_reasons, "non_regular")
-                excluded_entries.append(
-                    {"path": entry.path, "kind": entry.kind, "reason": "non_regular"}
-                )
+                add_reason(excluded_entries, entry, "symlink" if entry.kind == "symlink" else "non_regular")
                 continue
             if eligible_seen >= limits.max_files:
-                complete = False
-                omitted_files += 1
-                _increment(exclusion_reasons, "max_files")
-                omitted_entries.append(
-                    {"path": entry.path, "kind": "file", "reason": "max_files"}
-                )
+                add_reason(omitted_entries, entry, "max_files")
                 continue
+            omission = None
             if entry.size > limits.max_file_bytes:
+                omission = "max_file_bytes"
+            elif total_bytes + entry.size > limits.max_total_bytes:
+                omission = "max_total_bytes"
+            if omission is not None:
                 eligible_seen += 1
-                complete = False
-                omitted_files += 1
-                _increment(exclusion_reasons, "max_file_bytes")
-                omitted_entries.append(
-                    {"path": entry.path, "kind": "file", "reason": "max_file_bytes"}
-                )
-                continue
-            if total_bytes + entry.size > limits.max_total_bytes:
-                eligible_seen += 1
-                complete = False
-                omitted_files += 1
-                _increment(exclusion_reasons, "max_total_bytes")
-                omitted_entries.append(
-                    {"path": entry.path, "kind": "file", "reason": "max_total_bytes"}
-                )
+                add_reason(omitted_entries, entry, omission)
                 continue
             record = _hash_entry(repository, entry)
             total_bytes += entry.size
             if record is None:
-                excluded_files += 1
-                _increment(exclusion_reasons, "binary")
-                excluded_entries.append(
-                    {"path": entry.path, "kind": "file", "reason": "binary"}
-                )
+                add_reason(excluded_entries, entry, "binary")
                 continue
             eligible_seen += 1
             records.append(record)
@@ -877,11 +844,12 @@ def _capture_non_git(
     manifest_entries.sort(key=_canonical_json)
     excluded_entries.sort(key=_canonical_json)
     omitted_entries.sort(key=_canonical_json)
+    complete = not omitted_entries
     return {
         "complete": complete,
         "eligible_files": len(records),
-        "excluded_files": excluded_files,
-        "omitted_files": omitted_files,
+        "excluded_files": len(excluded_entries),
+        "omitted_files": len(omitted_entries),
         "exclusion_reasons": dict(sorted(exclusion_reasons.items())),
         "content_digest": _digest_json(records),
     }, {
