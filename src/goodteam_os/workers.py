@@ -3428,6 +3428,8 @@ class WorkerJobStore:
             "changed_files": [],
         }
         status_payload.update(_clean_identity_fields(job))
+        if status == "aborted" and job["adapter"] == "codex":
+            status_payload.update({key: job.get(key) for key in ("project_key", "project_task_id", "track_id")})
         if isinstance(job.get("sandbox_context"), dict):
             status_payload["sandbox_context"] = job["sandbox_context"]
         if extra_payload:

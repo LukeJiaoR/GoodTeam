@@ -434,7 +434,7 @@ def test_stopped_native_batch_without_report_can_only_abandon_its_exact_jobs(tmp
     from goodteam_os import project_iteration_execution as execution
     from goodteam_os.project_iteration_recovery import recover_project_batch
 
-    monkeypatch.setattr(execution, "_runtime_tracks", lambda *_args: [{
+    monkeypatch.setattr(execution, "_runtime_tracks", lambda *_args, **_kwargs: [{
         "track_id": task["id"], "project_task_id": task["id"], "role": "implementation", "adapter": "codex"}])
     scope = dict(workspace=tmp_path, project_key="DEMO", root=root)
     queued = dict(**scope, project_config=config, proposal_ids=[proposal["id"]], expected_revisions=revisions,
@@ -470,6 +470,25 @@ def test_stopped_native_batch_without_report_can_only_abandon_its_exact_jobs(tmp
     workers._write_status(job_root, job, "aborted", "Native Worker stopped.", extra=receipt)
     assert not recovery()["can_abandon"]
     store._mutate(lambda current: {**current, "project_task_batches": {run_id: batch}})
+    status_path = job_root / "status.json"
+    original_status = json.loads(status_path.read_text())
+    for changed in (
+        {"idempotency_key": "another-command"},
+        {"project_key": "OTHER"},
+        {"project_task_id": "DEMO-999"},
+        {"track_id": "another-track"},
+        {"invocation_evidence": "malformed"},
+    ):
+        status_path.write_text(json.dumps({**original_status, **changed}))
+        assert recovery()["unknown_task_ids"] == [task["id"]]
+        assert available_dispatch_slots(root) == 9
+    # The preceding version of Codex wrote the command key without these
+    # three typed IDs. The exact confirmed track still binds its original job.
+    legacy = {key: value for key, value in original_status.items()
+              if key not in {"project_key", "project_task_id", "track_id"}}
+    status_path.write_text(json.dumps(legacy))
+    assert recovery()["can_abandon"]
+    status_path.write_text(json.dumps(original_status))
     terminal = recovery()
     assert terminal["can_abandon"] and terminal["unknown_task_ids"] == terminal["retryable_task_ids"] == [], terminal
     with monkeypatch.context() as patch:
