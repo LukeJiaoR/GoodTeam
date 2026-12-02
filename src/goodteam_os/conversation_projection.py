@@ -122,18 +122,14 @@ def batch_blocker_message(batch: Mapping[str, Any], *, chinese: bool = False) ->
 
 
 def dedupe_timeline(items: Sequence[Mapping[str, object]]) -> list[dict[str, Any]]:
-    seen: set[str] = set()
-    result: list[dict[str, Any]] = []
+    by_id: dict[str, dict[str, Any]] = {}
     for raw in items:
         item = dict(raw)
-        identifier = _text(item.get("id"))
-        if not identifier or identifier in seen:
-            continue
-        seen.add(identifier)
-        result.append(item)
+        if identifier := _text(item.get("id")):
+            by_id.setdefault(identifier, item)
     # Stable source order breaks ties for legacy records with equal or missing
     # timestamps; sorting by id could place the final outcome before the request.
-    return sorted(result, key=lambda item: _text(item.get("timestamp")))
+    return sorted(by_id.values(), key=lambda item: _text(item.get("timestamp")))
 
 
 def _text(value):

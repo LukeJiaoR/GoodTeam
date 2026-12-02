@@ -27,7 +27,7 @@ codex_permissions.py: Codex 只读和工作区写入模式的联网配置。
 context.py: 项目上下文条目与代码骨架，核对来源清单的完整性与内容摘要。
 context_continuity.py: Bounded, deterministic context projections, never a second task authority.
 conversation_attachments.py: Project-scoped, immutable reference files for chat; never execution authority.
-conversation_projection.py: 稳定排序并投影项目会话。
+conversation_projection.py: 按首个消息标识去重并稳定排序，投影项目会话。
 cross_project_memory.py: 跨项目记忆检索与报告。
 database.py: 共享 PostgreSQL 配置与 Manager 检查点；进程退出前关闭连接池。
 database_migration.py: 离线导入任务、会话、项目准备和 Goal 记录。
