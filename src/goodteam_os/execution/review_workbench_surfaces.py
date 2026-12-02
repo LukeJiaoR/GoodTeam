@@ -134,45 +134,35 @@ def _rationale_mapping_warnings(
     mapped_count = sum(
         bool(file.get("rationale_refs")) for file in files if file.get("rationale_status") == "mapped"
     )
-    if not mapped_count:
-        return [
-            {
-                "code": "rationale_mapping_missing",
-                "message": "Changed files have rationale artifacts, but no file-level rationale mapping.",
-            }
-        ]
-    if mapped_count < len(files):
-        return [
-            {
-                "code": "rationale_mapping_partial",
-                "message": "Some changed files do not have file-level rationale mapping.",
-            }
-        ]
-    return []
+    if mapped_count == len(files):
+        return []
+    if mapped_count:
+        code = "rationale_mapping_partial"
+        message = "Some changed files do not have file-level rationale mapping."
+    else:
+        code = "rationale_mapping_missing"
+        message = "Changed files have rationale artifacts, but no file-level rationale mapping."
+    return [{"code": code, "message": message}]
+
+
+def _latest_decision_event(events: list[LedgerEvent]) -> LedgerEvent | None:
+    return next(
+        (event for event in reversed(events) if event.payload.get("transition") == REVIEW_DECISION_TRANSITION),
+        None,
+    )
 
 
 def latest_review_decision(events: list[LedgerEvent]) -> dict[str, Any]:
-    for event in reversed(events):
-        if event.payload.get("transition") != REVIEW_DECISION_TRANSITION:
-            continue
-        payload = event.payload
-        return {
-            "available": True,
-            "event_id": event.event_id,
-            "decision": str(payload.get("decision", "")),
-            "reviewer": str(payload.get("reviewer", "")),
-            "reason": str(payload.get("reason", "")),
-            "reviewed_at": str(payload.get("reviewed_at", event.created_at)),
-            "evidence_hash": str(payload.get("evidence_hash", "")),
-        }
+    event = _latest_decision_event(events)
+    payload = event.payload if event is not None else {}
     return {
-        "available": False,
-        "event_id": "",
-        "decision": "",
-        "reviewer": "",
-        "reason": "",
-        "reviewed_at": "",
-        "evidence_hash": "",
+        "available": event is not None,
+        "event_id": event.event_id if event is not None else "",
+        "decision": str(payload.get("decision", "")),
+        "reviewer": str(payload.get("reviewer", "")),
+        "reason": str(payload.get("reason", "")),
+        "reviewed_at": str(payload.get("reviewed_at", event.created_at if event is not None else "")),
+        "evidence_hash": str(payload.get("evidence_hash", "")),
     }
 
 
@@ -184,20 +174,18 @@ def matching_decision_event(
     reason: str,
     decision_evidence_hash: str,
 ) -> LedgerEvent | None:
-    for event in reversed(events):
-        payload = event.payload
-        if payload.get("transition") != REVIEW_DECISION_TRANSITION:
-            continue
-        if payload.get("source") != "review_workbench":
-            return None
-        if (
-            payload.get("decision") == decision
-            and payload.get("reviewer") == reviewer
-            and payload.get("reason", "") == reason
-            and payload.get("decision_evidence_hash", "") == decision_evidence_hash
-        ):
-            return event
+    event = _latest_decision_event(events)
+    if event is None:
         return None
+    payload = event.payload
+    if (
+        payload.get("source") == "review_workbench"
+        and payload.get("decision") == decision
+        and payload.get("reviewer") == reviewer
+        and payload.get("reason", "") == reason
+        and payload.get("decision_evidence_hash", "") == decision_evidence_hash
+    ):
+        return event
     return None
 
 
