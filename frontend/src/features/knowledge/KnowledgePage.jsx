@@ -106,6 +106,13 @@ function readMemory(load, onResult, onError) {
   return () => controller.abort();
 }
 
+function readScopedMemory(setErrors, slot, key, load, applyResult) {
+  return readMemory(load, result => {
+    applyResult(result);
+    setErrors(current => ({ ...current, [slot]: null }));
+  }, (value, signal) => setErrors(current => ({ ...current, [slot]: { key, value, signal } })));
+}
+
 function MemoryView({ projectKey, search, setSearch, language, t }) {
   const [memory, setMemory] = useState(null);
   const [eventResponse, setEventResponse] = useState(null);
@@ -174,10 +181,8 @@ function MemoryView({ projectKey, search, setSearch, language, t }) {
       else searchInput.current?.focus();
     });
   };
-  useEffect(() => readMemory(
-    signal => knowledgeApi.getMemory(projectKey, { signal }),
-    payload => { setMemory(payload); setReadErrors(current => ({ ...current, overview: null })); },
-    (value, signal) => setReadErrors(current => ({ ...current, overview: { key: projectKey, value, signal } })),
+  useEffect(() => readScopedMemory(setReadErrors, 'overview', projectKey,
+    signal => knowledgeApi.getMemory(projectKey, { signal }), setMemory,
   ), [projectKey, readRevision]);
   useEffect(() => readMemory(
     signal => knowledgeApi.getKnowledgeProjects({ signal }),
@@ -197,15 +202,11 @@ function MemoryView({ projectKey, search, setSearch, language, t }) {
     return () => globalThis.clearTimeout(queryTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftQuery, query, search]);
-  useEffect(() => selected ? readMemory(
+  useEffect(() => selected ? readScopedMemory(setReadErrors, 'events', eventsKey,
     signal => knowledgeApi.getMemoryEvents(projectKey, selected, query, { signal, includeExecution }),
-    payload => {
-      setEventResponse({ key: eventsKey, events: payload.events || [] });
-      setReadErrors(current => ({ ...current, events: null }));
-    },
-    (value, signal) => setReadErrors(current => ({ ...current, events: { key: eventsKey, value, signal } })),
+    payload => setEventResponse({ key: eventsKey, events: payload.events || [] }),
   ) : undefined, [projectKey, query, selected, includeExecution, eventsKey]);
-  useEffect(() => eventId && validEvent && selected && sourceAllowed ? readMemory(
+  useEffect(() => eventId && validEvent && selected && sourceAllowed ? readScopedMemory(setReadErrors, 'detail', detailKey,
     signal => knowledgeApi.getMemoryEvent(eventProject, eventId, { signal }),
     event => {
       if (event?.id !== eventId || event.role !== selected
@@ -213,9 +214,7 @@ function MemoryView({ projectKey, search, setSearch, language, t }) {
         throw Object.assign(new Error('Memory source does not match the selected event and role.'), { code: 'memory_identity_mismatch' });
       }
       setDetailResponse({ key: detailKey, event });
-      setReadErrors(current => ({ ...current, detail: null }));
     },
-    (value, signal) => setReadErrors(current => ({ ...current, detail: { key: detailKey, value, signal } })),
   ) : undefined, [eventId, eventProject, selected, validEvent, sourceAllowed, detailKey]);
   useEffect(() => () => {
     if (crossRequest.current?.key === crossKey) crossRequest.current.controller.abort();
