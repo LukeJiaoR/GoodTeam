@@ -236,6 +236,7 @@ export const zhCN = {
   "managerProfile.settings": "Manager 资料",
   "managerProfile.displayName": "显示名称",
   "managerProfile.username": "用户名（可选）",
+  "managerProfile.usernameHint": "最多 64 个字符，不含空格，可以用 @ 开头。",
   "managerProfile.save": "保存资料",
   "managerProfile.retry": "重试加载 Manager 资料",
   "managerProfile.nameRequired": "请输入显示名称。",

@@ -250,7 +250,7 @@ export default function WorkspaceChatPage() {
           </h2>
           <span className="workspace-entry-scope">{t('workspaceEntry.scope')}</span>
         </div>
-        {profile.username ? <bdi className="workspace-manager-profile__username">{profile.username}</bdi> : null}
+        {profile.username ? <bdi className="workspace-manager-profile__username">@{profile.username}</bdi> : null}
         <ManagerProfileEditor t={t} />
         {!runtime.configured ? (
           <InlineNotice tone="info" title={t('workspaceEntry.connection.title')}

@@ -236,6 +236,7 @@ export const en = {
   "managerProfile.settings": "Manager profile",
   "managerProfile.displayName": "Display name",
   "managerProfile.username": "Username (optional)",
+  "managerProfile.usernameHint": "Up to 64 characters without spaces. You can start with @.",
   "managerProfile.save": "Save profile",
   "managerProfile.retry": "Retry loading Manager profile",
   "managerProfile.nameRequired": "Enter a display name.",

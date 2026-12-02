@@ -134,7 +134,10 @@ test('the workspace names its Manager optionally and direct Work visits load the
   const load = vi.spyOn(workspaceApi, 'getManagerProfile').mockImplementation(async () => profile);
   const save = vi.spyOn(workspaceApi, 'saveManagerProfile')
     .mockRejectedValueOnce(new Error('Service unavailable'))
-    .mockImplementation(async fields => (profile = fields));
+    .mockRejectedValueOnce(Object.assign(new Error('Use an optional leading @ and no spaces.'), {
+      code: 'invalid_manager_username',
+    }))
+    .mockImplementation(async fields => (profile = { ...fields, username: fields.username.replace(/^@/, '') }));
   vi.spyOn(workspaceApi, 'getWorkspaceConversation').mockResolvedValue({
     session_id: 'workspace-test', timeline: [reply], runtime: { configured: true },
   });
@@ -159,10 +162,16 @@ test('the workspace names its Manager optionally and direct Work visits load the
   await user.click(screen.getByRole('button', { name: 'Save profile' }));
   expect(save).not.toHaveBeenCalled();
   await user.type(name, '小满');
-  await user.type(username, '@Blend');
+  await user.type(username, 'Bad handle');
   await user.click(screen.getByRole('button', { name: 'Save profile' }));
   expect(await screen.findByText('Service unavailable')).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Talk with the Bot' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Save profile' }));
+  expect(await screen.findByText('Use an optional leading @ and no spaces.')).toBeVisible();
+  expect(username).toHaveFocus();
+  expect(username).toHaveAttribute('aria-invalid', 'true');
+  await user.clear(username);
+  await user.type(username, '@Blend');
   await user.click(screen.getByRole('button', { name: 'Save profile' }));
   await screen.findByRole('heading', { name: '小满' });
   expect(within(screen.getByRole('log')).getByText('小满')).toBeVisible();
@@ -186,4 +195,7 @@ test('the workspace names its Manager optionally and direct Work visits load the
   expect(await screen.findByRole('heading', { name: '谷雨' })).toBeVisible();
   expect(screen.queryByText('@Blend')).not.toBeInTheDocument();
   expect(save).toHaveBeenLastCalledWith({ display_name: '谷雨', username: '' });
+  await act(() => direct.router.navigate('/projects/DEMO/work'));
+  expect(screen.getByRole('heading', { name: '谷雨' })).toBeVisible();
+  expect(screen.queryByText('@Blend')).not.toBeInTheDocument();
 });

@@ -128,7 +128,7 @@ export default function ProjectConversation({
       <header className="project-conversation-toolbar">
         <div className="project-conversation-scope">
           <h2><bdi>{profile.display_name || t('assistant.project.projectContext')}</bdi></h2>
-          {profile.username ? <bdi>{profile.username}</bdi> : null}
+          {profile.username ? <bdi>@{profile.username}</bdi> : null}
         </div>
         <div className="project-conversation-toolbar__actions">
           <StatusBadge tone={managerTone}>{managerStatus}</StatusBadge>

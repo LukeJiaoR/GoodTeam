@@ -10,7 +10,14 @@ function ProfileForm({ profile, save, onCancel, t }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const displayNameInput = useRef(null);
+  const usernameInput = useRef(null);
+  const invalidName = error?.code === 'invalid_manager_display_name';
+  const invalidUsername = error?.code === 'invalid_manager_username';
   useEffect(() => { displayNameInput.current?.focus(); }, []);
+  useEffect(() => {
+    if (invalidName) displayNameInput.current?.focus();
+    if (invalidUsername) usernameInput.current?.focus();
+  }, [invalidName, invalidUsername]);
 
   const submit = async event => {
     event.preventDefault();
@@ -39,17 +46,26 @@ function ProfileForm({ profile, save, onCancel, t }) {
     <div className="workspace-entry-field">
       <label htmlFor={id + '-name'}>{t('managerProfile.displayName')}</label>
       <input ref={displayNameInput} id={id + '-name'} name="display_name" required autoComplete="off" value={displayName}
+        aria-invalid={invalidName || undefined}
+        aria-describedby={invalidName ? id + '-error' : undefined}
         onChange={event => {
           event.currentTarget.setCustomValidity('');
+          if (invalidName) setError(null);
           setDisplayName(event.target.value);
         }} />
     </div>
     <div className="workspace-entry-field">
       <label htmlFor={id + '-username'}>{t('managerProfile.username')}</label>
-      <input id={id + '-username'} name="username" autoComplete="off" autoCapitalize="none" spellCheck={false}
-        value={username} onChange={event => setUsername(event.target.value)} />
+      <input ref={usernameInput} id={id + '-username'} name="username" autoComplete="off" autoCapitalize="none" spellCheck={false}
+        aria-invalid={invalidUsername || undefined}
+        aria-describedby={invalidUsername ? id + '-username-hint ' + id + '-error' : id + '-username-hint'}
+        value={username} onChange={event => {
+          if (invalidUsername) setError(null);
+          setUsername(event.target.value);
+        }} />
+      <p id={id + '-username-hint'}>{t('managerProfile.usernameHint')}</p>
     </div>
-    {error ? <ProductError error={error} t={t} /> : null}
+    {error ? <div id={id + '-error'}><ProductError error={error} t={t} /></div> : null}
     <div className="workspace-manager-profile__actions">
       <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>{t('workspaceEntry.dialog.cancel')}</Button>
       <Button type="submit" busy={busy} disabled={busy}>{t('managerProfile.save')}</Button>
