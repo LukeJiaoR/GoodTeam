@@ -22,7 +22,7 @@ def test_one_accepted_workspace_handoff_reaches_worker_with_both_long_messages(t
     workspace = tmp_path / "workspace"
     parent = tmp_path / "projects"
     parent.mkdir()
-    monkeypatch.setattr(workspace_bot, "run_workspace_turn", lambda *_: {
+    monkeypatch.setattr(workspace_bot, "run_workspace_turn", lambda *_, **__: {
         "text": "The two requirements are ready to carry over.", "project_name": "Inventory",
         "thread_id": "fixture-thread", "turn_id": "fixture-turn",
     })
