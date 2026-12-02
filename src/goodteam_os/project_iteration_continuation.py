@@ -210,7 +210,7 @@ def _scope_tasks(value, tasks):
 
 
 def _within_project_paths(task, discovery):
-    if task.get("execution_policy") == "read_only":
+    if task.get("execution_policy") == "read_only" or task.get("write_domains") == []:
         return True
     domains = normalize_write_domains(task.get("write_domains"))
     return bool(domains and write_domains_within_scope(domains, discovery["allowed_write_domains"]))

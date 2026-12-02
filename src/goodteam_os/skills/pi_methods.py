@@ -12,8 +12,10 @@ from .models import SkillError, content_digest, canonical_json
 
 
 READONLY_CODEX_METHODS = "readonly_codex_methods.v1"
+CONFIGURED_CODEX_METHODS = "configured_codex_methods.v1"
+CODEX_METHODS = frozenset({READONLY_CODEX_METHODS, CONFIGURED_CODEX_METHODS})
 ORDINARY_PI_METHODS = frozenset({"ordinary_pi_methods.v1", "readonly_pi_methods.v1"})
-ORDINARY_METHODS = ORDINARY_PI_METHODS | {READONLY_CODEX_METHODS}
+ORDINARY_METHODS = ORDINARY_PI_METHODS | CODEX_METHODS
 METHOD_MODES = ORDINARY_METHODS | {"manager_pi_methods.v1"}
 
 
@@ -35,15 +37,16 @@ class RoleMethodInput:
     def _check(request):
         mode = request.get("method_loading_mode")
         manager = mode == "manager_pi_methods.v1"
-        codex = mode == READONLY_CODEX_METHODS
-        readonly = mode == "readonly_pi_methods.v1" or codex
+        codex = mode in CODEX_METHODS
+        readonly = mode in {"readonly_pi_methods.v1", READONLY_CODEX_METHODS}
         readonly_roles = {"qa"} if codex else {"research", "planner", "qa"}
         if (mode not in METHOD_MODES
                 or request.get("adapter") not in ({"codex"} if codex else {"pi", "pi-rpc"})
                 or request.get("execution_policy") != ("read_only" if manager or readonly else "standard")
                 or request.get("role") == "code_review"
                 or request.get("session_policy") != "new" or request.get("worker_session_ref")
-                or readonly and (request.get("role") not in readonly_roles
+                or mode == CONFIGURED_CODEX_METHODS and not request.get("worker_permissions")
+                or (readonly or codex) and (request.get("role") not in readonly_roles
                     or request.get("review_target") is not None
                     or request.get("method_workspace_mode") != "dispatch_isolated"
                     or not request.get("project_task_id") or not request.get("track_id"))
@@ -90,7 +93,7 @@ class RoleMethodInput:
                          or snapshot.get("task", {}).get("kind") != "manager_message")):
                 raise SkillError("manager_method_identity_invalid", "Manager methods require the original Manager task binding.")
             request = snapshot["job_input"]["request"]
-            if (request.get("method_loading_mode") in {"readonly_pi_methods.v1", READONLY_CODEX_METHODS}
+            if (request.get("method_loading_mode") in ({"readonly_pi_methods.v1"} | CODEX_METHODS)
                     and (snapshot.get("task", {}).get("kind") != "direct_task"
                          or snapshot.get("subject") != "role:" + request["role"])):
                 raise SkillError("readonly_method_identity_invalid", "Read-only methods require the original direct task Role binding.")

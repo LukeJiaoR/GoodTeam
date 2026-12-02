@@ -22,7 +22,7 @@ def test_manager_starts_independent_b_before_a_finishes_and_retains_both(tmp_pat
         project_config=config, request=dict(confirmed=True, billing_acknowledged=True, idempotency_key='pool',
         task_ids=[a['id'], b['id'], conflict['id']], max_batches=4,
         expected_backlog_version=project_iteration_backlog(root, 'DEMO')['version']))
-    monkeypatch.setattr(execution, '_runtime_tracks', lambda workspace, config, key, root, tasks, proposals: [
+    monkeypatch.setattr(execution, '_runtime_tracks', lambda workspace, config, key, root, tasks, proposals, **kwargs: [
         dict(project_task_id=t['id'], role=t['role'], execution_policy='standard') for t in tasks])
     entered = {a['id']: Event(), b['id']: Event()}
     release = Event()

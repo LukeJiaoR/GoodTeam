@@ -122,7 +122,8 @@ def rank_project_backlog(tasks: list[dict[str, Any]], project_key: str, *, limit
                 "dependencies", "acceptance_criteria", "external_refs",
                 "artifact_refs", "source_evidence_refs", "review_gaps", "updated_at",
                 "write_domains", "execution_policy",
-            )}, **({"worker_id": task["worker_id"]} if "worker_id" in task else {})}
+            )}, **({"runtime_permissions": task["runtime_permissions"]} if "runtime_permissions" in task else {}),
+             **({"worker_id": task["worker_id"]} if "worker_id" in task else {})}
             for task in sorted(relevant, key=lambda row: str(row.get("id", "")))
         ],
         "dependencies": {dep: known.get(dep, {}).get("status") for dep in sorted(dependency_ids)},
@@ -139,7 +140,8 @@ def rank_project_backlog(tasks: list[dict[str, Any]], project_key: str, *, limit
         dependencies = _items(task.get("dependencies"), 64, 120)
         blockers = [dep for dep in dependencies if known.get(dep, {}).get("status") != "done"]
         eligible = status == "todo" and not blockers
-        domains = normalize_write_domains(task.get("write_domains"))
+        declared = task.get("write_domains")
+        domains = [] if declared == [] else normalize_write_domains(declared)
         policy = task.get("execution_policy")
         policy = "read_only" if policy == "read_only" else "workspace_write"
         reason = ("ready_to_plan" if eligible else "blocked_by_dependencies" if blockers
@@ -161,7 +163,7 @@ def rank_project_backlog(tasks: list[dict[str, Any]], project_key: str, *, limit
             "review_gaps": _items(task.get("review_gaps"), 6, 300),
             "execution_policy": policy,
             "write_domains": domains or [],
-            "write_domain_status": "declared" if domains else "unknown",
+            "write_domain_status": "declared" if domains is not None else "unknown",
             "eligible_to_plan": eligible,
             "reason": reason,
         })

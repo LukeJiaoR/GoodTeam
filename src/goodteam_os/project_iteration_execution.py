@@ -173,18 +173,26 @@ def dispatch_policy(task):
     raise ValueError("Unrecognized project task execution policy.")
 
 
-def _runtime_tracks(workspace, project_config, project_key, root, tasks, proposals):
+def _runtime_tracks(workspace, project_config, project_key, root, tasks, proposals, *, expected_authority=None):
     from goodteam_os.project_runtime import resolve_project_runtime_root
     from goodteam_os.projects import load_project_target
     from goodteam_os.models import _project_role_overrides, resolve_project_model_profile
     from goodteam_os.web import resolve_runtime_model_config
     from goodteam_os.worker_routing import _worker_job_fields
+    from goodteam_os.team_control_plane import attached_team_state
+    from goodteam_os.worker_permissions import permission_authority, resolve_permissions
 
     target = load_project_target(Path(project_config))
     configured = resolve_project_runtime_root(dict(target.get("repos", {})))
     if configured is None or Path(configured).resolve() != Path(root).resolve():
         raise ValueError("Batch source differs from the configured project repository.")
     from goodteam_os.task_delegation import render_project_task
+
+    team = attached_team_state(target) or {}
+    bound_permission_scope = (expected_authority or {}).get("worker_permissions_sha256")
+    permission_scope_changed = expected_authority is not None and bound_permission_scope != permission_authority(team)
+    if permission_scope_changed and bound_permission_scope:
+        raise ValueError("Confirm a continuation with the current Codex Worker permissions.")
 
     def runtime_fields(task, proposal):
         requested = proposal.get("runtime_request") or {}
@@ -195,8 +203,15 @@ def _runtime_tracks(workspace, project_config, project_key, root, tasks, proposa
         )
         overrides = _project_role_overrides(target.get("role_model_overrides", {})) + (requested.get("role_model_overrides") or [])
         explicit = any(item.partition("=")[0].strip() == task["role"] for item in overrides)
-        return _worker_job_fields(target, str(task["role"]), role_models, explicit_role_model=explicit,
-                                 **({"worker_id": task["worker_id"]} if "worker_id" in task else {}))
+        fields = _worker_job_fields(target, str(task["role"]), role_models, explicit_role_model=explicit,
+                                    **({"worker_id": task["worker_id"]} if "worker_id" in task else {}))
+        source_free_writer = dispatch_policy(task) == "standard" and task.get("write_domains") == []
+        if permission_scope_changed and (task.get("runtime_permissions") or source_free_writer):
+            raise ValueError("Confirm a continuation with the current Codex Worker permissions.")
+        permissions = resolve_permissions({} if permission_scope_changed else team, task, fields["adapter"])
+        if source_free_writer and permissions is None:
+            raise ValueError("A source-free workspace-write task requires configured ordinary Codex Worker permissions.")
+        return {**fields, **({"worker_permissions": permissions} if permissions is not None else {})}
 
     tracks = [{
         "track_id": task["id"], "project_task_id": task["id"], "role": task["role"],
@@ -210,7 +225,7 @@ def _runtime_tracks(workspace, project_config, project_key, root, tasks, proposa
                    "and any limitations for candidate acceptance. "
                    + json.dumps(proposal.get("request_metadata", {}), ensure_ascii=False),
         "execution_policy": dispatch_policy(task),
-        **({"write_domains": task["write_domains"]} if task.get("write_domains") else {}),
+        **({"write_domains": task["write_domains"]} if "write_domains" in task else {}),
         "constraints": (["Declared task paths: " + ", ".join(task["write_domains"])]
                         if task.get("write_domains") else []),
     } for task, proposal in zip(tasks, proposals)]
@@ -362,7 +377,8 @@ def _claim_batch(*, workspace, project_key, root, project_config, proposal_ids, 
                                              "baseline and recovery in Work before starting the queued task.")
         candidate_source = candidate_for_tasks(workspace=workspace, project_key=project_key, root=root,
             session=session, tasks=tasks, continuation_id=expected_continuation_id)
-        tracks = _runtime_tracks(workspace, project_config, project_key, root, tasks, proposals)
+        tracks = _runtime_tracks(workspace, project_config, project_key, root, tasks, proposals,
+                                 expected_authority=expected_authority)
         _require_authority(workspace, project_key, root, project_config, expected_authority)
         batch = {"run_id": run_id, "dispatch_run_id": dispatch_id, "proposal_ids": list(proposal_ids),
             "task_ids": [task["id"] for task in tasks], "expected_revisions": expected_revisions,
