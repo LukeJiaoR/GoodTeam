@@ -1,6 +1,6 @@
 """[INPUT]: 项目角色配置、团队命令与状态存储。
 [OUTPUT]: 团队状态、按后端探测的能力快照和变更审计。
-[POS]: 保存项目运行配置，让迁移与初始化共用 Worker 记录，将团队状态变更与审计事件关联。
+[POS]: 保存项目运行配置，让迁移与初始化共用 Worker 记录，将团队状态变更与审计事件关联；共用 Worker 顺序和兼容运行配置投影。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 Team Control Plane: Role capabilities vs Worker instances with an audit ledger.
@@ -961,6 +961,10 @@ def _workers(state: dict[str, object]) -> list[dict[str, object]]:
     return list(state["workers"])  # type: ignore[arg-type]
 
 
+def _worker_order(worker: dict[str, object]) -> tuple[str, str]:
+    return str(worker["created_at"]), str(worker["id"])
+
+
 def _skill_bindings(state: dict[str, object]) -> dict[str, dict[str, object]]:
     return deepcopy(dict(state.get("skill_bindings", {}) or {}))
 
@@ -1418,7 +1422,7 @@ def build_team_capability_view(
     for catalog_item in ROLE_CATALOG:
         role = catalog_item["key"]
         team_role = dict(roles_state.get(role) or {"state": "enabled"})
-        role_workers = sorted(workers_by_role[role], key=lambda w: (str(w["created_at"]), str(w["id"])))
+        role_workers = sorted(workers_by_role[role], key=_worker_order)
         projected_workers = []
         for worker in role_workers:
             runtime = dict(worker["runtime"])
@@ -1600,7 +1604,7 @@ def resolve_worker_from_state(state: dict[str, object], role: str, *, worker_id:
             f"No active, runtime-eligible Worker provides the {role_label(role)} capability.",
             role=role,
         )
-    eligible.sort(key=lambda w: (str(w["created_at"]), str(w["id"])))
+    eligible.sort(key=_worker_order)
     desired = min(max(len(active), 1), 8)
     return _worker_resolution(eligible[0], desired_instances=desired)
 
@@ -1714,13 +1718,18 @@ def _sync_legacy_worker_config_view(config_path: Path, state: dict[str, object])
     workers: dict[str, str] = {}
     role_models: dict[str, str] = {}
     type_settings: dict[str, dict[str, object]] = {}
+
+    def project_runtime(role: str, provider: str, runtime: dict[str, object]) -> None:
+        workers[role] = provider
+        if runtime.get("model"):
+            role_models[role] = f"{provider}:{runtime['model']}"
+        type_settings[role] = {
+            "reasoning_depth": runtime.get("reasoning_depth", "default"),
+            "additional_prompt": runtime.get("additional_prompt", ""),
+        }
+
     for role in ROLE_KEYS:
-        active = [
-            worker
-            for worker in _workers(state)
-            if str(worker["role"]) == role and worker["lifecycle"] in DISPATCHABLE_LIFECYCLES
-        ]
-        active.sort(key=lambda w: (str(w["created_at"]), str(w["id"])))
+        active = sorted(active_workers_for_role(state, role), key=_worker_order)
         role_state = _roles(state).get(role, {})
         source_id = role_state.get("runtime_source_worker_id")
         if source_id:
@@ -1733,22 +1742,9 @@ def _sync_legacy_worker_config_view(config_path: Path, state: dict[str, object])
         runtime = dict(active[0]["runtime"])
         if source_id:
             runtime["additional_prompt"] = ""
-        provider = str(runtime.get("provider", "") or "codex")
-        workers[role] = provider
-        if runtime.get("model"):
-            role_models[role] = f"{provider}:{runtime['model']}"
-        type_settings[role] = {
-            "reasoning_depth": runtime.get("reasoning_depth", "default"),
-            "additional_prompt": runtime.get("additional_prompt", ""),
-            "desired_instances": len(active),
-        }
-    workers[MANAGER_ROLE] = str(manager_config["provider"])
-    if manager_config.get("model"):
-        role_models[MANAGER_ROLE] = f"{manager_config.get('provider', '')}:{manager_config['model']}"
-    type_settings[MANAGER_ROLE] = {
-        "reasoning_depth": manager_config.get("reasoning_depth", "default"),
-        "additional_prompt": manager_config.get("additional_prompt", ""),
-    }
+        project_runtime(role, str(runtime.get("provider", "") or "codex"), runtime)
+        type_settings[role]["desired_instances"] = len(active)
+    project_runtime(MANAGER_ROLE, str(manager_config["provider"]), manager_config)
     try:
         update_worker_backend_config(
             Path(config_path),
