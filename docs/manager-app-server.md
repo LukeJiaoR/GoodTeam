@@ -140,11 +140,24 @@ The existing Task Assistant session stores a `manager_app_server` projection:
   business IDs. Tasks and runs continue to live in their original stores.
 
 Duplicate input IDs reuse the original outcome. Codex can reconcile completed
-turns against native history. CodeBuddy recovery reuses the GoodTeam completion
+turns against native history. After a controller restart, an interrupted conversation
+attempt offers explicit retry when native history proves that exact turn ended
+and no input sharing that turn has a project mutation receipt. A turn with a
+Personal Skill capture also requires inspection because its preference writes
+lack project tool receipts. Inspect existing task and tool receipts for
+unresolved turns and turns with project mutations. CodeBuddy recovery reuses the GoodTeam completion
 receipt. If the ACP terminal response was lost, GoodTeam treats the turn as
 interrupted and retains any recorded tool receipts. Stopping a shared Codex turn
 stops its linked requests. Project continuation Stop also interrupts its active
 native background judgments and retains the original authorization history.
+
+If the controller exits after all Workers of a stopped Codex batch acknowledge
+Stop but before it saves the batch report, Work checks the original confirmation,
+dispatch and each Worker's termination receipt. The confirmed exits release the
+Worker slots. Work offers the existing explicit abandon action to cancel the
+original cards and queue entries. Mixed or unknown outcomes require inspection.
+The [isolated restart run](https://github.com/LukeJiaoR/GoodTeam/issues/738#issuecomment-7349463337)
+records the user response time, stopped grant and retained Worker identity.
 
 A separate operation lock deduplicates host mutations. Follow-up reservations
 consume the existing continuation allowance before enqueue and share the budget

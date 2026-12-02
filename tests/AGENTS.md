@@ -46,7 +46,7 @@ test_init.py: 核对项目初始化、配置字符串往返、示例档位与注
 test_legacy_launch_routes.py: 验证已退役的写入口返回 404，历史操作记录仍可读取。
 test_local_json.py: 核对 Worker 与 Pi 共用的原子本地 JSON 写入及替换失败回滚。
 test_iteration_context_inputs.py: Representative continuity, complete-prompt budget and planner replay contracts.
-test_manager_app_server_lifecycle.py: 验证 Manager 原生会话的首次仓库读取、并发控制、角色记忆与只读回退。
+test_manager_app_server_lifecycle.py: 验证 Manager 原生会话的首次仓库读取、并发控制、重启重试与角色记忆。
 test_manager_assignment.py: 验证只读终端和派工，以及 Manager 根据 Worker 找到的文档或 DuckDB 对账差异继续派工。
 test_manager_completion.py: Completed native replies retain their exact thread/turn identity across restart.
 test_manager_completion_planning.py: Native planning replay keeps the original billable turn and input binding.

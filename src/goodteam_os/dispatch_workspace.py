@@ -817,6 +817,23 @@ def dispatch_job_terminal(project_root: Path, result: dict) -> tuple[dict, str]:
         return {**status, "raw_status": "running", "status": "failed", "process_alive": False,
                 "termination_source": "operator_confirmed_retirement", "exit_code": None,
                 "summary": "Operator confirmed the interrupted Worker and its related processes stopped; exit code unknown."}, hashlib.sha256(raw + b"\0" + job_raw + b"\0" + retired).hexdigest()
+    if status.get("status") == "aborted" and job["adapter"] == "codex":
+        from goodteam_os.native_worker_events import native_worker_capabilities
+
+        invocation = status.get("invocation_evidence")
+        binding = ("project_key", "project_task_id", "track_id")
+        command = job.get("idempotency_key")
+        # Older native stop receipts have only the command key. Confirmed
+        # batch recovery independently binds the raw job to its original track.
+        same_binding = (not any(key in status for key in binding)
+                        or all(key in status and status[key] == job.get(key) for key in binding))
+        if (isinstance(command, str) and command and status.get("idempotency_key") == command
+                and same_binding and status.get("termination_confirmed") is True and status.get("pid") is None
+                and status.get("disposition") == "stopped"
+                and isinstance(invocation, dict) and invocation.get("external_invocation") is True
+                and type(status.get("exit_code")) is int
+                and not native_worker_capabilities(root)["process_owned"]):
+            return status, proof
     if status.get("status") not in {"completed", "failed"}:
         raise DispatchWorkspaceError("Original Worker termination is unknown or still live.")
     exit_code = status.get("exit_code")

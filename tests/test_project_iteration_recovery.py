@@ -400,3 +400,112 @@ def test_manager_retries_only_the_observed_failure_in_project_scope(tmp_path, mo
     calls = [json.loads(line)["task"] for line in (signals / "calls.jsonl").read_text().splitlines()]
     assert sorted(calls) == ["unit-a.txt", "unit-b.txt", "unit-b.txt"]
     assert len(decisions) == 2
+
+
+
+def test_stopped_native_batch_without_report_can_only_abandon_its_exact_jobs(tmp_path, monkeypatch):
+    from goodteam_os.assistant_queue import project_task_proposal
+    from goodteam_os.dispatch_capacity import available_dispatch_slots
+    from goodteam_os.project_iteration_execution import _identity, run_queued_iteration_batch
+    from goodteam_os.task_assistant import TaskAssistantService
+
+    root = repository(tmp_path / "source")
+    config = tmp_path / "projects/demo.local.yaml"
+    config.parent.mkdir()
+    config.write_text(f"key: DEMO\nrepos:\n  root: {root}\nworker_backend:\n  mode: codex\n")
+    ProjectRegistry().register_project(config, root=root, key="DEMO")
+    ledger = LocalTaskStore(root, "DEMO")
+    task = ledger.create_task(title="Stopped task", description="Write only output.txt", role="implementation",
+                              write_domains=["output.txt"])
+    proposal = project_task_proposal(task, proposal_id="stopped-proposal", text=task["description"],
+                                     source="manual", source_message_ids=[])
+    revisions = {proposal["id"]: 1}
+    run_id, dispatch_id = _identity([proposal["id"]], revisions)
+    store = TaskAssistantSessionStore(tmp_path, "DEMO")
+    grant = continuation.configure_project_continuation(
+        workspace=tmp_path, project_key="DEMO", root=root, project_config=config,
+        request=dict(confirmed=True, billing_acknowledged=True, idempotency_key="stop-no-report",
+                     task_ids=[task["id"]], max_batches=1,
+                     expected_backlog_version=project_iteration_backlog(root, "DEMO")["version"]),
+    )
+    store._mutate(lambda current: {**current, "queued_task_proposals": [proposal]})
+    # The durable queue confirms in production. The fixture supplies the original
+    # terminal job, simulating a controller exit before aggregate publication.
+    from goodteam_os import project_iteration_execution as execution
+    from goodteam_os.project_iteration_recovery import recover_project_batch
+
+    monkeypatch.setattr(execution, "_runtime_tracks", lambda *_args, **_kwargs: [{
+        "track_id": task["id"], "project_task_id": task["id"], "role": "implementation", "adapter": "codex"}])
+    scope = dict(workspace=tmp_path, project_key="DEMO", root=root)
+    queued = dict(**scope, project_config=config, proposal_ids=[proposal["id"]], expected_revisions=revisions,
+                  confirmed=True, expected_authority=grant["authority"], expected_continuation_id=grant["id"])
+    batch = execution._claim_batch(**queued, selected_proposal_id=None, expected_team_revision=None)
+    execution._claim_tasks(root, "DEMO", batch)
+    dispatch_artifact_root(root, dispatch_id).mkdir(parents=True)
+    workers = WorkerJobStore(root)
+    job = workers.create_job(run_id=dispatch_id, role="implementation", adapter="codex", task=task["description"], context="",
+        project_key="DEMO", project_task_id=task["id"], track_id=task["id"],
+        idempotency_key=f"direct-job:DEMO:{run_id}:0")
+    job_root = workers.root / job["id"]
+    receipt = {"exit_code": -15, "termination_confirmed": True, "disposition": "stopped",
+               "started_at": "2026-12-02T00:00:00+00:00",
+               "invocation_evidence": {"external_invocation": True}}
+    stopped = continuation.stop_project_continuation(workspace=tmp_path, project_key="DEMO", continuation_id=grant["id"])
+    assert stopped["status"] == "stopped"
+    service = TaskAssistantService(tmp_path, project_config=config)
+
+    def recovery():
+        return service.session("DEMO", root)["project_task_batches"][run_id]["recovery"]
+
+    for bad_job, state, fields in (
+        (job, "running", {**receipt, "pid": 987}),
+        (job, "aborted", {**receipt, "termination_confirmed": False}),
+        ({**job, "project_task_id": "DEMO-999"}, "aborted", receipt),
+    ):
+        workers._write_status(job_root, bad_job, state, "Fixture", extra=fields)
+        unknown = recovery()
+        assert unknown["unknown_task_ids"] == [task["id"]] and not unknown["can_abandon"]
+    store._mutate(lambda current: {**current, "project_task_batches": {
+        run_id: {**batch, "expected_revisions": {proposal["id"]: 2}}}})
+    workers._write_status(job_root, job, "aborted", "Native Worker stopped.", extra=receipt)
+    assert not recovery()["can_abandon"]
+    store._mutate(lambda current: {**current, "project_task_batches": {run_id: batch}})
+    status_path = job_root / "status.json"
+    original_status = json.loads(status_path.read_text())
+    for changed in (
+        {"idempotency_key": "another-command"},
+        {"project_key": "OTHER"},
+        {"project_task_id": "DEMO-999"},
+        {"track_id": "another-track"},
+        {"invocation_evidence": "malformed"},
+    ):
+        status_path.write_text(json.dumps({**original_status, **changed}))
+        assert recovery()["unknown_task_ids"] == [task["id"]]
+        assert available_dispatch_slots(root) == 9
+    # The preceding version of Codex wrote the command key without these
+    # three typed IDs. The exact confirmed track still binds its original job.
+    legacy = {key: value for key, value in original_status.items()
+              if key not in {"project_key", "project_task_id", "track_id"}}
+    status_path.write_text(json.dumps(legacy))
+    assert recovery()["can_abandon"]
+    status_path.write_text(json.dumps(original_status))
+    terminal = recovery()
+    assert terminal["can_abandon"] and terminal["unknown_task_ids"] == terminal["retryable_task_ids"] == [], terminal
+    with monkeypatch.context() as patch:
+        patch.setattr("goodteam_os.native_worker_events.native_worker_capabilities",
+                      lambda _job_root: {"process_owned": True})
+        assert recovery()["unknown_task_ids"] == [task["id"]]
+        assert available_dispatch_slots(root) == 9
+    assert available_dispatch_slots(root) == 10
+    with pytest.raises(ValueError, match="continuation was stopped"):
+        run_queued_iteration_batch(**{key: value for key, value in queued.items() if not key.startswith("expected_")
+                                      or key == "expected_revisions"})
+    request = dict(action="abandon_project_batch", run_id=run_id, expected_recovery_version=terminal["version"],
+                   idempotency_key="abandon-original-stop", confirmed=True)
+    assert recover_project_batch(**scope, request=request)["status"] == "abandoned"
+    assert recover_project_batch(**scope, request=request)["status"] == "abandoned"
+    assert ledger.get_task(task["id"])["status"] == "canceled"
+    saved = store.read()
+    assert saved["queued_task_proposals"][0]["status"] == "cancelled"
+    assert saved["project_continuation"]["status"] == "stopped"
+    assert not (dispatch_artifact_root(root, dispatch_id) / "report.json").exists()
