@@ -151,6 +151,14 @@ interrupted and retains any recorded tool receipts. Stopping a shared Codex turn
 stops its linked requests. Project continuation Stop also interrupts its active
 native background judgments and retains the original authorization history.
 
+If the controller exits after all Workers of a stopped Codex batch acknowledge
+Stop but before it saves the batch report, Work checks the original confirmation,
+dispatch and each Worker's termination receipt. The confirmed exits release the
+Worker slots. Work offers the existing explicit abandon action to cancel the
+original cards and queue entries. Mixed or unknown outcomes require inspection.
+The [isolated restart run](https://github.com/LukeJiaoR/GoodTeam/issues/738#issuecomment-7349463337)
+records the user response time, stopped grant and retained Worker identity.
+
 A separate operation lock deduplicates host mutations. Follow-up reservations
 consume the existing continuation allowance before enqueue and share the budget
 with the observation service. Stop is rechecked at the final local enqueue.
