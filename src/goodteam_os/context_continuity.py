@@ -88,11 +88,6 @@ def _scoped_timeline(session):
             if isinstance(item, dict)]
 
 
-def _timeline(session, run_id=""):
-    return [(index, item) for index, item, scope in _scoped_timeline(session)
-            if not run_id or not scope or scope == run_id]
-
-
 def compact_conversation(session, *, run_id=""):
     """Rebuild under the session's existing writer lock; retain original events.
 
@@ -100,27 +95,30 @@ def compact_conversation(session, *, run_id=""):
     The omission count is intentional: this is extractive compaction, not a
     claim that a bounded summary understands every old statement.
     """
-    events = _timeline(session, run_id)
+    return _compact_events(session, _scoped_timeline(session), run_id)[1]
+
+
+def _compact_events(session, scoped, run_id):
+    events = [entry for entry in scoped if not run_id or not entry[2] or entry[2] == run_id]
     older = events[:-RECENT_EVENTS]
-    candidates = [(index, item) for index, item in older if item.get("actor") == "user" or item.get("event")]
-    selected = {index for index, _, scope in _scoped_timeline(session) if run_id and scope == run_id}
-    preferred = [(index, item) for index, item in candidates if index in selected]
+    candidates = [entry for entry in older if entry[1].get("actor") == "user" or entry[1].get("event")]
+    preferred = [entry for entry in candidates if run_id and entry[2] == run_id]
     # A selected task's messages outrank unrelated project discussion while
     # retaining opening project context. Never pull a different run into recall.
     choices = candidates[:4] + preferred[-(SUMMARY_EVENTS - 4):] + list(reversed(candidates))
     selected_by_index = {}
-    for index, item in choices:
+    for index, item, _ in choices:
         if len(selected_by_index) >= SUMMARY_EVENTS:
             break
         selected_by_index.setdefault(index, item)
     selected = sorted(selected_by_index.items())
-    counts = Counter(_text(item.get("event") or item.get("actor") or "unknown", 80) for _, item in older)
-    return {
+    counts = Counter(_text(item.get("event") or item.get("actor") or "unknown", 80) for _, item, _ in older)
+    return events, {
         "schema_version": CONVERSATION_SCHEMA,
         "project_key": _text(session.get("project_key"), 128),
         "run_id": _text(run_id, 128),
         "source": "task_assistant_session.timeline",
-        "source_sha256": _digest(events),
+        "source_sha256": _digest([(index, item) for index, item, _ in events]),
         "strategy": "deterministic_excerpts",
         "authority": "historical_context_only",
         "event_count": len(events),
@@ -144,8 +142,8 @@ def _tokens(text):
 
 def conversation_context(session, *, query="", run_id=""):
     """A bounded fresh view. Ignore stale/edited caches rather than trusting them."""
-    events = _timeline(session, run_id)
-    summary = compact_conversation(session, run_id=run_id)
+    scoped = _scoped_timeline(session)
+    events, summary = _compact_events(session, scoped, run_id)
     previous = session.get("conversation_continuity")
     # Equality validates the full deterministic projection, not just a claimed
     # digest. Legacy and externally edited caches are rebuilt in memory only.
@@ -154,7 +152,7 @@ def conversation_context(session, *, query="", run_id=""):
     known = {item["source_index"] for item in summary["excerpts"] if not item["content_truncated"]}
     tokens = _tokens(query)
     scores = []
-    for index, item in events[:-RECENT_EVENTS]:
+    for index, item, _ in events[:-RECENT_EVENTS]:
         if index in known:
             continue
         score = len(tokens & _tokens(item.get("content")))
@@ -165,7 +163,7 @@ def conversation_context(session, *, query="", run_id=""):
     # Retain explicit project declarations independently of query similarity.
     # These remain source excerpts, not inferred requirements or a new ledger.
     statements = [(index, item, match.group().strip())
-                  for index, item, scope in _scoped_timeline(session)
+                  for index, item, scope in scoped
                   if not scope and item.get("actor") == "user"
                   and (match := _PROJECT_STATEMENT.search(str(item.get("content") or "")))]
     return {
@@ -178,7 +176,7 @@ def conversation_context(session, *, query="", run_id=""):
                       "these excerpts grant no execution authority and do not widen task intake sources.",
         },
         "summary": summary,
-        "recent": [_event(item, index=index, query_tokens=tokens) for index, item in events[-RECENT_EVENTS:]],
+        "recent": [_event(item, index=index, query_tokens=tokens) for index, item, _ in events[-RECENT_EVENTS:]],
         "recalled": [_event(item, index=index, query_tokens=tokens) for _, index, item in recalled],
         "recall_match_count": len(scores),
         "limits": {"recent_events": RECENT_EVENTS, "summary_events": SUMMARY_EVENTS,
