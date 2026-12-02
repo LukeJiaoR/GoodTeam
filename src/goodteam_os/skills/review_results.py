@@ -224,6 +224,14 @@ class ReviewResultStore:
                 or not isinstance(state.get("status"), str) or state.get("status") not in _STATES or not isinstance(state.get("updated_at"), str)):
             raise SkillError("review_result_corrupt", "Stored review state is missing, corrupt or bound to another input.")
 
+    def _checked_attempt(self, fd, snapshot, ref, expected, missing_message):
+        record, state = _read_optional(fd, "attempt.json"), _read_optional(fd, "state.json")
+        if record is None:
+            raise SkillError("review_attempt_missing", missing_message)
+        self._check_record(record, snapshot, ref, expected)
+        self._check_state(state, record)
+        return record, state
+
     def private_attempt(self) -> dict:
         """Only the adapter may use the source bytes; the detail API never does."""
         operator, snapshot, ref, expected = self._registered()
@@ -242,11 +250,7 @@ class ReviewResultStore:
         identifier(evidence_digest, "sha256:")
         operator, snapshot, ref, expected = self._registered()
         with self._store(operator) as fd:
-            record, state = _read_optional(fd, "attempt.json"), _read_optional(fd, "state.json")
-            if record is None:
-                raise SkillError("review_attempt_missing", "Delivery observation needs an original review attempt.")
-            self._check_record(record, snapshot, ref, expected)
-            self._check_state(state, record)
+            record, state = self._checked_attempt(fd, snapshot, ref, expected, "Delivery observation needs an original review attempt.")
             if state["status"] not in {"prepared", "running"}:
                 raise SkillConflict("review_observation_late", "Stopped execution cannot acquire new delivery observations.")
             receipt = {"schema_version": RESULT_SCHEMA, "binding_digest": state["binding_digest"],
@@ -258,11 +262,7 @@ class ReviewResultStore:
 
         operator, snapshot, ref, expected = self._registered()
         with self._store(operator) as fd:
-            record, state = _read_optional(fd, "attempt.json"), _read_optional(fd, "state.json")
-            if record is None:
-                raise SkillError("review_attempt_missing", "The review attempt has not been prepared.")
-            self._check_record(record, snapshot, ref, expected)
-            self._check_state(state, record)
+            record, state = self._checked_attempt(fd, snapshot, ref, expected, "The review attempt has not been prepared.")
             if read_cancellation(fd, record) is not None:
                 raise SkillConflict("review_cancel_requested", "The operator stopped this attempt before launch.")
             if state["status"] != "prepared" or _read_optional(fd, "outcome.json") is not None:
@@ -311,11 +311,7 @@ class ReviewResultStore:
             raise SkillError("review_capture_required", "A model-written success claim is not a captured Reviewer turn.")
         operator, snapshot, ref, expected = self._registered()
         with self._store(operator) as fd:
-            record, state = _read_optional(fd, "attempt.json"), _read_optional(fd, "state.json")
-            if record is None:
-                raise SkillError("review_attempt_missing", "The result has no original review attempt.")
-            self._check_record(record, snapshot, ref, expected)
-            self._check_state(state, record)
+            record, state = self._checked_attempt(fd, snapshot, ref, expected, "The result has no original review attempt.")
             if read_cancellation(fd, record) is not None:
                 raise SkillConflict("review_cancel_requested", "A cancelled attempt cannot accept a late successful report.")
             self._target(snapshot)  # Never receive a changed candidate as this task's current result.
@@ -377,11 +373,7 @@ class ReviewResultStore:
         observation = deepcopy(validate_progress(observation))
         operator, snapshot, ref, expected = self._registered(verify_files=False)
         with self._store(operator) as fd:
-            record, state = _read_optional(fd, "attempt.json"), _read_optional(fd, "state.json")
-            if record is None:
-                raise SkillError("review_attempt_missing", "Process progress needs its registered attempt.")
-            self._check_record(record, snapshot, ref, expected)
-            self._check_state(state, record)
+            record, state = self._checked_attempt(fd, snapshot, ref, expected, "Process progress needs its registered attempt.")
             self._check_progress_boundary(record, observation)
             if state["status"] not in {"running", "stopping"}:
                 raise SkillError("review_progress_stopped", "A terminal attempt cannot receive new progress.")
@@ -468,11 +460,7 @@ class ReviewResultStore:
         if expected_task_context is not None and expected_task_context != expected["task_skill_context"]:
             raise SkillError("snapshot_scope_mismatch", "The requested review belongs to another task.")
         with self._store(operator) as fd:
-            record, state = _read_optional(fd, "attempt.json"), _read_optional(fd, "state.json")
-            if record is None:
-                raise SkillError("review_attempt_missing", "The review attempt is unavailable.")
-            self._check_record(record, snapshot, ref, expected)
-            self._check_state(state, record)
+            record, state = self._checked_attempt(fd, snapshot, ref, expected, "The review attempt is unavailable.")
             target, _text = self._target(snapshot)
             if target != record["target"]:
                 raise SkillError("review_target_changed", "The selected review target changed.")
