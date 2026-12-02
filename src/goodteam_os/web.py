@@ -1,6 +1,6 @@
 """[INPUT]: GoodTeam 请求、工作区与项目服务。
 [OUTPUT]: Dashboard HTTP 响应、项目查询及任务执行入口。
-[POS]: 校验 HTTP 请求，向项目服务提交团队配置，按原批次读取派工报告。
+[POS]: 校验 HTTP 请求，向项目服务提交团队配置，按原批次读取派工报告；项目主页和模式确认共用就绪缺失错误。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import ipaddress
@@ -1848,6 +1848,21 @@ def _project_target_and_root(
     return key, target, root
 
 
+def _readiness_api_result(project_key: str, operation: Callable[[], dict[str, object]]) -> dict[str, object]:
+    try:
+        return operation()
+    except ValueError as exc:
+        if not str(exc).startswith("No readiness found for project:"):
+            raise
+        raise ProjectApiError(
+            "project_readiness_missing",
+            f"Project readiness is missing: {project_key}",
+            409,
+            details={"project_key": project_key},
+            recovery=["return_to_projects", "reload_project"],
+        ) from exc
+
+
 def build_project_home(
     workspace: Path,
     project_key: str,
@@ -1857,18 +1872,7 @@ def build_project_home(
     key, target, root = _project_target_and_root(workspace, project_key)
     readiness = readiness_override
     if readiness is None:
-        try:
-            readiness = ProjectReadinessExecutor(workspace).status(key, root)
-        except ValueError as exc:
-            if not str(exc).startswith("No readiness found for project:"):
-                raise
-            raise ProjectApiError(
-                "project_readiness_missing",
-                f"Project readiness is missing: {key}",
-                409,
-                details={"project_key": key},
-                recovery=["return_to_projects", "reload_project"],
-            ) from exc
+        readiness = _readiness_api_result(key, lambda: ProjectReadinessExecutor(workspace).status(key, root))
     worker_preflight = check_project_target(target).get("worker_backend_preflight", {})
     worker_preflight = dict(worker_preflight) if isinstance(worker_preflight, Mapping) else {}
     pending = next(
@@ -2519,18 +2523,7 @@ def handle_project_api_post(
                 recovery=["choose_project_mode"],
             )
         key, _target, root = _project_target_and_root(workspace, key)
-        try:
-            readiness = confirm_project_mode(workspace, key, root, mode)
-        except ValueError as exc:
-            if not str(exc).startswith("No readiness found for project:"):
-                raise
-            raise ProjectApiError(
-                "project_readiness_missing",
-                f"Project readiness is missing: {key}",
-                409,
-                details={"project_key": key},
-                recovery=["return_to_projects", "reload_project"],
-            ) from exc
+        readiness = _readiness_api_result(key, lambda: confirm_project_mode(workspace, key, root, mode))
         return 200, build_project_home(
             workspace,
             key,
