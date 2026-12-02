@@ -21,4 +21,14 @@ A 仓的 `DEMO-LAMP` 显示实物 18、可用 18。切到 B 仓后，实物和�
 
 作业约运行 200 秒。macOS 首次沙箱内启动 Ego 失败，一次经原生审批的重试成功。Worker 结束了自己的 Ego 会话，将报告和截图保存在该作业检出目录已被 Git 忽略的 `test-results/` 中。派工回执的 `changed_files` 为空，批次进入 `review`，等待候选验收。站点使用带候选 SHA 标签的预构建镜像。实际 API 和 Web 镜像 ID 分别为 `sha256:1cfd0ebd7c21a7aca4c3080a1153e1771c5026a4b91c63db1b50f1d679907bd5` 和 `sha256:0b7b350d8f1692394ea7958df413e2b19b4512cc87a1868faa2d0cfb8a58b4f1`。本次未独立重现两份镜像的构建。
 
-另一次隔离运行在原生 Codex 进程等待时调用 Stop，所属 Worker 进入 `aborted`，对应批次进入 `blocked`。正在执行的 Ego 图形操作能否同时终止仍待验证。[权限实现 #751](https://github.com/LukeJiaoR/GoodTeam/issues/751) · [产品验收 #419](https://github.com/LukeJiaoR/GoodTeam/issues/419)
+### Worker 在浏览器等待期间收到 Stop
+
+另一次隔离运行使用 GoodTeam `1c033b5a` 和同一 StockFlow 候选。QA Worker 在 A 仓截图后开始等待 85 秒，原定下一步是点击 B 仓。下表时间为 2026 年 12 月 2 日 UTC。
+
+| 时间 | 实际观察 |
+| --- | --- |
+| 15:06:39.473 | Ego 工作区 47 的页面 p1 显示 A 仓的 `DEMO-LAMP` 可用 18。 |
+| 15:06:55.417–15:06:55.473 | 产品收到并确认对原 Worker 的 Stop。作业进入 `aborted`，`termination_confirmed=true`，批次为 `blocked`，候选源码差异为空。 |
+| 15:10:02.513 | 等待期限已过。只读查询同一页面仍显示 A 仓选中、B 仓未选中，可用量为 18。原生事件游标保持在 `21495`，没有后续工具启动或 B 仓截图。 |
+
+停止绑定到批次 `task-batch-7d113dda2b5b98f3cf768f733c75926d7142b0ed789d193c010b5b872d282d31` 的作业 `job-skill-14fb349b7c8d96313f9e049bb34f0ca57159d953f7a60970feeac18c832fef0f`。本次覆盖下一次点击发出前的停止。已经发出的点击或导航能否中途取消尚未实测。[权限实现 #751](https://github.com/LukeJiaoR/GoodTeam/issues/751) · [产品验收 #419](https://github.com/LukeJiaoR/GoodTeam/issues/419)
