@@ -6,6 +6,23 @@ from pathlib import Path
 from goodteam_os.project_running_observation import _binding, judgment_human_current
 
 
+_UNSETTLED = frozenset({"reserved", "queued", "unconfirmed", "processing"})
+_NO_CONTROL = object()
+
+
+def _existing_follow_up(workers, project_key, control, conflict, *, missing=_NO_CONTROL):
+    control_id = control["control_id"]
+    existing = workers.find_project_session_control(control_id, project_key=project_key)
+    if existing is None:
+        return missing
+    job_id, request = existing
+    if (job_id != control["job_id"] or request.get("action") != "follow_up"
+            or request.get("message") != control["message"] or request.get("actor") != "manager"
+            or request.get("source") != "project_continuation"):
+        raise ValueError(conflict)
+    return workers.session_control_result(job_id, control_id, "follow_up", wait_for_ack=False)
+
+
 def consume_worker_follow_up(*, store, root, project_key, value, authority_check):
     from goodteam_os.manager_worker_control import _target
     from goodteam_os.project_outcome_discovery import _current
@@ -22,18 +39,12 @@ def consume_worker_follow_up(*, store, root, project_key, value, authority_check
     initial = _current(store.read(), value)
     for old_key, old_record in initial.get("running_judgments", {}).items():
         old = old_record.get("worker_control") or {}
-        if old.get("status") not in {"reserved", "queued", "unconfirmed", "processing"}:
+        if old.get("status") not in _UNSETTLED:
             continue
         try:
-            existing = workers.find_project_session_control(old["control_id"], project_key=project_key)
-            if existing is None:
+            observed = _existing_follow_up(workers, project_key, old, "Control identity changed")
+            if observed is _NO_CONTROL:
                 continue
-            job_id, request = existing
-            if (job_id != old["job_id"] or request.get("action") != "follow_up"
-                    or request.get("message") != old["message"] or request.get("actor") != "manager"
-                    or request.get("source") != "project_continuation"):
-                continue
-            observed = workers.session_control_result(job_id, old["control_id"], "follow_up", wait_for_ack=False)
         except (OSError, ValueError, TypeError):
             continue
         def refresh(session):
@@ -93,15 +104,10 @@ def consume_worker_follow_up(*, store, root, project_key, value, authority_check
                 # The durable reservation is already saved. A crash at/after
                 # enqueue can only query the same control, never resend it.
                 nonlocal result
-                existing = workers.find_project_session_control(control["control_id"], project_key=project_key)
-                if existing is not None:
-                    job_id, request = existing
-                    if (job_id != control["job_id"] or request.get("action") != "follow_up"
-                            or request.get("message") != control["message"] or request.get("actor") != "manager"
-                            or request.get("source") != "project_continuation"):
-                        raise ValueError("Control identity is already bound to different instructions")
-                    result = workers.session_control_result(job_id, control["control_id"], "follow_up", wait_for_ack=False)
-                else:
+                result = _existing_follow_up(
+                    workers, project_key, control, "Control identity is already bound to different instructions",
+                )
+                if result is _NO_CONTROL:
                     result = workers.session_control(control["job_id"], "follow_up", message=control["message"],
                         actor="manager", source="project_continuation", control_id=control["control_id"],
                         audit_context={"project_key": project_key}, wait_for_ack=False)
@@ -110,15 +116,11 @@ def consume_worker_follow_up(*, store, root, project_key, value, authority_check
             # cannot commit between the final task read and this nonblocking send.
             with tasks._lock():
                 store._mutate(enqueue)
-        elif control["status"] in {"reserved", "queued", "unconfirmed", "processing"}:
-            existing = workers.find_project_session_control(control["control_id"], project_key=project_key)
-            if existing is not None:
-                job_id, request = existing
-                if (job_id != control["job_id"] or request.get("action") != "follow_up"
-                        or request.get("message") != control["message"] or request.get("actor") != "manager"
-                        or request.get("source") != "project_continuation"):
-                    raise ValueError("Original follow-up identity conflicts with durable Runtime evidence")
-                result = workers.session_control_result(job_id, control["control_id"], "follow_up", wait_for_ack=False)
+        elif control["status"] in _UNSETTLED:
+            result = _existing_follow_up(
+                workers, project_key, control, "Original follow-up identity conflicts with durable Runtime evidence",
+                missing=result,
+            )
         else:
             return latest
     except (OSError, ValueError, TypeError) as exc:
