@@ -32,3 +32,9 @@ A 仓的 `DEMO-LAMP` 显示实物 18、可用 18。切到 B 仓后，实物和�
 | 15:10:02.513 | 等待期限已过。只读查询同一页面仍显示 A 仓选中、B 仓未选中，可用量为 18。原生事件游标保持在 `21495`，没有后续工具启动或 B 仓截图。 |
 
 停止绑定到批次 `task-batch-7d113dda2b5b98f3cf768f733c75926d7142b0ed789d193c010b5b872d282d31` 的作业 `job-skill-14fb349b7c8d96313f9e049bb34f0ca57159d953f7a60970feeac18c832fef0f`。本次覆盖下一次点击发出前的停止。已经发出的点击或导航能否中途取消尚未实测。[权限实现 #751](https://github.com/LukeJiaoR/GoodTeam/issues/751) · [产品验收 #419](https://github.com/LukeJiaoR/GoodTeam/issues/419)
+
+### 自动续跑使用同一组权限
+
+在 GoodTeam `1c033b5a` 的另一个隔离项目中，项目默认、QA Role 和任务选择与直接派工一致。首次任务描述没有说清证据写入范围，Manager 选择等待。明确允许保存证据、源码变更范围为空后，项目授予一次 Manager 判断和一个批次。Manager 选中队列中的 `QA751CHECK-1`，普通 Codex Worker 读取了 README 中约定的标记。
+
+批次 `task-batch-dbfc0a194b853d9d39912bd38ac73d26e93d1c99919c9000cce33e2f519787ba` 保留了原任务。作业 `job-skill-8e105650b9021d2b32cf568c9cd0679692775740498473680c00ed40dc69a444` 的冻结权限及来源与 StockFlow 直接派工逐字段相同，启动参数和原生会话均记录 `workspace-write`、`on-request`、`auto_review`。本次工作区内读取没有触发 Guardian 审批。Worker 完成，候选源码差异为空，批次进入 `review`，随即停止该续跑授权。
