@@ -791,6 +791,14 @@ def _capture_git(
     return source_control, content_scope, path_manifest
 
 
+def _file_size_omission(size: int, total_bytes: int, limits: SnapshotLimits) -> str | None:
+    if size > limits.max_file_bytes:
+        return "max_file_bytes"
+    if total_bytes + size > limits.max_total_bytes:
+        return "max_total_bytes"
+    return None
+
+
 def _capture_non_git(
     repository: AnchoredRepository,
     limits: SnapshotLimits,
@@ -823,11 +831,7 @@ def _capture_non_git(
             if eligible_seen >= limits.max_files:
                 add_reason(omitted_entries, entry, "max_files")
                 continue
-            omission = None
-            if entry.size > limits.max_file_bytes:
-                omission = "max_file_bytes"
-            elif total_bytes + entry.size > limits.max_total_bytes:
-                omission = "max_total_bytes"
+            omission = _file_size_omission(entry.size, total_bytes, limits)
             if omission is not None:
                 eligible_seen += 1
                 add_reason(omitted_entries, entry, omission)
@@ -884,8 +888,6 @@ def _hash_git_content_paths(
     worktree_records: list[dict[str, object]] = []
     untracked_records: list[dict[str, object]] = []
     exclusions: dict[str, int] = {}
-    excluded_paths: set[str] = set()
-    omitted_paths: set[str] = set()
     omitted_path_reasons: dict[str, str] = {}
     excluded_path_reasons: dict[str, str] = {}
     total_bytes = 0
@@ -902,32 +904,24 @@ def _hash_git_content_paths(
                 details={"path": path},
             )
         size = int(metadata["size"])
-        if size > limits.max_file_bytes:
-            omitted_paths.add(path)
-            omitted_path_reasons[path] = "max_file_bytes"
-            _increment(exclusions, "max_file_bytes")
+        omission = _file_size_omission(size, total_bytes, limits)
+        if omission is not None:
+            omitted_path_reasons[path] = omission
+            _increment(exclusions, omission)
             continue
-        if total_bytes + size > limits.max_total_bytes:
-            omitted_paths.add(path)
-            omitted_path_reasons[path] = "max_total_bytes"
-            _increment(exclusions, "max_total_bytes")
-            continue
+        total_bytes += size
         try:
             value = repository.read_text(path, max_bytes=size)
         except RepositoryAccessError as exc:
-            total_bytes += size
             if exc.code in {"repository_binary_file", "repository_non_text_file"}:
-                _increment(exclusions, "binary")
-                excluded_paths.add(path)
-                excluded_path_reasons[path] = "binary"
-                continue
-            if exc.code == "context_path_rejected":
-                _increment(exclusions, "symlink")
-                excluded_paths.add(path)
-                excluded_path_reasons[path] = "symlink"
-                continue
-            raise
-        total_bytes += size
+                reason = "binary"
+            elif exc.code == "context_path_rejected":
+                reason = "symlink"
+            else:
+                raise
+            _increment(exclusions, reason)
+            excluded_path_reasons[path] = reason
+            continue
         if value.truncated:
             raise RepositoryAccessError(
                 "repository_entry_changed",
@@ -945,10 +939,10 @@ def _hash_git_content_paths(
         else:
             untracked_records.append(record)
     return worktree_records, untracked_records, {
-        "complete": not omitted_paths,
-        "omitted_paths": omitted_paths,
+        "complete": not omitted_path_reasons,
+        "omitted_paths": set(omitted_path_reasons),
         "omitted_path_reasons": omitted_path_reasons,
-        "excluded_paths": excluded_paths,
+        "excluded_paths": set(excluded_path_reasons),
         "excluded_path_reasons": excluded_path_reasons,
         "exclusion_reasons": exclusions,
     }
