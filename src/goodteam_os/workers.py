@@ -1,6 +1,6 @@
 """[INPUT]: 本地 Worker 作业、隔离工作区、运行配置和任务锁。
 [OUTPUT]: WorkerJobStore、CLI 与会话执行入口，以及已注册后端的模型目录和本地就绪报告。
-[POS]: 列出已发布作业，调用原生运行器并持久化终态；Pi 历史回执共用逐行解码。
+[POS]: 列出已发布作业，调用原生运行器并持久化终态；Pi 共用回执解码和终态投影。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import fcntl
@@ -2124,9 +2124,10 @@ class WorkerJobStore:
             current_state = str(current.get("state") or "queued")
             audit = self._telegram_terminal_control(job_root, control_id)
 
+            terminal = current_state in {"rpc_accepted", "failed"}
             if audit is not None:
                 audit_state = str(audit.get("control_state") or "")
-                if current_state in {"rpc_accepted", "failed"} and current_state != audit_state:
+                if terminal and current_state != audit_state:
                     raise ValueError("Pi control terminal acknowledgement conflicts with its Telegram audit")
                 if (
                     current_state == audit_state == "failed"
@@ -2137,19 +2138,12 @@ class WorkerJobStore:
                     raise ValueError("Pi control terminal state conflicts with its durable Telegram audit")
                 state = audit_state
                 error = str(audit.get("error") or "")
-                if current_state not in {"rpc_accepted", "failed"}:
-                    self._append_pi_control_ack(job_root, control_id, state, error=error)
-                    current_states[control_id] = {
-                        "control_id": control_id,
-                        "state": state,
-                        **({"error": error} if error else {}),
-                    }
-            elif current_state in {"rpc_accepted", "failed"}:
+            elif terminal:
                 if state != current_state:
                     raise ValueError("Pi control terminal state conflicts with its durable acknowledgement")
                 state = current_state
                 error = str(current.get("error") or "")
-            else:
+            if not terminal:
                 self._append_pi_control_ack(job_root, control_id, state, error=error)
                 current_states[control_id] = {
                     "control_id": control_id,
@@ -2436,34 +2430,16 @@ class WorkerJobStore:
         while True:
             acknowledgement = self._pi_control_ack_states(job_root).get(control_id, {})
             state = str(acknowledgement.get("state") or "queued")
-            if state == "rpc_accepted":
-                return {
-                    **self.session_status(job_id),
-                    "accepted": True,
-                    "control_id": control_id,
-                    "action": action,
-                    "control_state": state,
-                    "idempotent": idempotent,
-                }
-            if state == "failed":
-                return {
-                    **self.session_status(job_id),
-                    "accepted": False,
-                    "control_id": control_id,
-                    "action": action,
-                    "control_state": state,
-                    "error": str(acknowledgement.get("error") or "Pi rejected the control command"),
-                    "idempotent": idempotent,
-                }
-            if time.monotonic() >= deadline:
+            if state in {"rpc_accepted", "failed"} or time.monotonic() >= deadline:
                 break
             time.sleep(0.02)
         return {
             **self.session_status(job_id),
-            "accepted": False,
+            "accepted": state == "rpc_accepted",
             "control_id": control_id,
             "action": action,
             "control_state": state,
+            **({"error": str(acknowledgement.get("error") or "Pi rejected the control command")} if state == "failed" else {}),
             "idempotent": idempotent,
         }
 
