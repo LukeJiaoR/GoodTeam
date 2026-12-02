@@ -178,3 +178,10 @@ GitHub CI 仍按所有者决定暂停。不发布 candidate 分支、不触发�
 第一个实现 PR 应围绕切片 A，明确原始用户需求如何在无项目会话中保留、目录与登记怎样恢复、项目请求如何接续，以及第二轮如何由第一轮结果产生。只做一个聊天首页、只添加创建按钮或只成功 clone，均不是整个产品计划完成。
 
 最初的[交接文档 PR #779](https://github.com/LukeJiaoR/GoodTeam/pull/779) 记录了这套验收合同。功能 PR 合并后，验收人员在隔离项目中完成了首轮库存原型交付，并观察到 Manager 根据首轮结果选择下一轮 QA。完整记录保存在关联 Issue。
+
+## 现场补验（2026 年 12 月 2 日，Asia/Singapore）
+
+两项补验使用 GoodTeam 提交 `80ae9830faa1ed8b004d7e393ac95c8149003025`。
+
+- **项目 Work 的 Manager 资料。** 在独立 Chromium 中从首页保存「榕桥经理」，两次直接进入项目 Work 并刷新。使用已有 ChatGPT 原生登录，原生 Codex 均读出「榕桥经理」。用户名留空时回复「未设置」，保存 `@RongQiao_QA42` 后回复 `RongQiao_QA42`。从发送到浏览器显示答复分别用时 5.354 秒和 5.344 秒，Worker 数为 0。成功复跑使用独立的原生登录目录，以排除首次运行的全局 MCP 握手超时。[PR #784](https://github.com/LukeJiaoR/GoodTeam/pull/784)
+- **产品 Git 入口的私有 HTTPS 克隆。** 在仅启用回环网络的 Debian 容器中，用容器自己的 CA、系统 Git 2.56.0 和 Kerberos 验证合成私有仓库。无票据时，产品返回 `clone_auth_required` 并拒绝登记。取得票据后，服务处理了认证的 refs 和 upload-pack 请求。产品回执与实际检出的 origin、目标目录、`main` 和提交 `ec32335aeba4da5fb64a5288a434eec0b0e4c396` 一致。登记后项目 Work 状态接口返回 HTTP 200，重放完成请求复用同一项目。本次覆盖容器内认证服务，托管私库未实测。[Issue #778](https://github.com/LukeJiaoR/GoodTeam/issues/778)
