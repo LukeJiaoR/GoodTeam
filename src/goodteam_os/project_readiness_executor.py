@@ -102,16 +102,16 @@ def _advance_revision(state: dict[str, object], timestamp: str) -> dict[str, obj
     return state
 
 
+def _open_step(step, status, execution_id, attempt, timestamp, **fields):
+    step.update(status=status, attempt=attempt, execution_id=execution_id, started_at=timestamp, **fields)
+
+
 def _start_step(step: dict[str, object], execution_id: str, attempt: int, timestamp: str) -> None:
-    step.update(
-        status="running",
-        attempt=attempt,
-        execution_id=execution_id,
-        started_at=timestamp,
-        completed_at=None,
-        error=None,
-        recovery=[],
-    )
+    _open_step(step, "running", execution_id, attempt, timestamp, completed_at=None, error=None, recovery=[])
+
+
+def _finish_step(step, timestamp, **fields):
+    step.update(status="complete", **fields, completed_at=timestamp, input_requirements=None, error=None, recovery=[])
 
 
 def _running_attempt(execution_id: str, attempt: int, step_id: str, timestamp: str) -> dict[str, object]:
@@ -503,29 +503,14 @@ class ProjectReadinessExecutor:
                 "source_artifact_refs": self._input_source_artifact_refs(state, step_id),
             }
             state["inputs"] = state_inputs
-            step.update(
-                {
-                    "status": "complete",
-                    "completed_at": timestamp,
-                    "input_requirements": None,
-                    "error": None,
-                    "recovery": [],
-                }
-            )
+            _finish_step(step, timestamp)
             if step_id == "new_project_init":
                 state["inputs"].update(values)
                 self._complete_new_plan_steps(state, execution_id, attempt, timestamp)
             elif step_id == "command_verification":
                 next_step = _find_step(state, "constraints_confirmation")
-                next_step.update(
-                    {
-                        "status": "needs_input",
-                        "attempt": attempt,
-                        "execution_id": execution_id,
-                        "started_at": timestamp,
-                        "input_requirements": self._constraints_input_request(state),
-                    }
-                )
+                _open_step(next_step, "needs_input", execution_id, attempt, timestamp,
+                           input_requirements=self._constraints_input_request(state))
                 execution["status"] = "needs_input"
                 execution["current_step_id"] = "constraints_confirmation"
                 state["lifecycle"] = "attention_required"
@@ -832,19 +817,10 @@ class ProjectReadinessExecutor:
                     return
                 commands = list(overview.get("commands", []))
                 command_step = _find_step(state, "command_verification")
-                command_step.update(
-                    {
-                        "status": "needs_input",
-                        "attempt": attempt,
-                        "execution_id": execution_id,
-                        "started_at": timestamp,
-                        "input_requirements": {
-                            "step_id": "command_verification",
-                            "kind": "command_confirmation",
-                            "commands": commands,
-                        },
-                    }
-                )
+                _open_step(command_step, "needs_input", execution_id, attempt, timestamp,
+                           input_requirements={
+                               "step_id": "command_verification", "kind": "command_confirmation", "commands": commands,
+                           })
                 execution.update(
                     {
                         "status": "needs_input",
@@ -865,14 +841,7 @@ class ProjectReadinessExecutor:
             def update(state, execution, timestamp):
                 self._complete_new_plan_steps(state, execution_id, attempt, timestamp)
                 worker = _find_step(state, "worker_preflight")
-                worker.update(
-                    {
-                        "status": "running",
-                        "attempt": attempt,
-                        "execution_id": execution_id,
-                        "started_at": timestamp,
-                    }
-                )
+                _open_step(worker, "running", execution_id, attempt, timestamp)
                 execution.update(
                     {
                         "status": "running",
@@ -951,16 +920,7 @@ class ProjectReadinessExecutor:
             step = self._attach_step_artifact(
                 state, key, root, execution_id, attempt, step_id, content, timestamp,
             )
-            step.update(
-                {
-                    "status": "complete",
-                    "started_at": step.get("started_at") or timestamp,
-                    "completed_at": timestamp,
-                    "input_requirements": None,
-                    "error": None,
-                    "recovery": [],
-                }
-            )
+            _finish_step(step, timestamp, started_at=step.get("started_at") or timestamp)
 
     def _attach_step_artifact(
         self,
