@@ -723,16 +723,6 @@
   color: #93c5fd;
 }
 
-.md-renderer .md-blockquote {
-  margin: 0.2rem 0;
-  padding: 0.5rem 0.85rem;
-  background: rgba(59, 130, 246, 0.06);
-  border-left: 3px solid #3b82f6;
-  border-radius: 4px;
-  color: #cbd5e1;
-  font-style: italic;
-}
-
 .md-renderer .md-list {
   margin: 0;
   padding-left: 1.35rem;

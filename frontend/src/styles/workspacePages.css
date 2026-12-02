@@ -89,27 +89,27 @@
 .product-shell.product-shell--workspace .projects-launcher-empty { padding: 3.5rem 1.5rem; }
 
 /* Knowledge and Review share a catalog / readable detail / evidence pattern. */
-.product-shell.product-shell--workspace :is(.knowledge-intro, .knowledge-confirmed-facts, .knowledge-overview > .repository-overview, .knowledge-overview > .product-empty-copy, .knowledge-artifacts > aside, .knowledge-document, .knowledge-memory > aside, .knowledge-memory-workspace) {
+.product-shell.product-shell--workspace :is(.knowledge-intro, .knowledge-confirmed-facts, .knowledge-overview > .repository-overview, .knowledge-overview > .product-empty-copy, .knowledge-memory > aside, .knowledge-memory-workspace) {
   min-width: 0;
   background: var(--product-surface);
   border: 1px solid var(--product-border);
   border-radius: var(--product-radius);
   box-shadow: none;
 }
-.product-shell.product-shell--workspace :is(.knowledge-artifacts > aside, .knowledge-memory > aside) {
+.product-shell.product-shell--workspace :is(.knowledge-memory > aside) {
   position: sticky;
   top: var(--product-sticky-offset, 4.75rem);
   max-height: calc(100dvh - var(--product-sticky-offset, 4.75rem) - 1.25rem);
   overflow-y: auto;
   scrollbar-width: thin;
 }
-.product-shell.product-shell--workspace :is(.knowledge-artifacts > aside > header, .knowledge-memory > aside > header) {
+.product-shell.product-shell--workspace .knowledge-memory > aside > header {
   min-height: 3.5rem;
   padding: 0.85rem 1rem;
   border-radius: var(--product-radius) var(--product-radius) 0 0;
   background: var(--product-surface);
 }
-.product-shell.product-shell--workspace :is(.knowledge-artifacts > aside > header, .knowledge-memory > aside > header) > span { color: var(--product-text-muted); background: var(--product-surface-muted); }
+.product-shell.product-shell--workspace .knowledge-memory > aside > header > span { color: var(--product-text-muted); background: var(--product-surface-muted); }
 .product-shell.product-shell--workspace :is(.knowledge-artifacts aside li button, .knowledge-memory > aside > button) {
   min-height: 3.75rem;
   gap: 0.35rem;
@@ -154,7 +154,7 @@
 .product-shell.product-shell--workspace .knowledge-confirmed-grid :is(li, .product-empty-copy) { font-size: 0.8rem; line-height: 1.65; }
 .product-shell.product-shell--workspace .knowledge-overview > .repository-overview { padding: 1.25rem; }
 .product-shell.product-shell--workspace .knowledge-overview .repository-overview-group { padding: 1rem; border-radius: var(--product-radius); }
-.product-shell.product-shell--workspace :is(.knowledge-artifacts, .knowledge-memory) { grid-template-columns: minmax(15rem, 0.65fr) minmax(0, 2fr); gap: 1.25rem; }
+.product-shell.product-shell--workspace .knowledge-memory { grid-template-columns: minmax(15rem, 0.65fr) minmax(0, 2fr); gap: 1.25rem; }
 .product-shell.product-shell--workspace .knowledge-memory-workspace { padding: 1.25rem; }
 .product-shell.product-shell--workspace .knowledge-memory-search > div { border-radius: var(--product-radius); background: var(--product-surface); }
 .product-shell.product-shell--workspace .knowledge-memory-search input { min-height: 2.75rem; }
@@ -183,8 +183,8 @@
 .product-shell.product-shell--workspace .team-history__decision header { flex-wrap: wrap; gap: 0.5rem 1rem; overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
-  .product-shell.product-shell--workspace :is(.knowledge-overview, .knowledge-artifacts, .knowledge-memory) { grid-template-columns: minmax(0, 1fr); }
-  .product-shell.product-shell--workspace :is(.knowledge-artifacts > aside, .knowledge-memory > aside) { position: static; max-height: 22rem; }
+  .product-shell.product-shell--workspace :is(.knowledge-overview, .knowledge-memory) { grid-template-columns: minmax(0, 1fr); }
+  .product-shell.product-shell--workspace :is(.knowledge-memory > aside) { position: static; max-height: 22rem; }
   .product-shell.product-shell--workspace .knowledge-overview > .repository-overview { grid-column: auto; }
 }
 

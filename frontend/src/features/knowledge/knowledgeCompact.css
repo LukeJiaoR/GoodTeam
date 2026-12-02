@@ -23,8 +23,8 @@
 }
 .product-shell.product-shell--workspace .product-knowledge-page .knowledge-overview > .repository-overview { padding: 12px; }
 .product-shell.product-shell--workspace .product-knowledge-page .knowledge-overview .repository-overview-group { padding: 12px; }
-.product-shell.product-shell--workspace .product-knowledge-page :is(.knowledge-artifacts, .knowledge-memory) { gap: 12px; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); }
-.product-shell.product-shell--workspace .product-knowledge-page :is(.knowledge-artifacts > aside, .knowledge-document, .knowledge-memory > aside, .knowledge-memory-workspace) { min-width: 0; }
+.product-shell.product-shell--workspace .product-knowledge-page .knowledge-memory { gap: 12px; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); }
+.product-shell.product-shell--workspace .product-knowledge-page :is(.knowledge-memory > aside, .knowledge-memory-workspace) { min-width: 0; }
 .product-shell.product-shell--workspace .product-knowledge-page .knowledge-memory > aside :is(header, button) { padding: 8px 12px; }
 .product-shell.product-shell--workspace .product-knowledge-page .knowledge-memory-workspace { padding: 12px; }
 .product-shell.product-shell--workspace .product-knowledge-page .knowledge-memory-records > li button { padding: 10px 12px; }
@@ -33,7 +33,7 @@
 .product-shell.product-shell--workspace .product-knowledge-page .knowledge-cross-memory { padding: 12px; gap: 10px; }
 .product-shell.product-shell--workspace .product-knowledge-page :is(code, .file-location) { overflow-wrap: anywhere; }
 @media (max-width: 767px) {
-  .product-shell.product-shell--workspace .product-knowledge-page :is(.knowledge-artifacts, .knowledge-memory) { grid-template-columns: minmax(0, 1fr); }
+  .product-shell.product-shell--workspace .product-knowledge-page .knowledge-memory { grid-template-columns: minmax(0, 1fr); }
   .product-shell.product-shell--workspace .product-knowledge-page .knowledge-confirmed-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (any-pointer: coarse), (max-width: 767px) {

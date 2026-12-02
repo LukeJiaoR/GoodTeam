@@ -147,7 +147,7 @@
   .product-shell--projects .studio-topbar { padding-inline-start: max(var(--studio-gutter), (100% - 82.5rem) / 2); }
 }
 /* Shared records and document surfaces. */
-.product-shell.product-shell--studio :is(.knowledge-intro, .knowledge-confirmed-facts, .knowledge-overview > .repository-overview, .knowledge-artifacts > aside, .knowledge-document, .knowledge-memory > aside, .knowledge-memory-workspace) { border-radius: var(--product-radius); border: 1px solid var(--product-border); background: var(--product-surface); box-shadow: var(--product-shadow); }
+.product-shell.product-shell--studio :is(.knowledge-intro, .knowledge-confirmed-facts, .knowledge-overview > .repository-overview, .knowledge-memory > aside, .knowledge-memory-workspace) { border-radius: var(--product-radius); border: 1px solid var(--product-border); background: var(--product-surface); box-shadow: var(--product-shadow); }
 .product-shell.product-shell--studio .knowledge-view-switcher { display: flex; width: fit-content; gap: 3px; padding: 4px; margin: 0 0 24px; background: var(--product-surface-muted); border: 1px solid var(--product-border); border-radius: 999px; }
 .product-shell.product-shell--studio .knowledge-view-switcher button { min-height: 34px; padding: 7px 18px; font-size: var(--studio-text-control); border: 0; border-radius: 999px; color: var(--product-text-muted); background: transparent; }
 .product-shell.product-shell--studio .knowledge-view-switcher button.is-active { color: var(--product-text); background: var(--product-surface); box-shadow: 0 1px 4px #0000000c; }

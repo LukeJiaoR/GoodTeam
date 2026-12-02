@@ -6,7 +6,6 @@
 .product-shell--workspace :is(.product-knowledge-page, .team-manager-event__bubble) .md-renderer h2 { margin-top: 1.25rem; font-size: 1.2rem; line-height: 1.4; }
 .product-shell--workspace :is(.product-knowledge-page, .team-manager-event__bubble) .md-inline-code { color: var(--product-accent-strong); background: var(--product-surface-muted); border-color: var(--product-border); }
 .product-shell--workspace :is(.product-knowledge-page, .team-manager-event__bubble) .md-link { color: var(--product-accent-strong); }
-.product-shell--workspace :is(.product-knowledge-page, .team-manager-event__bubble) .md-blockquote { color: var(--product-text-muted); background: var(--product-surface-muted); border-left-color: var(--product-accent); border-radius: 0 10px 10px 0; }
 .product-shell--workspace :is(.product-knowledge-page, .team-manager-event__bubble) .md-task-done { color: var(--product-text-muted); }
 .product-shell--workspace :is(.product-knowledge-page, .team-manager-event__bubble) .md-code-block { background: var(--product-surface-muted); border-color: var(--product-border); border-radius: 12px; }
 .product-shell--workspace :is(.product-knowledge-page, .team-manager-event__bubble) .md-code-header { background: var(--product-surface-muted); border-color: var(--product-border); }
