@@ -1,5 +1,5 @@
 """[INPUT]: 原生 Codex 或 CodeBuddy 运行时、项目状态、记忆与 Manager 工具。
-[OUTPUT]: 带一次仓库概况的可恢复 Manager 对话、后台判断与原生执行记录。
+[OUTPUT]: 带原生执行、结束和重试证据的可恢复 Manager 对话与后台判断。
 [POS]: 先验证运行时边界，再管理原生会话。业务状态由既有服务拥有。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -842,14 +842,20 @@ class ManagerAppServer:
             self.client.close()
 
 
-def request_liveness(*, project_config, project_key, logical_id):
+def request_liveness(*, project_config, project_key, logical_id, attempt_id):
     if project_config is None:
         return "unknown"
     try:
         runtime = runtime_for(project_config, project_key)
         record = runtime.reconcile(logical_id)
-        return {"running": "active", "starting": "active", "steering": "active"}.get(record.get("status"),
-                                                                                   record.get("status", "unknown"))
+        status = record.get("status", "unknown")
+        if (status == "interrupted" and record.get("phase") == "conversation"
+                and record.get("attempt_id") == attempt_id and record.get("thread_id") and record.get("turn_id")
+                and record.get("native_status") in {"failed", "interrupted", "rejected"}):
+            return "retryable"
+        if status in {"running", "starting", "steering"}:
+            return "active"
+        return status
     except Exception:
         return "unknown"
 

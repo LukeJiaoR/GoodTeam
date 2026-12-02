@@ -16,7 +16,7 @@ assistant_conversation.py: 围绕待确认草稿回复项目会话。
 assistant_drafts.py: 编辑草稿并确认提交任务批次。
 assistant_intake.py: Bound task discovery to the user's messages for the current, unstarted task.
 assistant_queue.py: 保存待确认任务，按原建议版本生成队列标识。
-assistant_requests.py: 会话请求接收、停止与中断恢复。
+assistant_requests.py: 会话请求接收、停止与按原生终态证据恢复重试。
 assistant_runtime.py: Manager 运行时快照、状态与安全失败信息。
 assistant_workspace.py: 投影项目会话、草稿、队列与 Manager 活动。
 cli.py: 启动服务、接收 Issue 并调用批次质量和执行命令。

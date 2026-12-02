@@ -1,5 +1,5 @@
 """[INPUT]: 离线 JSONL 运行时、Manager 会话与角色记忆。
-[OUTPUT]: 原生会话仓库概况、并发控制、停止与记忆快照回归检查。
+[OUTPUT]: 原生会话、重启后的重试资格、并发控制、停止与记忆快照回归检查。
 [POS]: 覆盖 Manager app-server 的请求生命周期。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -318,6 +318,37 @@ def test_explicit_retry_requires_native_terminal_receipt_and_keeps_original_inpu
         {"type": "text", "text": "fail-steered"}, {"type": "text", "text": "original evidence"}]
     record = native.store.read()["manager_app_server"]["requests"]["retry"]
     assert record["attempt_id"] == "attempt-2" and record["attempt_history"][0]["attempt_id"] == "attempt-1"
+
+
+def test_restarted_public_request_requires_exact_terminal_outcome_and_no_mutation(runtime):
+    from goodteam_os.assistant_requests import recover_interrupted, update_request, worker_attempt_id
+
+    native, log = runtime
+    logical_id = "recover-attempt"
+    attempt_id = worker_attempt_id(native.key, logical_id, 1)
+    with pytest.raises(ManagerExecutionError):
+        native.run(logical_id=logical_id, text="fail-once", context="snapshot", attempt_id=attempt_id)
+    original = native.store.read()["manager_app_server"]["requests"][logical_id]
+    cases = (
+        (original, False, False, "failed"),
+        ({**original, "attempt_id": "different-attempt"}, False, False, "interrupted"),
+        ({**original, "turn_id": "unknown-native-turn"}, False, False, "interrupted"),
+        (original, True, False, "interrupted"),
+        (original, False, True, "stopped"),
+    )
+    for record, has_tool_receipt, stopped, expected in cases:
+        def seed(session):
+            manager = session["manager_app_server"]
+            manager["requests"][logical_id] = record
+            manager["tool_receipts"] = {"operation": {"logical_ids": [logical_id]}} if has_tool_receipt else {}
+            return session
+        native.store._mutate(seed)
+        update_request(native.store, logical_id, attempt=1, status="running", phase="model", stop_requested=stopped)
+        recover_interrupted(native.store, project_config=native.config)
+        public = native.store.read()["assistant_requests"][logical_id]
+        assert public["status"] == expected
+        assert public["attempt"] == 1
+    assert sum(json.loads(line)["method"] == "turn/start" for line in log.read_text().splitlines()) == 1
 
 
 def test_manager_memory_is_frozen_filtered_and_refreshed_after_correction(runtime):

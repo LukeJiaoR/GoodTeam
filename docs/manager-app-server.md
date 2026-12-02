@@ -140,7 +140,11 @@ The existing Task Assistant session stores a `manager_app_server` projection:
   business IDs. Tasks and runs continue to live in their original stores.
 
 Duplicate input IDs reuse the original outcome. Codex can reconcile completed
-turns against native history. CodeBuddy recovery reuses the GoodTeam completion
+turns against native history. After a controller restart, an interrupted conversation
+attempt offers explicit retry when native history proves that exact turn ended
+and the conversation has no recorded project mutation from that attempt.
+An unresolved turn or a turn with recorded project mutations requires inspection
+of the existing task and tool receipts. CodeBuddy recovery reuses the GoodTeam completion
 receipt. If the ACP terminal response was lost, GoodTeam treats the turn as
 interrupted and retains any recorded tool receipts. Stopping a shared Codex turn
 stops its linked requests. Project continuation Stop also interrupts its active

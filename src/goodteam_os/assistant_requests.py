@@ -1,5 +1,5 @@
 """[INPUT]: 用户消息、会话状态和已登记的 Manager 回执。
-[OUTPUT]: 保存请求、恢复原生答复和停止请求。
+[OUTPUT]: 保存请求、恢复原生答复、投影明确的重试资格并停止请求。
 [POS]: 连接项目对话与选定的 Manager 运行器。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -147,17 +147,26 @@ def recover_interrupted(store, *, project_config=None):
             continue
         from goodteam_os.manager_app_server import request_liveness
 
-        native = request_liveness(project_config=project_config, project_key=store.project_key, logical_id=key)
-        if native == "active" or native in {"unknown", "completed"} and _owner_alive(request):
+        native = request_liveness(project_config=project_config, project_key=store.project_key, logical_id=key,
+                                  attempt_id=worker_attempt_id(store.project_key, key, attempt))
+        if native == "active" or native in {"unknown", "completed", "retryable"} and _owner_alive(request):
             continue
         if native == "completed" and _recover_native_reply(store, key, attempt):
             continue
-        status = "stopped" if native == "stopped" or request.get("stop_requested") else "interrupted"
-        code = "manager_completion_unconfirmed" if native == "completed" else status
-
-        def reconcile(session, message_id=key, expected_attempt=attempt, next_status=status, error_code=code):
+        def reconcile(session, message_id=key, expected_attempt=attempt):
             current = session.get("assistant_requests", {}).get(message_id, {})
             if current.get("status") == "running" and current.get("attempt") == expected_attempt:
+                if current.get("stop_requested") or native == "stopped":
+                    next_status, error_code = "stopped", "stopped"
+                elif (native == "retryable" and current.get("phase") == "model"
+                        and not any(message_id in receipt.get("logical_ids", []) for receipt in
+                                    session.get("manager_app_server", {}).get("tool_receipts", {}).values())):
+                    # An interrupted reply can be retried only when the original
+                    # turn left no project mutation to reconcile.
+                    next_status, error_code = "failed", "manager_interrupted"
+                else:
+                    next_status = "interrupted"
+                    error_code = "manager_completion_unconfirmed" if native == "completed" else "interrupted"
                 current.update(status=next_status, error={"code": error_code}, updated_at=datetime.now(UTC).isoformat())
                 attempts = current.get("attempts", [])
                 if attempts and attempts[-1].get("attempt") == expected_attempt:
