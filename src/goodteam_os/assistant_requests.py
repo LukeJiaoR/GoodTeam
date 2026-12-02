@@ -159,8 +159,7 @@ def recover_interrupted(store, *, project_config=None):
                 if current.get("stop_requested") or native == "stopped":
                     next_status, error_code = "stopped", "stopped"
                 elif (native == "retryable" and current.get("phase") == "model"
-                        and not any(message_id in receipt.get("logical_ids", []) for receipt in
-                                    session.get("manager_app_server", {}).get("tool_receipts", {}).values())):
+                        and _can_retry_native_turn(session, message_id)):
                     # An interrupted reply can be retried only when the original
                     # turn left no project mutation to reconcile.
                     next_status, error_code = "failed", "manager_interrupted"
@@ -178,6 +177,23 @@ def recover_interrupted(store, *, project_config=None):
         checking = (str(store.path.resolve()), str(checked.get("check_id", ""))) in _ACTIVE_CHECKS
     if checked.get("status") == "checking" and not checking and not _owner_alive(checked):
         record_runtime(store, checked, "interrupted")
+
+
+def _can_retry_native_turn(session, message_id):
+    manager = session.get("manager_app_server", {})
+    requests = manager.get("requests", {})
+    target = requests.get(message_id, {})
+    thread_id, turn_id = target.get("thread_id"), target.get("turn_id")
+    if not thread_id or not turn_id:
+        return False
+    linked = {identifier for identifier, record in requests.items()
+              if record.get("thread_id") == thread_id and record.get("turn_id") == turn_id}
+    # A preceding input may have mutated the project before another input was
+    # steered into the same turn. Personal Skill writes have no tool receipt.
+    if any(requests[identifier].get("personal_skill_ref") for identifier in linked):
+        return False
+    return not any(linked.intersection(receipt.get("logical_ids", []))
+                   for receipt in manager.get("tool_receipts", {}).values())
 
 
 def _recover_native_reply(store, message_id, attempt):

@@ -330,17 +330,27 @@ def test_restarted_public_request_requires_exact_terminal_outcome_and_no_mutatio
         native.run(logical_id=logical_id, text="fail-once", context="snapshot", attempt_id=attempt_id)
     original = native.store.read()["manager_app_server"]["requests"][logical_id]
     cases = (
-        (original, False, False, "failed"),
-        ({**original, "attempt_id": "different-attempt"}, False, False, "interrupted"),
-        ({**original, "turn_id": "unknown-native-turn"}, False, False, "interrupted"),
-        (original, True, False, "interrupted"),
-        (original, False, True, "stopped"),
+        (original, None, False, "failed"),
+        ({**original, "attempt_id": "different-attempt"}, None, False, "interrupted"),
+        ({**original, "turn_id": "unknown-native-turn"}, None, False, "interrupted"),
+        (original, "shared_receipt", False, "interrupted"),
+        (original, "personal_skill", False, "interrupted"),
+        (original, "unrelated_receipt", False, "failed"),
+        (original, None, True, "stopped"),
     )
-    for record, has_tool_receipt, stopped, expected in cases:
+    for record, effect, stopped, expected in cases:
         def seed(session):
             manager = session["manager_app_server"]
             manager["requests"][logical_id] = record
-            manager["tool_receipts"] = {"operation": {"logical_ids": [logical_id]}} if has_tool_receipt else {}
+            manager["requests"]["first-input"] = {**original, "attempt_id": "first-input-attempt"}
+            first_input = manager["requests"]["first-input"]
+            if effect == "personal_skill":
+                first_input["personal_skill_ref"] = "captured"
+            if effect == "unrelated_receipt":
+                first_input["turn_id"] = "another-turn"
+            manager["tool_receipts"] = (
+                {"operation": {"logical_ids": ["first-input"]}} if effect in {"shared_receipt", "unrelated_receipt"} else {}
+            )
             return session
         native.store._mutate(seed)
         update_request(native.store, logical_id, attempt=1, status="running", phase="model", stop_requested=stopped)
