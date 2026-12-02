@@ -3,6 +3,7 @@ from pathlib import Path
 
 
 LLM_TRIAGE_FAILURE_CLASSES = ("ambiguous_spec", "unknown")
+_OUTCOME_COUNTS = ("total", "confirmed", "false_positive", "shadow_only")
 
 
 class FailurePatternLibrary:
@@ -94,20 +95,19 @@ def normalize_disposition(disposition: str) -> str:
 def routing_outcome_summary(pattern: dict[str, object]) -> dict[str, object]:
     raw = pattern.get("routing_outcomes", {})
     data = dict(raw) if isinstance(raw, dict) else {}
-    counts = ("total", "confirmed", "false_positive", "shadow_only")
     details = ("last_outcome", "last_reason", "last_disposition", "last_deterministic_disposition")
     return {
-        **{key: int(data.get(key, 0) or 0) for key in counts},
+        **{key: int(data.get(key, 0) or 0) for key in _OUTCOME_COUNTS},
         **{key: str(data.get(key, "")) for key in details},
     }
 
 
 def routing_outcome_totals(patterns: list[dict[str, object]]) -> dict[str, int]:
-    totals = {"total": 0, "confirmed": 0, "false_positive": 0, "shadow_only": 0}
+    totals = dict.fromkeys(_OUTCOME_COUNTS, 0)
     for pattern in patterns:
         outcomes = routing_outcome_summary(pattern)
-        for key in totals:
-            totals[key] += int(outcomes.get(key, 0) or 0)
+        for key in _OUTCOME_COUNTS:
+            totals[key] += outcomes[key]
     return totals
 
 
@@ -117,9 +117,11 @@ def routing_quality_summary(
     min_confirmed: int,
     max_false_positive_rate: float,
 ) -> dict[str, object]:
-    outcomes = routing_outcome_summary(pattern)
-    confirmed = int(outcomes.get("confirmed", 0) or 0)
-    false_positive = int(outcomes.get("false_positive", 0) or 0)
+    return _routing_quality(routing_outcome_summary(pattern), min_confirmed, max_false_positive_rate)
+
+
+def _routing_quality(outcomes, min_confirmed, max_false_positive_rate):
+    confirmed, false_positive = outcomes["confirmed"], outcomes["false_positive"]
     reviewed_total = confirmed + false_positive
     false_positive_rate = false_positive / reviewed_total if reviewed_total else 0.0
     blockers: list[str] = []
@@ -142,21 +144,17 @@ def routing_quality_gate_summary(
     min_confirmed: int,
     max_false_positive_rate: float,
 ) -> dict[str, object]:
-    eligible = [
-        candidate
-        for candidate in candidates
-        if isinstance(candidate.get("routing_quality"), dict)
-        and bool(candidate["routing_quality"].get("quality_gate_satisfied", False))
-    ]
-    blocked = len(candidates) - len(eligible)
+    eligible = sum(isinstance(candidate.get("routing_quality"), dict)
+                   and bool(candidate["routing_quality"].get("quality_gate_satisfied", False))
+                   for candidate in candidates)
     totals = routing_outcome_totals(candidates)
     return {
         "min_confirmed": max(int(min_confirmed), 1),
         "max_false_positive_rate": max(float(max_false_positive_rate), 0.0),
         "confirmed": totals["confirmed"],
         "false_positive": totals["false_positive"],
-        "eligible_candidate_count": len(eligible),
-        "blocked_candidate_count": blocked,
+        "eligible_candidate_count": eligible,
+        "blocked_candidate_count": len(candidates) - eligible,
         "status": "satisfied_for_review" if eligible else "insufficient_quality_evidence",
     }
 
@@ -181,11 +179,9 @@ def llm_triage_readiness_candidates(patterns: list[dict[str, object]]) -> list[d
         candidate["sample_count"] = int(candidate.get("sample_count", 0) or 0) + int(
             pattern.get("hit_count", 0) or 0
         )
-        for role in pattern.get("roles", []):
-            _append_unique(candidate, "roles", str(role))
-        for node in pattern.get("nodes", []):
-            _append_unique(candidate, "nodes", str(node))
-        _append_unique(candidate, "sample_signatures", str(pattern.get("signature", "")))
+        _append_unique(candidate["roles"], pattern.get("roles", []))
+        _append_unique(candidate["nodes"], pattern.get("nodes", []))
+        _append_unique(candidate["sample_signatures"], (pattern.get("signature", ""),))
 
     return sorted(
         grouped.values(),
@@ -233,19 +229,12 @@ def shadow_routing_candidate(
         "nodes": [str(node) for node in candidate.get("nodes", [])],
     }
     candidate["routing_outcomes"] = routing_outcome_summary(candidate)
-    candidate["routing_quality"] = routing_quality_summary(
-        candidate,
-        min_confirmed=min_confirmed,
-        max_false_positive_rate=max_false_positive_rate,
-    )
+    candidate["routing_quality"] = _routing_quality(candidate["routing_outcomes"], min_confirmed, max_false_positive_rate)
     return candidate
 
 
-def _append_unique(pattern: dict[str, object], key: str, value: str) -> None:
-    normalized = str(value or "").strip()
-    if not normalized:
-        return
-    existing = [str(item) for item in pattern.get(key, []) if str(item)]
-    if normalized not in existing:
-        existing.append(normalized)
-    pattern[key] = existing
+def _append_unique(target, values):
+    for value in values:
+        normalized = str(value).strip()
+        if normalized and normalized not in target:
+            target.append(normalized)
