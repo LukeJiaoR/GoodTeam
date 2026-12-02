@@ -99,3 +99,15 @@ absent when the executable cannot start or does not emit those records.
 
 The [StockFlow QA run](verification/qa-codex-auto-review-20261202.md) records a
 real task selection, the native approval decisions and the Worker's screenshots.
+
+## Controller restarts during ordinary Codex execution
+
+For ordinary Codex-only batches started in the POSIX Web service, the confirmed
+batch owns a separate process. This covers initial batches without custom
+Workspace preparation or a protected candidate source. The original Worker can return through the
+same dispatch and report after a controller restart. Work continues to expose
+the original Worker and forwards Stop to the process that owns its live
+invocation. Pending tasks still pass the original authority and capacity
+checks before launch. A retained invocation with unresolved terminal evidence
+continues to require reconciliation. Results enter review for separate
+acceptance.

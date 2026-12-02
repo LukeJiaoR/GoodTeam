@@ -1,6 +1,7 @@
 """Real offline subprocess evidence, not paid Codex/model acceptance."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import subprocess
 import sys
 import time
 
@@ -75,17 +76,27 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'cached_inp
             workers.abort_native_job(job["id"])
 
         release.unlink()
+        monkeypatch.setattr("goodteam_os.native_worker_events._cross_process", True)
         other = create()
         stopped = executor.submit(workers.run_job, other["id"])
         try:
             wait_report(other["id"])
             # A terminal job cannot be used as an alias to signal the next Worker.
             assert workers.abort_native_job(job["id"])["accepted"] is False
-            control = workers.abort_native_job(other["id"], wait_for_ack=False)
-            assert control["accepted"] and control["control_state"] in {"requested", "stopped"}
+            control_script = (
+                "import json, sys; from pathlib import Path; from goodteam_os.workers import WorkerJobStore; "
+                "store = WorkerJobStore(Path(sys.argv[1])); job = sys.argv[2]; "
+                "assert store.native_events(job)['capabilities']['abort']; "
+                "print(json.dumps(store.abort_native_job(job)))"
+            )
+            control = json.loads(subprocess.check_output(
+                [sys.executable, "-c", control_script, str(root), other["id"]], timeout=8, text=True,
+            ))
+            assert control["accepted"] and control["control_state"] == "stopped"
             outcome = stopped.result(timeout=5)
             assert outcome["status"] == "aborted" and outcome["attempts"] == 1
             assert outcome["disposition"] == "stopped" and outcome["termination_confirmed"] is True
+            assert not workers.native_events(other["id"])["capabilities"]["abort"]
         finally:
             release.touch()
             workers.abort_native_job(other["id"])
@@ -105,3 +116,41 @@ def test_retained_manager_pi_session_cannot_restart(tmp_path, monkeypatch):
     with pytest.raises(PiSessionMismatch, match="moved to Codex app-server"):
         runtime.start_or_resume()
     assert (job_root / "pi_session.json").read_text() == original
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The detached batch lease uses POSIX flock.")
+def test_original_batch_slot_outlives_the_spawning_controller(tmp_path, monkeypatch):
+    from goodteam_os.project_batch_process import _execution_slot, batch_process_active
+
+    monkeypatch.setenv("GOODTEAM_STATE_DIR", str(tmp_path / "state"))
+    root = tmp_path / "project"
+    root.mkdir()
+    batch = {"dispatch_run_id": "original-dispatch"}
+    release = tmp_path / "release"
+    owner_program = (
+        "import os, sys, time; from pathlib import Path\n"
+        "assert os.fstat(int(sys.argv[1])).st_ino\n"
+        "while not Path(sys.argv[2]).exists(): time.sleep(0.02)\n"
+    )
+    with _execution_slot(root, batch["dispatch_run_id"], create=True) as slot:
+        owner = subprocess.Popen(
+            [sys.executable, "-c", owner_program, str(slot), str(release)],
+            pass_fds=(slot,), start_new_session=True,
+        )
+    try:
+        assert batch_process_active(root, batch)
+        with ThreadPoolExecutor(max_workers=2) as contenders:
+            def claim():
+                with _execution_slot(root, batch["dispatch_run_id"], create=True) as contender:
+                    return contender
+
+            assert list(contenders.map(lambda _: claim(), range(2))) == [False, False]
+    finally:
+        release.touch()
+        try:
+            owner.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            owner.kill()
+            owner.wait()
+    assert owner.returncode == 0
+    assert not batch_process_active(root, batch)

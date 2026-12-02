@@ -301,6 +301,10 @@ def _claim_batch(*, workspace, project_key, root, project_config, proposal_ids, 
                 raise ValueError("The batch belongs to a different automatic continuation.")
             from goodteam_os.project_iteration_recovery import effective_dispatch_id, reconcile_recovery_tasks
 
+            from goodteam_os.project_batch_process import batch_process_active
+
+            if batch_process_active(root, batch):
+                return batch
             report_path = dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json"
             if batch.get("status") not in {"delivered", "abandoned"} and not report_path.exists():
                 # A blocked attempt may have released its slot before a report
@@ -701,19 +705,13 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
                     expected_authority=expected_authority, expected_continuation_id=expected_continuation_id,
                     selected_proposal_id=selected_proposal_id, expected_team_revision=expected_team_revision,
                     manager_operation_id=manager_operation_id)
-                def run():
-                    try:
-                        _execute_batch(workspace=workspace, project_key=project_key, root=root, batch=batch)
-                    except Exception:
-                        # Existing queue/card projections retain failure; no hidden retry.
-                        pass
-                    finally:
-                        with _BACKGROUND_LOCK:
-                            if _BACKGROUND_THREADS.get(identity) is threading.current_thread():
-                                _BACKGROUND_THREADS.pop(identity, None)
-                thread = threading.Thread(target=run, daemon=True)
-                _BACKGROUND_THREADS[identity] = thread
-                thread.start()
+                from goodteam_os.project_batch_process import start_batch_process, uses_batch_process
+
+                if uses_batch_process(workspace, batch):
+                    if batch.get("status") not in {"delivered", "abandoned", "review"}:
+                        start_batch_process(workspace, project_key, root, batch)
+                else:
+                    _start_batch_thread(identity, workspace, project_key, root, batch)
             return {"run_id": batch["run_id"], "dispatch_run_id": batch.get("current_dispatch_run_id", batch["dispatch_run_id"]),
                     "status": batch["status"], "execution_started": batch.get("status") not in {"delivered", "abandoned"},
                     "task_assistant_session": TaskAssistantSessionStore(workspace, project_key).read()}
@@ -723,3 +721,20 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
         selected_proposal_id=selected_proposal_id, expected_team_revision=expected_team_revision,
         manager_operation_id=manager_operation_id)
     return _execute_batch(workspace=workspace, project_key=project_key, root=root, batch=batch)
+
+
+def _start_batch_thread(identity, workspace, project_key, root, batch):
+    def run():
+        try:
+            _execute_batch(workspace=workspace, project_key=project_key, root=root, batch=batch)
+        except Exception:
+            # Existing queue/card projections retain failure; no hidden retry.
+            pass
+        finally:
+            with _BACKGROUND_LOCK:
+                if _BACKGROUND_THREADS.get(identity) is threading.current_thread():
+                    _BACKGROUND_THREADS.pop(identity, None)
+
+    thread = threading.Thread(target=run, daemon=True)
+    _BACKGROUND_THREADS[identity] = thread
+    thread.start()
