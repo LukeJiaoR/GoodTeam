@@ -19,9 +19,8 @@ def event_id(event: dict[str, object]) -> str:
 
 def active_events(events: list[dict[str, str]], *, identify=event_id) -> list[dict[str, str]]:
     superseded_ids = {
-        str(event.get("supersedes", "")).strip()
-        for event in events
-        if isinstance(event.get("supersedes"), str) and str(event.get("supersedes", "")).strip()
+        key for event in events
+        if isinstance(prior := event.get("supersedes"), str) and (key := str(prior).strip())
     }
     return [event for event in events if identify(event) not in superseded_ids]
 
@@ -49,21 +48,19 @@ def retrieval_result(score: float, event: dict[str, object], *, identifier: str)
 
 
 def browse_result(event: dict[str, object], *, active_ids: set[str], identifier: str) -> dict[str, object]:
-    event_id = identifier
-    text = str(event.get("text", ""))
-    body = text
-    timestamp = str(event.get("timestamp", ""))
+    horizon, timestamp = str(event.get("horizon", "")), str(event.get("timestamp", ""))
+    category = event.get("category")
     return {
-        "id": event_id,
-        "kind": str(event.get("horizon", "")),
-        "horizon": str(event.get("horizon", "")),
+        "id": identifier,
+        "kind": horizon,
+        "horizon": horizon,
         "role": str(event.get("role_key", "")),
         "timestamp": timestamp,
         "ts": timestamp,
-        "body": body,
+        "body": str(event.get("text", "")),
         "category": ("execution" if is_execution_record(event) else
-                     event.get("category") if event.get("category") in MEMORY_CATEGORIES else "unclassified"),
+                     category if category in MEMORY_CATEGORIES else "unclassified"),
         "source": str(event.get("source", "")),
         "action": str(event.get("action", "")),
-        "is_superseded": event_id not in active_ids,
+        "is_superseded": identifier not in active_ids,
     }
