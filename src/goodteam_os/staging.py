@@ -63,12 +63,11 @@ def delivery_contract_config(target: dict[str, object]) -> dict[str, object]:
     acceptance = _normalize_acceptance_checks(contract.get("staging_acceptance", {}))
     fatal_patterns = _normalize_named_values(contract.get("fatal_output_patterns", {}))
     required = _truthy(contract.get("required", False))
-    minimum_evidence = str(contract.get("minimum_evidence", "") or ("functional" if required else "infrastructure"))
-    if minimum_evidence not in EVIDENCE_ORDER:
-        minimum_evidence = "functional" if required else "infrastructure"
+    default_evidence = "functional" if required else "infrastructure"
+    minimum_evidence = str(contract.get("minimum_evidence") or default_evidence)
     return {
         "required": required,
-        "minimum_evidence": minimum_evidence,
+        "minimum_evidence": minimum_evidence if minimum_evidence in EVIDENCE_ORDER else default_evidence,
         "fatal_output_patterns": fatal_patterns,
         "staging_acceptance": acceptance,
     }
@@ -76,21 +75,18 @@ def delivery_contract_config(target: dict[str, object]) -> dict[str, object]:
 
 def delivery_contract_report(target: dict[str, object]) -> dict[str, object]:
     contract = delivery_contract_config(target)
-    acceptance = list(contract["staging_acceptance"])
-    fatal_patterns = list(contract["fatal_output_patterns"])
-    evidence_level = "functional" if acceptance else "infrastructure"
-    minimum_evidence = str(contract["minimum_evidence"])
-    missing_fields: list[str] = []
-    if EVIDENCE_ORDER[evidence_level] < EVIDENCE_ORDER[minimum_evidence]:
-        missing_fields.append("staging_acceptance")
+    acceptance_count = len(contract["staging_acceptance"])
+    evidence_level = "functional" if acceptance_count else "infrastructure"
+    minimum_evidence = contract["minimum_evidence"]
+    missing = EVIDENCE_ORDER[evidence_level] < EVIDENCE_ORDER[minimum_evidence]
     return {
         "required": bool(contract["required"]),
         "minimum_evidence": minimum_evidence,
-        "configured": not missing_fields,
-        "missing_fields": missing_fields,
+        "configured": not missing,
+        "missing_fields": ["staging_acceptance"] if missing else [],
         "evidence_level": evidence_level,
-        "acceptance_count": len(acceptance),
-        "fatal_output_patterns_count": len(fatal_patterns),
+        "acceptance_count": acceptance_count,
+        "fatal_output_patterns_count": len(contract["fatal_output_patterns"]),
     }
 
 
@@ -119,13 +115,10 @@ def _normalize_acceptance_checks(value: object) -> list[dict[str, str]]:
 
 
 def _normalize_named_values(value: object) -> list[str]:
-    if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()]
-    if isinstance(value, dict):
-        return [str(item).strip() for item in value.values() if str(item).strip()]
-    if isinstance(value, str) and value.strip():
+    if isinstance(value, str):
         return [part.strip() for part in value.split(",") if part.strip()]
-    return []
+    entries = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return [str(item).strip() for item in entries if str(item).strip()]
 
 
 def _truthy(value: object) -> bool:

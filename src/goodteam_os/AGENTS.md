@@ -114,7 +114,7 @@ service_timeouts.py: Nested shutdown deadlines: outer supervisors must outlive t
 session_runtimes.py: Pi RPC 会话在作业内生成原生 Provider 配置。
 smoke.py: 报告实际执行阶段和产物。
 source_preview.py: 从已核验的 Git 捕获生成来源摘要。
-staging.py: 从已加载的项目配置读取部署诊断，统一解析列表和键值形式的验收约定。
+staging.py: 从已加载的项目配置读取部署诊断，统一解析验收约定和命名值，报告直接读取规范化后的字段。
 state_documents.py: PG JSONB storage behind the existing state schemas and service contracts.
 supervisor.py: 监督已配置的子进程及其心跳，更新共享服务状态。
 task_assistant.py: 项目助手会话、团队操作与执行上下文；成对的暂停和启用请求共用目标识别。
