@@ -115,3 +115,27 @@ Path(sys.argv[sys.argv.index('--output-last-message') + 1]).write_text('Candidat
     assert run_queued_iteration_batch(**args)["run_id"] == original_run
     saved_job = Path(job["status_path"]).with_name("job.json")
     assert json.loads(saved_job.read_text())["worker_permissions"] == same_settings
+
+
+def test_permissions_commands_require_local_team_authority(tmp_path):
+    from types import SimpleNamespace
+
+    from goodteam_os import web
+    from goodteam_os.team_control_plane import TeamControlPlaneError
+
+    endpoint = "/api/projects/DEMO/team/commands"
+    commands = [{"kind": "set_project_worker_permissions", "permissions": {"approval": "auto_review"}}]
+    request = {"commands": commands, "local_worker_permissions_authorized": True}
+    with pytest.raises(web.ProjectApiError, match="local GoodTeam origin"):
+        web.handle_project_api_post(tmp_path, endpoint, request)
+    request_info = SimpleNamespace(client_address=("192.0.2.1", 1234),
+        headers={"Host": "localhost:8788", "Origin": "http://localhost:8788", "Content-Type": "application/json"},
+        server=SimpleNamespace(server_address=("0.0.0.0", 8788), server_port=8788))
+    with pytest.raises(web.ProjectApiError, match="local GoodTeam origin"):
+        web._check_local_settings_request(request_info, endpoint, worker_permissions=True)
+    request_info.client_address = ("127.0.0.1", 1234)
+    web._check_local_settings_request(request_info, endpoint, worker_permissions=True)
+    from goodteam_os.team_control_plane import TeamControlPlaneStore
+
+    with pytest.raises(TeamControlPlaneError, match="directly from local Team"):
+        TeamControlPlaneStore(tmp_path, "DEMO").execute(commands, actor="user", surface="manager_conversation")

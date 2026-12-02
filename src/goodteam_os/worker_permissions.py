@@ -4,6 +4,16 @@ import json
 import os
 
 
+PERMISSION_COMMANDS = ("set_project_worker_permissions", "set_role_worker_permissions")
+
+
+def modifies_worker_permissions(commands):
+    return isinstance(commands, list) and any(
+        isinstance(item, dict) and str(item.get("kind", "")).strip() in PERMISSION_COMMANDS
+        for item in commands
+    )
+
+
 def permission_values(value):
     if not isinstance(value, dict) or set(value) - {"sandbox", "approval"}:
         raise ValueError("Codex permissions require sandbox and/or approval settings.")

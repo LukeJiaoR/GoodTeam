@@ -545,6 +545,10 @@ class TeamControlPlaneStore:
             raise TeamControlPlaneError("At least one team command is required")
         if any(not isinstance(item, dict) for item in commands):
             raise TeamControlPlaneError("Each team command must be a JSON object")
+        from goodteam_os.worker_permissions import modifies_worker_permissions
+
+        if modifies_worker_permissions(commands) and (actor != "user" or surface != "team_ui"):
+            raise TeamControlPlaneError("Change Codex Worker permissions directly from local Team settings.")
         recoverable_binding_decision = any(
             str(item.get("kind", "") or "") == "set_role_skills"
             for item in commands
@@ -912,7 +916,9 @@ def _apply_command(
     binding_resolver=None,
 ) -> list[dict[str, object]]:
     kind = str(command.get("kind", "")).strip()
-    if kind in {"set_project_worker_permissions", "set_role_worker_permissions"}:
+    from goodteam_os.worker_permissions import PERMISSION_COMMANDS
+
+    if kind in PERMISSION_COMMANDS:
         return _cmd_worker_permissions(state, command, make_event, reason)
     if kind == "set_role_skills":
         return _cmd_set_role_skills(state, command, make_event, reason, binding_resolver=binding_resolver)

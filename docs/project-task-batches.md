@@ -75,7 +75,7 @@ within the Role's configured limits. Without explicit configuration, new and
 historical tasks retain their existing launch policy. The supported choices
 are read-only with `never` approval, or workspace-write with `never` or
 native Auto-review. Auto-review requires a compatible Codex executable and an
-explicit Team setting. Codex may approve an individual action beyond its
+explicit setting changed from local Team settings. Codex may approve an individual action beyond its
 default sandbox in that mode. GoodTeam still runs the Worker in the task's
 isolated Git checkout and checks the candidate's delivery scope.
 
