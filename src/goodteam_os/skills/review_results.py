@@ -3,6 +3,7 @@
 Worker-visible status files and model output never select task/method identity.
 The immutable result is written and fsynced before its small status projection.
 An interrupted projection can be recovered without invoking the Reviewer again.
+Detail reads reuse the freshly validated, source-bound report.
 """
 from __future__ import annotations
 
@@ -24,7 +25,8 @@ from .review_report import validate_report
 RESULT_SCHEMA = "goodteam.review-result.v1"
 DETAIL_SCHEMA = "goodteam.review-execution.v1"
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
-_TERMINAL = frozenset({"received", "invalid", "failed", "cancelled", "interrupted"})
+_FAILED = frozenset({"invalid", "failed", "cancelled", "interrupted"})
+_TERMINAL = _FAILED | {"received"}
 _STATES = _TERMINAL | {"prepared", "running", "stopping"}
 
 
@@ -269,7 +271,7 @@ class ReviewResultStore:
                 raise SkillConflict("review_already_started", "This Reviewer cannot be launched again; recover its existing outcome or explicitly retry the task.")
             _replace(fd, "state.json", {**state, "status": "running", "updated_at": _now()})
 
-    def _validate_outcome(self, record, outcome):
+    def _validate_outcome(self, record, outcome) -> dict | None:
         if (outcome.get("schema_version") != RESULT_SCHEMA
                 or outcome.get("binding_digest") != content_digest(_bytes(record))
                 or not isinstance(outcome.get("status"), str) or outcome.get("status") not in _TERMINAL
@@ -291,9 +293,11 @@ class ReviewResultStore:
             report = validate_report(raw.encode("utf-8"), sources={key: text.encode("utf-8") for key, text in record["sources"].items()})
             if outcome.get("report") != report:
                 raise SkillError("review_result_corrupt", "The saved report differs from its validated source-bound payload.")
-        elif (not isinstance(outcome.get("error_code"), str) or len(outcome["error_code"]) > 128
-              or not outcome["error_code"].replace("_", "").isalnum()):
+            return report
+        if (not isinstance(outcome.get("error_code"), str) or len(outcome["error_code"]) > 128
+                or not outcome["error_code"].replace("_", "").isalnum()):
             raise SkillError("review_result_corrupt", "The terminal failure has no bounded diagnostic.")
+        return None
 
     def _outcome(self, fd, record, outcome):
         self._validate_outcome(record, outcome)
@@ -342,7 +346,7 @@ class ReviewResultStore:
         The caller may mark interrupted/cancelled only after reaping/confirming
         process termination. Uncertain termination must use mark_stopping().
         """
-        if status not in _TERMINAL - {"received"} or not isinstance(code, str) or not code.replace("_", "").isalnum():
+        if status not in _FAILED or not isinstance(code, str) or not code.replace("_", "").isalnum():
             raise SkillError("review_failure_invalid", "Review failure requires a bounded internal diagnostic.")
         if len(code) > 128:
             raise SkillError("review_failure_invalid", "Review failure diagnostic is too large.")
@@ -421,7 +425,7 @@ class ReviewResultStore:
                     raise SkillError("review_retry_unconfirmed", "Partial review preparation must be recovered before retry.")
                 self._check_record(record, snapshot, ref, expected)
                 self._check_state(state, record)
-                if (outcome is None or state["status"] not in {"failed", "invalid", "cancelled", "interrupted"}
+                if (outcome is None or state["status"] not in _FAILED
                         or outcome.get("status") != state["status"]
                         or state.get("outcome_digest") != content_digest(_bytes(outcome))):
                     raise SkillError("review_retry_unconfirmed", "Only a confirmed terminal failure can create a new Reviewer attempt.")
@@ -503,22 +507,13 @@ class ReviewResultStore:
                     identifier(observed["evidence_digest"], "sha256:")
                     result["stages"][stage] = "observed"
             outcome = _read_optional(fd, "outcome.json")
-            if outcome is not None:
-                self._validate_outcome(record, outcome)
+            report = self._validate_outcome(record, outcome) if outcome is not None else None
             if state["status"] in _TERMINAL:
                 if (outcome is None or state.get("outcome_digest") != content_digest(_bytes(outcome))
                         or outcome.get("status") != state["status"]
                         or outcome.get("binding_digest") != state["binding_digest"]):
                     raise SkillError("review_result_corrupt", "The terminal review state has no matching durable outcome.")
-                if outcome["status"] == "received":
-                    # Revalidate source references on every report read, not just
-                    # on the initial write. No mutable result.md is consulted.
-                    raw = outcome.get("raw_report")
-                    if not isinstance(raw, str):
-                        raise SkillError("review_result_corrupt", "The saved report payload is unavailable.")
-                    report = validate_report(raw.encode("utf-8"), sources={key: text.encode("utf-8") for key, text in record["sources"].items()})
-                    if report != outcome.get("report"):
-                        raise SkillError("review_result_corrupt", "The report no longer matches its captured source evidence.")
+                if report is not None:
                     result.update(report_available=True, report_digest=content_digest(_bytes(report)),
                                   summary=report["summary"], finding_count=len(report["findings"]),
                                   unfinished_check_count=sum(item["status"] != "checked" for item in report["checks"]))
@@ -530,7 +525,7 @@ class ReviewResultStore:
                         result["report"] = report
                 else:
                     result["error_code"] = outcome.get("error_code", "review_failed")
-                    result["retry_available"] = state["status"] in {"failed", "invalid", "cancelled", "interrupted"}
+                    result["retry_available"] = state["status"] in _FAILED
             elif outcome is not None:
                 # A crash after immutable outcome publication but before status
                 # publication is recoverable, not a successful report in the UI.
