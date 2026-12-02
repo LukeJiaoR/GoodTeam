@@ -121,7 +121,7 @@ task_assistant.py: 项目助手会话、团队操作与执行上下文；成对�
 task_assistant_session.py: 持久化消息、草稿和任务确认；人工编辑共用原任务来源解绑。
 task_delegation.py: One task input contract shared by role dispatch entry points.
 tasks.py: 保存任务身份、状态、证据和依赖。
-team_control_plane.py: 保存项目角色、Worker 和 Manager 运行配置，记录团队变更，同一决策的成员变更共用审计来源；迁移与初始化共用 Worker 记录，运行配置保留各自的 Provider 规则。
+team_control_plane.py: 保存项目角色、Worker 和 Manager 运行配置，记录团队变更，同一决策的成员变更共用审计来源，角色、名称和生命周期共用单字段变更记录；迁移与初始化共用 Worker 记录，运行配置保留各自的 Provider 规则。
 team_workspace.py: 从会话、已确认批次与任务的最新 Worker 作业直接投影 Worker 状态。
 web.py: 校验本机项目请求，为项目登记、派工、交付和历史查询提供 HTTP 路由。批次报告绑定已确认的原批次及其项目根目录。
 web_search.py: Opt-in hosted search for an existing Pi job, never a new worker runtime.

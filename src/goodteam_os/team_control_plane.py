@@ -1,6 +1,6 @@
 """[INPUT]: 项目角色配置、团队命令与状态存储。
 [OUTPUT]: 团队状态、按后端探测的能力快照和变更审计。
-[POS]: 保存项目运行配置，让迁移与初始化共用 Worker 记录，将团队状态变更与审计事件关联；共用 Worker 顺序和兼容运行配置投影。
+[POS]: 保存项目运行配置，让迁移与初始化共用 Worker 记录，将团队状态变更与审计事件关联；共用 Worker 状态变更审计、顺序和兼容运行配置投影。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 Team Control Plane: Role capabilities vs Worker instances with an audit ledger.
@@ -905,7 +905,7 @@ def _apply_command(
         allowed_from, to_lifecycle, suffix, timestamp_field = transition
         return _lifecycle_transition(
             state, command, make_event, reason, allowed_from=allowed_from, to_lifecycle=to_lifecycle,
-            event_name=f"{WORKER_EVENT_PREFIX}.{suffix}", timestamp_field=timestamp_field,
+            event_suffix=suffix, timestamp_field=timestamp_field,
         )
     handlers = {
         "set_role_runtime_source": _cmd_set_role_runtime_source,
@@ -1186,38 +1186,39 @@ def _cmd_initialize_worker(state, command, make_event, reason):
     return events
 
 
+def _update_worker_field(worker, make_event, field, value, suffix, reason, *, timestamp_field=""):
+    before = {field: worker[field]}
+    worker[field] = value
+    worker["updated_at"] = _now()
+    if timestamp_field:
+        worker[timestamp_field] = _now()
+    return [
+        make_event(
+            event=f"{WORKER_EVENT_PREFIX}.{suffix}",
+            target={"kind": "worker", "id": worker["id"]},
+            reason=reason,
+            before=before,
+            after={field: value},
+        )
+    ]
+
+
 def _lifecycle_transition(
-    state,
-    command,
-    make_event,
-    reason,
-    *,
-    allowed_from: tuple[str, ...],
-    to_lifecycle: str,
-    event_name: str,
-    timestamp_field: str = "",
+    state, command, make_event, reason, *,
+    allowed_from: tuple[str, ...], to_lifecycle: str, event_suffix: str, timestamp_field: str = "",
 ):
     worker = _find_worker(state, command.get("worker_id"))
-    before = {"lifecycle": worker["lifecycle"]}
     if worker["lifecycle"] == to_lifecycle:
         return []
     if worker["lifecycle"] not in allowed_from:
         raise TeamControlPlaneError(
             f"Worker {worker['id']} cannot move from {worker['lifecycle']} to {to_lifecycle}"
         )
-    worker["lifecycle"] = to_lifecycle
-    worker["updated_at"] = _now()
-    if timestamp_field:
-        worker[timestamp_field] = _now()
-    return [
-        make_event(
-            event=event_name,
-            target={"kind": "worker", "id": worker["id"]},
-            reason=reason or f"{event_name} {worker['name']}.",
-            before=before,
-            after={"lifecycle": to_lifecycle},
-        )
-    ]
+    return _update_worker_field(
+        worker, make_event, "lifecycle", to_lifecycle, event_suffix,
+        reason or f"{WORKER_EVENT_PREFIX}.{event_suffix} {worker['name']}.",
+        timestamp_field=timestamp_field,
+    )
 
 
 def _apply_runtime_fields(runtime, command):
@@ -1256,8 +1257,6 @@ def _cmd_change_worker_runtime(state, command, make_event, reason):
 def _cmd_change_worker_role(state, command, make_event, reason):
     worker = _find_worker(state, command.get("worker_id"))
     target_role = _command_role(command)
-    if target_role not in ROLE_KEYS:
-        raise TeamControlPlaneError(f"Unknown role: {target_role}")
     if str(worker["role"]) == target_role:
         return []
     roles = _roles(state)
@@ -1266,18 +1265,10 @@ def _cmd_change_worker_role(state, command, make_event, reason):
         raise TeamControlPlaneError(
             f"{role_label(target_role)} is disabled for this team. Enable the capability before moving a Worker onto it."
         )
-    before = {"role": worker["role"]}
-    worker["role"] = target_role
-    worker["updated_at"] = _now()
-    return [
-        make_event(
-            event=f"{WORKER_EVENT_PREFIX}.role_changed",
-            target={"kind": "worker", "id": worker["id"]},
-            reason=reason or f"Move {worker['name']} to {role_label(target_role)}.",
-            before=before,
-            after={"role": target_role},
-        )
-    ]
+    return _update_worker_field(
+        worker, make_event, "role", target_role, "role_changed",
+        reason or f"Move {worker['name']} to {role_label(target_role)}.",
+    )
 
 
 def _cmd_rename_worker(state, command, make_event, reason):
@@ -1285,18 +1276,9 @@ def _cmd_rename_worker(state, command, make_event, reason):
     name = validate_worker_name(command.get("name"))
     if name == worker["name"]:
         return []
-    before = {"name": worker["name"]}
-    worker["name"] = name
-    worker["updated_at"] = _now()
-    return [
-        make_event(
-            event=f"{WORKER_EVENT_PREFIX}.renamed",
-            target={"kind": "worker", "id": worker["id"]},
-            reason=reason or f"Rename worker to {name}.",
-            before=before,
-            after={"name": name},
-        )
-    ]
+    return _update_worker_field(
+        worker, make_event, "name", name, "renamed", reason or f"Rename worker to {name}.",
+    )
 
 
 def _cmd_change_manager_runtime(state, command, make_event, reason):
