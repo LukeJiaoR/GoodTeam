@@ -158,6 +158,8 @@ def test_original_batch_slot_outlives_the_spawning_controller(tmp_path, monkeypa
 
 @pytest.mark.skipif(sys.platform == "win32", reason="The detached batch lease uses POSIX flock.")
 def test_detached_batch_exit_and_review_replay_use_the_original_confirmation(tmp_path, monkeypatch):
+    from pathlib import Path
+
     from goodteam_os import project_batch_process as batches
     from goodteam_os import project_iteration_execution as execution
     from goodteam_os.assistant_queue import project_task_proposal
@@ -184,6 +186,8 @@ def test_detached_batch_exit_and_review_replay_use_the_original_confirmation(tmp
     args = dict(workspace=tmp_path, project_key="DEMO", root=root, project_config=config,
                 proposal_ids=[proposal["id"]], expected_revisions={proposal["id"]: 1}, confirmed=True)
     launches = []
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("GOODTEAM_STATE_DIR", "../state")
 
     real_popen = subprocess.Popen
 
@@ -191,8 +195,12 @@ def test_detached_batch_exit_and_review_replay_use_the_original_confirmation(tmp
         if command[:2] != [sys.executable, "-I"]:
             return real_popen(command, **options)
         launches.append(command)
-        assert options["cwd"].name != "source"
-        raise OSError("fixture early failure")
+        assert "cwd" not in options
+        assert Path(command[4]).is_absolute()
+        if len(launches) == 1:
+            raise OSError("fixture early failure")
+        return real_popen([sys.executable, "-I", "-c", "raise SystemExit(2)"],
+                          **options)
 
     monkeypatch.setattr(batches.subprocess, "Popen", fail_launch)
     monkeypatch.setattr(execution, "_dispatch_initial_batch", lambda **_: pytest.fail("A Worker must not be recreated."))
@@ -200,10 +208,15 @@ def test_detached_batch_exit_and_review_replay_use_the_original_confirmation(tmp
         confirmed = execution.run_queued_iteration_batch(**args, background=True)
         run_id = confirmed["run_id"]
         saved = store.read()["project_task_batches"][run_id]
-        assert saved["status"] == "blocked" and saved["error"] == batches.BATCH_PROCESS_EXIT_ERROR
+        assert saved["status"] == "blocked" and "could not be started" in saved["error"]
+        assert execution.run_queued_iteration_batch(**args, background=True)["run_id"] == run_id
+        deadline = time.monotonic() + 5
+        while store.read()["project_task_batches"][run_id].get("error") != batches.BATCH_PROCESS_EXIT_ERROR:
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
         assert not execution.run_queued_iteration_batch(**args, background=True)["execution_started"]
         assert not execution.run_queued_iteration_batch(**args)["execution_started"]
-        assert len(launches) == 1
+        assert len(launches) == 2
 
         # Simulate the original executor durably recording the review before
         # a controller exits between settlement and Work publication.

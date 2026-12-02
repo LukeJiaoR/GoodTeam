@@ -17,6 +17,7 @@ from goodteam_os.skills.filesystem import directory, open_lock_file
 
 
 _workspaces = set()
+BATCH_PROCESS_START_ERROR = "The batch process could not be started. Confirm the original batch again to retry."
 BATCH_PROCESS_EXIT_ERROR = (
     "The original batch process exited before publishing a terminal report. "
     "Inspect retained evidence before retrying."
@@ -73,7 +74,7 @@ def batch_process_active(root, batch):
         return slot is False
 
 
-def _record_launch_failure(workspace, project_key, root, run_id):
+def _record_launch_failure(workspace, project_key, root, run_id, error):
     from goodteam_os.project_iteration_execution import _settle_batch
     from goodteam_os.project_iteration_recovery import read_confirmed_project_batch
 
@@ -83,18 +84,13 @@ def _record_launch_failure(workspace, project_key, root, run_id):
         if batch.get("status") not in {"claimed", "running"} or batch.get("current_recovery_attempt"):
             return
         if not (artifacts / "report.json").exists():
-            _settle_batch(workspace, project_key, root, batch, error=BATCH_PROCESS_EXIT_ERROR)
+            _settle_batch(workspace, project_key, root, batch, error=error)
 
 
 def start_batch_process(workspace, project_key, root, batch):
     dispatch_id = batch["dispatch_run_id"]
     run_id = batch["run_id"]
     package_parent = Path(__file__).resolve().parents[1]
-    environment = os.environ.copy()
-    for variable in ("GOODTEAM_STATE_DIR", "XDG_STATE_HOME", "GOODTEAM_HOME", "GOODTEAM_PROJECTS_REGISTRY",
-                     "GOODTEAM_MODEL_CONFIG", "GOODTEAM_CODEX_PATH", "CODEX_HOME"):
-        if path := environment.get(variable):
-            environment[variable] = str(Path(path).expanduser().resolve())
     entry = (
         "import sys; sys.path.insert(0, sys.argv.pop(1)); "
         "from goodteam_os.project_batch_process import _run; _run(*sys.argv[1:])"
@@ -106,11 +102,11 @@ def start_batch_process(workspace, project_key, root, batch):
             process = subprocess.Popen(
                 [sys.executable, "-I", "-c", entry, str(package_parent),
                  str(workspace), project_key, str(root), run_id, str(slot)],
-                cwd=package_parent, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=(slot,),
             )
         except OSError:
-            _record_launch_failure(workspace, project_key, root, run_id)
+            _record_launch_failure(workspace, project_key, root, run_id, BATCH_PROCESS_START_ERROR)
             return
 
     def reap():
@@ -120,7 +116,7 @@ def start_batch_process(workspace, project_key, root, batch):
         # already written by this process remains the sole terminal evidence.
         with _execution_slot(root, dispatch_id, create=False) as slot:
             if slot is not False:
-                _record_launch_failure(workspace, project_key, root, run_id)
+                _record_launch_failure(workspace, project_key, root, run_id, BATCH_PROCESS_EXIT_ERROR)
 
     threading.Thread(target=reap, daemon=True).start()
 

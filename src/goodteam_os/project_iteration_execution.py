@@ -301,9 +301,10 @@ def _claim_batch(*, workspace, project_key, root, project_config, proposal_ids, 
                 raise ValueError("The batch belongs to a different automatic continuation.")
             from goodteam_os.project_iteration_recovery import effective_dispatch_id, reconcile_recovery_tasks
 
-            from goodteam_os.project_batch_process import BATCH_PROCESS_EXIT_ERROR, batch_process_active
+            from goodteam_os.project_batch_process import BATCH_PROCESS_EXIT_ERROR, BATCH_PROCESS_START_ERROR, batch_process_active
 
-            if batch_process_active(root, batch) or batch.get("error") == BATCH_PROCESS_EXIT_ERROR:
+            if (batch_process_active(root, batch) or batch.get("error") == BATCH_PROCESS_EXIT_ERROR
+                    or expected_authority is not None and batch.get("error") == BATCH_PROCESS_START_ERROR):
                 return batch
             report_path = dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json"
             if batch.get("status") not in {"delivered", "abandoned", "review"} and not report_path.exists():
@@ -624,7 +625,7 @@ def _dispatch_initial_batch(*, workspace, project_key, root, batch):
 
 def _execute_batch(*, workspace, project_key, root, batch):
     from goodteam_os.dispatch_workspace import dispatch_workspace_lock
-    from goodteam_os.project_batch_process import BATCH_PROCESS_EXIT_ERROR
+    from goodteam_os.project_batch_process import BATCH_PROCESS_EXIT_ERROR, BATCH_PROCESS_START_ERROR
     from goodteam_os.project_iteration_recovery import effective_dispatch_id
 
     locked_dispatch_id = effective_dispatch_id(batch)
@@ -636,7 +637,8 @@ def _execute_batch(*, workspace, project_key, root, batch):
         try:
             if (dispatch_artifact_root(root, effective_dispatch_id(batch)) / "report.json").exists():
                 report = iteration_batch_report(**scope, run_id=batch["run_id"])
-            elif batch.get("error") == BATCH_PROCESS_EXIT_ERROR or batch.get("status") == "review":
+            elif (batch.get("error") in {BATCH_PROCESS_EXIT_ERROR, BATCH_PROCESS_START_ERROR}
+                  and batch["status"] == "blocked") or batch.get("status") == "review":
                 return {"run_id": batch["run_id"], "status": batch["status"], "execution_started": False}
             elif batch.get("current_recovery_attempt"):
                 from goodteam_os.project_iteration_recovery import dispatch_recovery
@@ -691,7 +693,9 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
     """
     root, workspace = Path(root).resolve(), Path(workspace).resolve()
     if background:
-        from goodteam_os.project_batch_process import BATCH_PROCESS_EXIT_ERROR, start_batch_process, uses_batch_process
+        from goodteam_os.project_batch_process import (
+            BATCH_PROCESS_EXIT_ERROR, BATCH_PROCESS_START_ERROR, start_batch_process, uses_batch_process,
+        )
 
         identity = (str(workspace), project_key, _identity(proposal_ids, expected_revisions)[0])
         with _BACKGROUND_LOCK:
@@ -715,7 +719,7 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
                     expected_authority=expected_authority, expected_continuation_id=expected_continuation_id,
                     selected_proposal_id=selected_proposal_id, expected_team_revision=expected_team_revision,
                     manager_operation_id=manager_operation_id)
-                if batch.get("error") == BATCH_PROCESS_EXIT_ERROR:
+                if batch["status"] == "blocked" and batch.get("error") in {BATCH_PROCESS_EXIT_ERROR, BATCH_PROCESS_START_ERROR}:
                     pass
                 elif uses_batch_process(workspace, batch):
                     status = batch.get("status")
@@ -731,10 +735,13 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
                             start_batch_process(workspace, project_key, root, batch)
                 else:
                     _start_batch_thread(identity, workspace, project_key, root, batch)
+            session = TaskAssistantSessionStore(workspace, project_key).read()
+            batch = session["project_task_batches"][identity[2]]
+            status = batch["status"]
+            unresolved = status == "blocked" and batch.get("error") in {BATCH_PROCESS_EXIT_ERROR, BATCH_PROCESS_START_ERROR}
             return {"run_id": batch["run_id"], "dispatch_run_id": batch.get("current_dispatch_run_id", batch["dispatch_run_id"]),
-                    "status": batch["status"], "execution_started": (
-                        batch.get("status") not in {"delivered", "abandoned"} and batch.get("error") != BATCH_PROCESS_EXIT_ERROR),
-                    "task_assistant_session": TaskAssistantSessionStore(workspace, project_key).read()}
+                    "status": status, "execution_started": status not in {"delivered", "abandoned"} and not unresolved,
+                    "task_assistant_session": session}
     batch = _claim_batch(workspace=workspace, project_key=project_key, root=root, project_config=project_config,
         proposal_ids=proposal_ids, expected_revisions=expected_revisions, confirmed=confirmed,
         expected_authority=expected_authority, expected_continuation_id=expected_continuation_id,
