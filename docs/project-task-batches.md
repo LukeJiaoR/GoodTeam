@@ -96,3 +96,6 @@ sandbox still applies. Other Worker adapters use their existing settings.
 Work shows the saved permissions, the launch modes and any settings or
 reviewer decisions observed in the Codex session. Native observations can be
 absent when the executable cannot start or does not emit those records.
+
+The [StockFlow QA run](verification/qa-codex-auto-review-20261202.md) records a
+real task selection, the native approval decisions and the Worker's screenshots.
