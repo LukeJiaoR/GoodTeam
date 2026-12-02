@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 接收项目对话、Worker 状态、交付记录与顶栏挂载点。
  * [OUTPUT]: 提供项目工作台、可折叠的执行与交付侧栏和任务详情入口。
- * [POS]: 组织工作台视图。Worker 状态与历史交付共用侧栏切换入口，Worker 详情绑定到成员行。
+ * [POS]: 组织工作台视图。Worker 成员行显示执行状态、已确认权限及原作业记录的启动参数。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import ProjectConversation from './ProjectConversation';
@@ -82,6 +82,7 @@ function ExecutionPane({ actors, onClose, onSwitchToOutcomes, reducedMotion, sec
       const expanded = selectedId === actor.id;
       const detailId = `${workerListId}-worker-${index}`;
       const methods = actor.method_details;
+      const permissions = actor.permission_details;
       return <li key={actor.id} data-state={actor.state}>
         <button type="button" className="team-worker-summary" aria-expanded={expanded} aria-controls={detailId}
           onClick={() => setSelectedId(expanded ? '' : actor.id)}>
@@ -96,6 +97,31 @@ function ExecutionPane({ actors, onClose, onSwitchToOutcomes, reducedMotion, sec
           {expanded ? <>
             <dl>
               <dt>{t('work.navigation.assignment')}</dt><dd>{actor.task_id || actor.id}</dd>
+              {permissions ? <>
+                <dt>{t('work.team.attempt')}</dt><dd>{actor.current_attempt_id}</dd>
+                {['sandbox', 'approval'].map(field => <Fragment key={field}>
+                  <dt>{t(field === 'sandbox' ? 'work.team.frozenSandbox' : 'work.team.frozenApproval')}</dt>
+                  <dd>{t(`team.permissions.${permissions[field]}`)} · {t(`work.team.permissionSource.${permissions.sources[field]}`)}</dd>
+                </Fragment>)}
+                {Object.keys(permissions.requested).length ? <>
+                  <dt>{t('work.team.requestedPermissions')}</dt>
+                  <dd>{Object.values(permissions.requested).map(value => t(`team.permissions.${value}`)).join(' · ')}</dd>
+                </> : null}
+                {permissions.launch?.runtime_sandbox_mode || permissions.launch?.runtime_approval_policy ? <>
+                  <dt>{t('work.team.launchPolicy')}</dt><dd>{[permissions.launch.runtime_sandbox_mode, permissions.launch.runtime_approval_policy].filter(Boolean).join(' · ')}</dd>
+                </> : null}
+                {permissions.launch?.runtime_approvals_reviewer ? <>
+                  <dt>{t('work.team.nativeReviewer')}</dt><dd>{permissions.launch.runtime_approvals_reviewer}</dd>
+                </> : null}
+                {permissions.native ? <>
+                  <dt>{t('work.team.nativeObservation')}</dt>
+                  <dd>{[permissions.native.sandbox, permissions.native.approval_policy, permissions.native.approvals_reviewer].filter(Boolean).join(' · ')}
+                    {permissions.native.allowed != null ? <div>{t('work.team.approvalDecisions', {
+                      allowed: permissions.native.allowed, denied: permissions.native.denied,
+                    })}</div> : null}
+                  </dd>
+                </> : null}
+              </> : null}
               {methods?.adapter ? <><dt>{t('work.team.methodAgent')}</dt><dd>{methods.adapter}</dd></> : null}
               {methods?.provider_connection ? <><dt>Provider</dt><dd title={methods.provider_connection.id}>
                 {methods.provider_connection.id.slice(0, 17)} · r{methods.provider_connection.revision}

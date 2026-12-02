@@ -24,6 +24,7 @@ codebuddy_manager.py: 从独立 ACP 会话读取 CodeBuddy 模型与档位。Man
 codebuddy_worker.py: 在隔离工作区提供 CodeBuddy 文件工具和受限终端，读取 CLI 最终结果。
 codex_app_server.py: Codex app-server 的 JSONL 双向传输；回调交给 Manager 服务。
 codex_permissions.py: Codex 只读和工作区写入模式的联网配置。
+codex_permission_receipt.py: 从原生 Worker 会话及关联审批记录读取实际配置与观测到的决定。
 context.py: 项目上下文条目与代码骨架，核对来源清单的完整性与内容摘要。
 context_continuity.py: Bounded, deterministic context projections, never a second task authority.
 conversation_attachments.py: 项目和工作区附件的内容身份、提取和来源校验。
@@ -127,7 +128,8 @@ task_assistant_session.py: 持久化消息、草稿和任务确认。
 task_delegation.py: One task input contract shared by role dispatch entry points.
 tasks.py: 保存任务身份、状态、证据和依赖。
 team_control_plane.py: 保存项目角色、Worker 和 Manager 运行配置，记录团队变更，同一决策的成员变更共用审计来源。
-team_workspace.py: 从会话和批次凭据投影 Worker 状态。
+team_workspace.py: 从会话和批次凭据投影 Worker 状态、原作业的权限来源与原生审批观测。
+worker_permissions.py: 解析普通 Codex Worker 权限并校验随确认批次保存的配置。
 web.py: 校验本机项目请求，为项目登记、派工、交付和历史查询提供 HTTP 路由。批次报告绑定已确认的原批次及其项目根目录。
 web_search.py: Opt-in hosted search for an existing Pi job, never a new worker runtime.
 worker_capabilities.py: 定义 Manager 请求档位、持久化档位与 Worker 目录后备值。

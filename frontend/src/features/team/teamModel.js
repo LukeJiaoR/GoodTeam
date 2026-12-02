@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Team API 返回的团队快照与运行配置目录。
- * [OUTPUT]: 角色、Worker 和任务助手的视图与编辑命令。
+ * [OUTPUT]: 角色、Worker、任务助手及 Codex 权限的视图与编辑命令。
  * [POS]: 将角色运行配置转成同一职责范围内的 Team 命令，统一角色和任务助手的 Skill 绑定投影。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -95,6 +95,7 @@ export function buildTeamModel(data) {
     capability: entry.capability || 'unstaffed',
     capabilityTone: capabilityTone(entry.capability),
     hasLinkedRuntime: Boolean(entry.runtime_source_worker_id),
+    workerPermissions: entry.worker_permissions,
     skillBinding: skillBindingView(entry.skill_binding, team.project_key, `role:${entry.role}`),
     workers: (entry.workers || []).map((worker) => ({
       id: worker.id,
@@ -115,6 +116,7 @@ export function buildTeamModel(data) {
   return {
     schemaVersion: team.schema_version || '',
     revision: team.revision || 0,
+    workerPermissions: team.worker_permissions || {},
     roles,
     manager: {
       role: team.manager?.role || 'orchestrator',

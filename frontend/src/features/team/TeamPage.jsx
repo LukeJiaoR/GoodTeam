@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 项目团队快照、运行配置目录与团队命令 API。
- * [OUTPUT]: 在团队页及项目设置中按职责配置角色、任务助手和 Worker。
+ * [OUTPUT]: 在团队页及项目设置中配置角色、任务助手、Worker 和 Codex 任务权限。
  * [POS]: 连接角色、任务助手和 Worker 的配置对话框，按项目保留编辑状态和历史读取。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,6 +19,7 @@ import { settingsApi } from '../settings/settingsApi';
 import './team.css';
 import BatchWorkerDialog from './BatchWorkerDialog';
 import WorkerDialog from './WorkerDialog';
+import WorkerPermissionsDialog from './WorkerPermissionsDialog';
 import { saveAssistantRuntime } from './saveAssistantRuntime';
 import ResponsibilityGroup from './ResponsibilityGroup';
 import RoleSkillsDialog from './RoleSkillsDialog';
@@ -288,6 +289,9 @@ function ProjectTeam({ api, projectKey, inSettings }) {
                   <PackageOpen aria-hidden="true" size={16} />
                   {t('team.skills.button')}
                 </button>
+                <Button variant="secondary" disabled={saving} onClick={() => openDialog({ type: 'worker-permissions', revision: team.revision, project: team.workerPermissions })}>
+                  {t('team.permissions.projectTitle')}
+                </Button>
                 <button type="button" className="product-button product-button--primary team-configure-button" disabled={saving || !team.roles.some((role) => role.state === 'enabled')} onClick={() => openDialog({ type: 'batch' })}>
                   <Settings2 aria-hidden="true" size={16} />{t('team.bulk.button')}
                 </button>
@@ -365,6 +369,10 @@ function ProjectTeam({ api, projectKey, inSettings }) {
                               <PackageOpen aria-hidden="true" size={14} />
                               {t('team.roleSkills.button')}
                             </button>
+                            {role.role !== 'code_review' ? <Button variant="secondary" disabled={saving}
+                              onClick={() => openDialog({ type: 'worker-permissions', role, revision: team.revision, project: team.workerPermissions })}>
+                              {t('team.permissions.roleButton')}
+                            </Button> : null}
                           </div>
                           <p className="team-role-method-status" data-status={role.skillBinding.status}>
                             <span>{t(`team.roleSkills.status.${role.skillBinding.status}`)}</span>
@@ -392,6 +400,12 @@ function ProjectTeam({ api, projectKey, inSettings }) {
       </section>
 
       {skillsOpen ? <SkillLibraryPanel api={api} onClose={() => setSkillsOpen(false)} t={t} /> : null}
+      {dialog?.type === 'worker-permissions' ? <WorkerPermissionsDialog
+        role={dialog.role} project={dialog.project} revision={dialog.revision} saving={saving} error={mutationError}
+        onClose={closeDialog} t={t} onSubmit={(command, revision) => runCommands([command], {
+          reason: dialog.role ? `Configure Codex permissions for ${dialog.role.label}` : 'Configure project Codex Worker permissions',
+          expectedTeamRevision: revision,
+        })} /> : null}
       {dialog?.type === 'role-skills' ? (() => {
         const currentRole = team.roles.find((role) => role.role === dialog.roleKey);
         if (!currentRole) return null;

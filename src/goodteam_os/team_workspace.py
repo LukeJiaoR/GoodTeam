@@ -1,5 +1,5 @@
 """[INPUT]: 任务助手会话、任务批次与 Worker 尝试。
-[OUTPUT]: 生成 Team 工作区视图。
+[OUTPUT]: 生成 Team 工作区视图与已确认 Worker 尝试的启动权限摘要。
 [POS]: 项目会话和批次活动的只读投影。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -191,6 +191,7 @@ def _task_actors(
         actors.append(
             {
                 **method_details,
+                **_worker_permission_details(current_attempt),
                 "id": actor_id,
                 "role": role,
                 "state": state,
@@ -214,6 +215,43 @@ def _task_actors(
         )
 
     return _order_execution_actors(actors, stable_order)
+
+
+def _worker_permission_details(attempt):
+    if not attempt or attempt.get("adapter") != "codex":
+        return {}
+    from goodteam_os.worker_permissions import confirmed_permissions
+
+    invocation = _mapping(attempt.get("invocation_evidence"))
+    receipt = attempt.get("worker_permissions")
+    if receipt is None:
+        return {}
+    try:
+        permissions = confirmed_permissions(receipt)
+    except (ValueError, TypeError, KeyError):
+        return {}
+    if invocation.get("worker_permissions") == permissions and invocation.get("external_invocation") is True:
+        approved_fields = {
+            "runtime_sandbox_mode": ("read-only", "workspace-write", "danger-full-access", "disabled", "unknown"),
+            "runtime_approval_policy": ("never", "on-request", "on-failure", "untrusted", "bypass", "unknown"),
+            "runtime_approvals_reviewer": ("auto_review",),
+        }
+        permissions["launch"] = {key: invocation[key] for key, values in approved_fields.items()
+                                 if invocation.get(key) in values}
+        observation = _mapping(invocation.get("native_permission_observation"))
+        if observation:
+            native = {key: observation[key] for key, values in (
+                ("sandbox", ("read-only", "workspace-write", "danger-full-access")),
+                ("approval_policy", ("never", "on-request", "on-failure", "untrusted")),
+                ("approvals_reviewer", ("auto_review", "user")),
+            ) if observation.get(key) in values}
+            decisions = observation.get("approval_decisions")
+            if isinstance(decisions, list) and all(item in ("allow", "deny") for item in decisions):
+                native["allowed"] = decisions.count("allow")
+                native["denied"] = decisions.count("deny")
+            if native:
+                permissions["native"] = native
+    return {"permission_details": permissions}
 
 
 def _order_execution_actors(
