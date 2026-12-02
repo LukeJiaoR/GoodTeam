@@ -4,7 +4,7 @@
 Manager 与 Goal 共用任务队列和隔离 Worker 池。
 
 AGENTS.md: 本目录的成员与职责边界。
-execution/: 历史记录读取、执行身份、PR 绑定、审批与 Reviewer 服务。证据清单和记忆归档共用回放规则，GitHub 状态共用 PR 编号校验。历史 SDK、GitHub 和评审共用加锁的账本事件编号。Review Workbench 校对已发布补丁的摘要。
+execution/: 历史记录读取、执行身份、PR 绑定、审批与 Reviewer 服务。证据清单和记忆归档共用回放规则，GitHub 状态共用 PR 编号校验。历史 SDK、GitHub 和评审共用加锁的账本事件编号。Review Workbench 校对已发布补丁的摘要，并统一投影补丁状态告警。
 memory_core/: 角色记忆的纯投影与上下文规则；浏览别名共用已规范化的字段。
 skills/: Skill 包、绑定和快照。QA 默认方法先运行 Ego Skill 引导并附截图。Codex 读取固定文件，Pi 使用读取代理。 包索引、快照、作业和评审状态在锚定目录内原子发布。阻塞式文件锁共用锚定文件层，Pi 非阻塞执行锁保留独立即时拒绝。
 __init__.py: GoodTeam Python 包入口。

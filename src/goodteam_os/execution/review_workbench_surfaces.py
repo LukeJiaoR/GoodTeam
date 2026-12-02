@@ -11,6 +11,13 @@ from goodteam_os.execution.review_workbench_contract import (
 from goodteam_os.workers import WorkerJobStore
 
 
+_PATCH_WARNINGS = (
+    ("missing", "patch_missing", "Persisted PR diff metadata is available, but pr-diff.patch is missing."),
+    ("parse_failed", "patch_parse_failed", "Persisted pr-diff.patch could not be parsed as unified diff."),
+    ("digest_mismatch", "patch_digest_mismatch", "The stored patch differs from the recorded PR diff."),
+)
+
+
 def task_surface(task: Any, evidence: dict[str, Any]) -> dict[str, Any]:
     if task is not None:
         payload = json_ready(task)
@@ -77,22 +84,12 @@ def warnings_surface(
                 "message": "No persisted PR diff artifact is available.",
             }
         )
-    elif diff.get("patch_state") == "missing":
-        warnings.append(
-            {
-                "code": "patch_missing",
-                "message": "Persisted PR diff metadata is available, but pr-diff.patch is missing.",
-            }
-        )
-    elif diff.get("patch_state") == "parse_failed":
-        warnings.append(
-            {
-                "code": "patch_parse_failed",
-                "message": "Persisted pr-diff.patch could not be parsed as unified diff.",
-            }
-        )
-    elif diff.get("patch_state") == "digest_mismatch":
-        warnings.append({"code": "patch_digest_mismatch", "message": "The stored patch differs from the recorded PR diff."})
+    else:
+        patch_state = diff.get("patch_state")
+        for state, code, message in _PATCH_WARNINGS:
+            if patch_state == state:
+                warnings.append({"code": code, "message": message})
+                break
     if not rationale.get("available"):
         warnings.append(
             {
@@ -134,19 +131,17 @@ def _rationale_mapping_warnings(
     files = [file for file in diff.get("changed_files", []) if isinstance(file, dict)]
     if not files:
         return []
-    mapped = [
-        file
-        for file in files
-        if file.get("rationale_status") == "mapped" and file.get("rationale_refs")
-    ]
-    if not mapped:
+    mapped_count = sum(
+        bool(file.get("rationale_refs")) for file in files if file.get("rationale_status") == "mapped"
+    )
+    if not mapped_count:
         return [
             {
                 "code": "rationale_mapping_missing",
                 "message": "Changed files have rationale artifacts, but no file-level rationale mapping.",
             }
         ]
-    if len(mapped) < len(files):
+    if mapped_count < len(files):
         return [
             {
                 "code": "rationale_mapping_partial",
