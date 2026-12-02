@@ -172,7 +172,7 @@ function SystemTimelineItem({ item, copy, metadata }) {
   );
 }
 
-function TimelineItem({ item, language, t, continuationNoticeId, onReplyChoices, replyBusy }) {
+function TimelineItem({ item, language, t, continuationNoticeId, onReplyChoices, replyBusy, managerName }) {
   const itemTimestamp = item.timestamp || item.created_at || '';
   const timestamp = Date.parse(itemTimestamp);
   const formatted = Number.isFinite(timestamp)
@@ -181,7 +181,7 @@ function TimelineItem({ item, language, t, continuationNoticeId, onReplyChoices,
   const timeOnly = Number.isFinite(timestamp)
     ? new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit' }).format(new Date(timestamp))
     : '';
-  const actorLabel = item.actor === 'user' ? t('work.manager.you') : t('work.manager.name');
+  const actorLabel = item.actor === 'user' ? t('work.manager.you') : (managerName || t('work.manager.name'));
   const copy = timelineCopy(item, t);
   const isContinuationHandoff = item.event === 'project_continuation_handoff' && item.details?.phase;
   const isUnderstanding = ['project_understanding_ready', 'project_understanding_incomplete'].includes(item.event);
@@ -211,7 +211,7 @@ function TimelineItem({ item, language, t, continuationNoticeId, onReplyChoices,
     <li data-reading-id={timelineReadingId(item)} tabIndex={-1} className="team-manager-event" data-actor={item.actor} data-kind={item.kind} data-delivery={item.delivery_status}>
       <div className="team-manager-event__bubble">
         {item.actor === 'user' ? <strong className="sr-only">{actorLabel}</strong> : (
-          <div className="conversation-author"><Bot size={14} aria-hidden="true" /><strong>{actorLabel}</strong></div>
+          <div className="conversation-author"><Bot size={14} aria-hidden="true" /><strong><bdi>{actorLabel}</bdi></strong></div>
         )}
         <AttachmentList files={item.attachments} t={t} />
         {hasDoubleContent ? (

@@ -5,6 +5,9 @@ export const getWorkspaceConversation = ({ signal } = {}) => requestJson('/api/w
   cache: 'no-store',
 });
 
+export const getManagerProfile = options => requestJson('/api/workspace/manager-profile', { cache: 'no-store', ...options });
+export const saveManagerProfile = body => postJson('/api/workspace/manager-profile', body);
+
 export const sendWorkspaceMessage = (body, options) => postJson('/api/workspace/chat/messages', body, options);
 
 export const createEmptyWorkspaceProject = (body, options) => postJson('/api/workspace/projects', body, options);
@@ -17,6 +20,8 @@ export const workspaceAttachmentUrl = (_scope, id) => `/api/workspace/chat/attac
 
 export const workspaceApi = {
   getWorkspaceConversation,
+  getManagerProfile,
+  saveManagerProfile,
   sendWorkspaceMessage,
   createEmptyWorkspaceProject,
   getWorkspaceEntry,

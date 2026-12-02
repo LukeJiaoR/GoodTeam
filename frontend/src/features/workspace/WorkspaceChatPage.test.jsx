@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider, useOutletContext } from 'react-router-dom';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createProductRoutes } from '../../app/AppRouter';
+import ProjectConversation from '../runs/workspace/ProjectConversation';
 import { workspaceApi } from './workspaceApi';
 
 afterEach(() => {
@@ -123,4 +124,66 @@ test('resubmitting an exact form without browser storage uses its empty-project 
   await user.type(screen.getByRole('textbox', { name: 'Project name' }), 'inventory');
   await user.click(screen.getByRole('button', { name: 'Create and open' }));
   expect(submit).toHaveBeenCalledExactlyOnceWith({ operation_id: 'original', ...fields });
+});
+
+test('the workspace names its Manager optionally and direct Work visits load the same profile', async () => {
+  const user = userEvent.setup();
+  const reply = { message_id: 'manager-reply', actor: 'assistant', content: 'I can help with that.',
+    created_at: '2026-12-02T00:00:00Z' };
+  let profile = { display_name: '', username: '' };
+  const load = vi.spyOn(workspaceApi, 'getManagerProfile').mockImplementation(async () => profile);
+  const save = vi.spyOn(workspaceApi, 'saveManagerProfile')
+    .mockRejectedValueOnce(new Error('Service unavailable'))
+    .mockImplementation(async fields => (profile = fields));
+  vi.spyOn(workspaceApi, 'getWorkspaceConversation').mockResolvedValue({
+    session_id: 'workspace-test', timeline: [reply], runtime: { configured: true },
+  });
+  function Work() {
+    const { t, language } = useOutletContext();
+    return <ProjectConversation projectKey="DEMO" language={language} t={t} timeline={[reply]} />;
+  }
+  function open(path) {
+    const router = createMemoryRouter(createProductRoutes({ WorkComponent: Work }), { initialEntries: [path] });
+    return { router, view: render(<RouterProvider router={router} />) };
+  }
+
+  const { router, view } = open('/');
+  await screen.findByRole('heading', { name: 'Talk with the Bot' });
+  expect(screen.getByText('Bot')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled();
+  await user.click(await screen.findByRole('button', { name: 'Name your Manager' }));
+  const name = screen.getByRole('textbox', { name: 'Display name' });
+  const username = screen.getByRole('textbox', { name: 'Username (optional)' });
+  expect(name).toHaveFocus();
+  expect(username).toHaveValue('');
+  await user.click(screen.getByRole('button', { name: 'Save profile' }));
+  expect(save).not.toHaveBeenCalled();
+  await user.type(name, '小满');
+  await user.type(username, '@Blend');
+  await user.click(screen.getByRole('button', { name: 'Save profile' }));
+  expect(await screen.findByText('Service unavailable')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Talk with the Bot' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Save profile' }));
+  await screen.findByRole('heading', { name: '小满' });
+  expect(within(screen.getByRole('log')).getByText('小满')).toBeVisible();
+  expect(screen.getByText('@Blend')).toBeVisible();
+
+  await act(() => router.navigate('/projects/DEMO/work'));
+  expect(screen.getByRole('heading', { name: '小满' })).toBeVisible();
+  expect(screen.getAllByText('小满')).toHaveLength(2);
+  expect(load).toHaveBeenCalledTimes(1);
+  view.unmount();
+
+  const direct = open('/projects/DEMO/work');
+  await screen.findByRole('heading', { name: '小满' });
+  expect(screen.getByText('@Blend')).toBeVisible();
+  await act(() => direct.router.navigate('/'));
+  await user.click(await screen.findByRole('button', { name: 'Manager profile' }));
+  await user.clear(screen.getByRole('textbox', { name: 'Display name' }));
+  await user.type(screen.getByRole('textbox', { name: 'Display name' }), '谷雨');
+  await user.clear(screen.getByRole('textbox', { name: 'Username (optional)' }));
+  await user.click(screen.getByRole('button', { name: 'Save profile' }));
+  expect(await screen.findByRole('heading', { name: '谷雨' })).toBeVisible();
+  expect(screen.queryByText('@Blend')).not.toBeInTheDocument();
+  expect(save).toHaveBeenLastCalledWith({ display_name: '谷雨', username: '' });
 });

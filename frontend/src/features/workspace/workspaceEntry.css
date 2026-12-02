@@ -299,3 +299,32 @@
     width: 100%;
   }
 }
+
+.workspace-manager-profile__form {
+  display: grid;
+  gap: .8rem;
+  padding: 1rem;
+  border: 1px solid var(--product-border);
+  border-radius: .75rem;
+}
+
+.workspace-manager-profile__form h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.workspace-manager-profile__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.workspace-manager-profile__username {
+  color: var(--product-text-muted);
+  overflow-wrap: anywhere;
+  font-size: .82rem;
+}
+
+.workspace-entry-card__topline h2 bdi {
+  overflow-wrap: anywhere;
+}

@@ -8,6 +8,7 @@
   font-size: 0.78rem;
   border-bottom: 1px solid var(--work-border, #d7e1ef);
 }
+.work-workspace-shell .project-conversation-scope :is(h2, bdi) { overflow-wrap: anywhere; }
 .work-workspace-shell .project-conversation-scope span { flex: 1; overflow-wrap: anywhere; }
 .work-workspace-shell .project-conversation-scope button,
 .work-workspace-shell .project-conversation-follow button,
