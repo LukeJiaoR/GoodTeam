@@ -627,9 +627,10 @@ def _execute_batch(*, workspace, project_key, root, batch):
     from goodteam_os.project_batch_process import BATCH_PROCESS_EXIT_ERROR
     from goodteam_os.project_iteration_recovery import effective_dispatch_id
 
-    with dispatch_workspace_lock(Path(root), effective_dispatch_id(batch)):
+    locked_dispatch_id = effective_dispatch_id(batch)
+    with dispatch_workspace_lock(Path(root), locked_dispatch_id):
         batch = TaskAssistantSessionStore(workspace, project_key).read()["project_task_batches"][batch["run_id"]]
-        if batch.get("status") in {"delivered", "abandoned"}:
+        if effective_dispatch_id(batch) != locked_dispatch_id or batch.get("status") in {"delivered", "abandoned"}:
             return {"run_id": batch["run_id"], "status": batch["status"], "execution_started": False}
         scope = dict(workspace=workspace, project_key=project_key, root=root)
         try:

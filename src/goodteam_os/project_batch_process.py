@@ -130,6 +130,8 @@ def _run(workspace, project_key, root, run_id, descriptor):
     try:
         os.set_inheritable(descriptor, False)
         _, batch = read_confirmed_project_batch(workspace, project_key, root, run_id)
+        if batch.get("current_recovery_attempt"):
+            return
         # The original immutable confirmation chooses scope and commands.
         path = dispatch_artifact_root(root, batch["dispatch_run_id"])
         with directory(path) as parent:
