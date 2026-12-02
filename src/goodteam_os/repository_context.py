@@ -1,6 +1,6 @@
 """[INPUT]: 项目配置、仓库资料与项目记忆。
 [OUTPUT]: 生成只读项目上下文与 Manager 会话使用的仓库概况，标明空项目目录。
-[POS]: 供项目理解与上下文缓存共用可见目录、文档范围与摘要。
+[POS]: 供项目理解与上下文缓存共用可见目录、文档范围和部署资料识别。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import json
@@ -175,6 +175,10 @@ def discover_single_root_context(root: Path) -> list[dict[str, str]]:
     return packets
 
 
+def _is_compose_manifest(path: Path) -> bool:
+    return path.name.lower().startswith("docker-compose") and path.suffix.lower() in {".yml", ".yaml"}
+
+
 def single_root_context_files(root: Path) -> list[tuple[Path, str]]:
     top_files = sorted((path for path in root.iterdir() if path.is_file()), key=lambda path: path.name.lower())
     files = [(path, "Top-level project README") for path in top_files if path.match("README*")]
@@ -191,7 +195,7 @@ def single_root_context_files(root: Path) -> list[tuple[Path, str]]:
                      if path.is_file() and path.suffix.lower() in {".yml", ".yaml"})
     for path in top_files:
         lowered = path.name.lower()
-        if lowered.startswith("docker-compose") and path.suffix.lower() in {".yml", ".yaml"}:
+        if _is_compose_manifest(path):
             files.append((path, "Deployment manifest"))
         elif lowered.startswith("dockerfile"):
             files.append((path, "Container build definition"))
@@ -274,61 +278,37 @@ def summarize_context_file(content: str) -> str:
     return summarize_markdown(content)
 
 
+def _summary_fields(fields) -> str:
+    return " | ".join(f"{label}: {value}" for label, value in fields if value is not None)
+
+
+def _line_matches(content: str, pattern: str):
+    return (match for line in content.splitlines() if (match := re.match(pattern, line)))
+
+
 def summarize_context_path(path: Path, content: str) -> str:
     if path.parent.name == "workflows" and path.parent.parent.name == ".github":
-        workflow_name = next(
-            (
-                match.group(1).strip()
-                for line in content.splitlines()
-                if (match := re.match(r"^name:\s*(.+?)\s*$", line))
-            ),
-            path.stem,
-        )
-        triggers = sorted(
-            {
-                match.group(1)
-                for line in content.splitlines()
-                if (match := re.match(r"^\s{2}(workflow_dispatch|push|pull_request|schedule):", line))
-            }
-        )
-        steps = [
-            match.group(1).strip()
-            for line in content.splitlines()
-            if (match := re.match(r"^\s*-\s+name:\s*(.+?)\s*$", line))
-        ]
-        secret_names = sorted(set(re.findall(r"secrets\.([A-Z][A-Z0-9_]*)", content)))
-        variable_names = sorted(set(re.findall(r"vars\.([A-Z][A-Z0-9_]*)", content)))
-        details = [f"Workflow: {workflow_name}"]
-        if triggers:
-            trigger_text = ", ".join(triggers)
-            if triggers == ["workflow_dispatch"]:
-                trigger_text += " (manual only)"
-            details.append(f"Triggers: {trigger_text}")
-        if steps:
-            details.append("Steps: " + ", ".join(steps))
-        if secret_names:
-            details.append("Secret names: " + ", ".join(secret_names))
-        if variable_names:
-            details.append("Variable names: " + ", ".join(variable_names))
-        return " | ".join(details)
+        name_matches = _line_matches(content, r"^name:\s*(.+?)\s*$")
+        workflow_name = next((match[1].strip() for match in name_matches), path.stem)
+        triggers = sorted({match[1] for match in _line_matches(content, r"^\s{2}(workflow_dispatch|push|pull_request|schedule):")})
+        steps = [match[1].strip() for match in _line_matches(content, r"^\s*-\s+name:\s*(.+?)\s*$")]
+        trigger_text = ", ".join(triggers)
+        if triggers == ["workflow_dispatch"]:
+            trigger_text += " (manual only)"
+        return _summary_fields((
+            ("Workflow", workflow_name),
+            ("Triggers", trigger_text or None),
+            ("Steps", ", ".join(steps) if steps else None),
+            ("Secret names", ", ".join(sorted(set(re.findall(r"secrets\.([A-Z][A-Z0-9_]*)", content)))) or None),
+            ("Variable names", ", ".join(sorted(set(re.findall(r"vars\.([A-Z][A-Z0-9_]*)", content)))) or None),
+        ))
 
-    lowered_name = path.name.lower()
-    if lowered_name.startswith("docker-compose") and path.suffix.lower() in {".yml", ".yaml"}:
+    if _is_compose_manifest(path):
         summary = summarize_context_file(content)
-        sensitive_keys = sorted(
-            {
-                match.group(1)
-                for line in content.splitlines()
-                if (
-                    match := re.match(
-                        r"^\s*(MYSQL_ROOT_PASSWORD|MYSQL_PASSWORD|DATABASE_PASSWORD|PASSWORD|SECRET|TOKEN):\s*(.+?)\s*$",
-                        line,
-                    )
-                )
-                and match.group(2)
-                and not match.group(2).lstrip().startswith(("${", "$"))
-            }
+        assignments = _line_matches(
+            content, r"^\s*(MYSQL_ROOT_PASSWORD|MYSQL_PASSWORD|DATABASE_PASSWORD|PASSWORD|SECRET|TOKEN):\s*(.+?)\s*$",
         )
+        sensitive_keys = sorted({match[1] for match in assignments if match[2] and not match[2].lstrip().startswith(("${", "$"))})
         if sensitive_keys:
             warning = "Warning: static sensitive-looking values detected for " + ", ".join(sensitive_keys)
             return f"{summary} | {warning}" if summary else warning
@@ -338,25 +318,16 @@ def summarize_context_path(path: Path, content: str) -> str:
         try:
             manifest = json.loads(content)
         except (json.JSONDecodeError, TypeError):
-            return summarize_context_file(content)
-        if not isinstance(manifest, dict):
-            return summarize_context_file(content)
-        details = []
-        package_name = str(manifest.get("name", "")).strip()
-        if package_name:
-            details.append(f"Package: {package_name}")
-        package_manager = str(manifest.get("packageManager", "")).strip()
-        if package_manager:
-            details.append(f"Package manager: {package_manager}")
-        scripts = manifest.get("scripts", {})
-        if isinstance(scripts, dict) and scripts:
-            details.append("Scripts: " + ", ".join(sorted(str(key) for key in scripts)))
-        engines = manifest.get("engines", {})
-        if isinstance(engines, dict) and engines:
-            details.append(
-                "Engines: "
-                + ", ".join(f"{key} {value}" for key, value in sorted(engines.items()))
-            )
-        if details:
-            return " | ".join(details)
+            manifest = None
+        if isinstance(manifest, dict):
+            scripts = manifest.get("scripts")
+            engines = manifest.get("engines")
+            summary = _summary_fields((
+                ("Package", str(manifest.get("name", "")).strip() or None),
+                ("Package manager", str(manifest.get("packageManager", "")).strip() or None),
+                ("Scripts", ", ".join(sorted(str(key) for key in scripts)) if isinstance(scripts, dict) and scripts else None),
+                ("Engines", ", ".join(f"{key} {value}" for key, value in sorted(engines.items())) if isinstance(engines, dict) and engines else None),
+            ))
+            if summary:
+                return summary
     return summarize_context_file(content)
