@@ -300,7 +300,7 @@ def _claim_batch(*, workspace, project_key, root, project_config, proposal_ids, 
                         reconcile_recovery_tasks(root, project_key, batch, command)
                 batch = {**batch, "status": "claimed"}
                 def reclaim(current):
-                    _require_continuation(current, expected_continuation_id)
+                    _require_continuation(current, batch.get("expected_continuation_id"))
                     return {**current, "project_task_batches": {
                         **current.get("project_task_batches", {}), run_id: batch}}
                 session_store._mutate(reclaim)

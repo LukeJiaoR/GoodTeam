@@ -134,6 +134,48 @@ def _continuation_pending_for_recovery(current, batch, report_digest):
         return None
 
 
+def _stopped_batch_proofs(workspace, project_key, root, batch, continuation):
+    from goodteam_os.project_iteration_execution import _BACKGROUND_THREADS, _identity
+    from goodteam_os.workers import WorkerJobStore
+
+    if (continuation.get("status") != "stopped" or not continuation.get("id")
+            or batch.get("expected_continuation_id") != continuation["id"]
+            or batch.get("expected_authority") != continuation.get("authority")
+            or batch.get("current_recovery_attempt") or batch.get("status") not in {"claimed", "running", "blocked"}):
+        return {}
+    run_id, dispatch_id = _identity(batch["proposal_ids"], batch["expected_revisions"])
+    if run_id != batch["run_id"] or dispatch_id != batch["dispatch_run_id"]:
+        return {}
+    # A local batch thread may still publish the ordinary aggregate. The
+    # stopped authorization prevents any replacement thread from launching.
+    owner = _BACKGROUND_THREADS.get((str(Path(workspace).resolve()), project_key, run_id))
+    if owner is not None and owner.is_alive():
+        return {}
+    tracks = batch["tracks"]
+    task_ids = batch["task_ids"]
+    if (not task_ids or len(tracks) != len(task_ids) or len(set(task_ids)) != len(task_ids)
+            or [track.get("project_task_id") for track in tracks] != task_ids):
+        return {}
+    jobs = [job for job in WorkerJobStore(Path(root)).list_jobs() if job.get("run_id") == dispatch_id]
+    if len(jobs) != len(tracks):
+        return {}
+    by_command = {job.get("idempotency_key"): job for job in jobs}
+    proofs = {}
+    for index, track in enumerate(tracks):
+        task_id = track["project_task_id"]
+        job = by_command.get(f"direct-job:{project_key}:{run_id}:{index}", {})
+        if (job.get("project_key") != project_key or job.get("project_task_id") != task_id
+                or job.get("track_id") != track.get("track_id") or job.get("role") != track.get("role")
+                or job.get("adapter") != "codex" or track.get("adapter") != "codex"
+                or job.get("status") != "aborted"):
+            return {}
+        status, proof = dispatch_job_terminal(root, {**job, "job_id": job["id"], "dispatch_run_id": dispatch_id})
+        if status["status"] != "aborted" or status.get("idempotency_key") != job["idempotency_key"]:
+            return {}
+        proofs[task_id] = proof
+    return proofs
+
+
 def project_batch_recovery_evidence(*, workspace, project_key, root, run_id):
     """Read-only eligibility and exact version, including live/unpublished runs."""
     store, batch = read_confirmed_project_batch(workspace, project_key, root, run_id)
@@ -144,16 +186,23 @@ def project_batch_recovery_evidence(*, workspace, project_key, root, run_id):
              "unknown_task_ids": [], "can_abandon": False, "can_resume_continuation": False,
              "continuation_id": "", "current_dispatch_run_id": dispatch_id, "attempt_id": attempt_id}
     proofs, raw, invalid_results = {}, None, []
+    current = store.read().get("project_continuation") or {}
     try:
         raw = read_bytes(dispatch_artifact_root(root, dispatch_id) / "report.json")
         if raw is None:
-            raise ValueError("The batch has no terminal report; its Workers may still be running.")
-        report = json.loads(raw)
-        if (report.get("run_id") != dispatch_id or report.get("project_root") != str(Path(root).resolve())
-                or len(report.get("jobs", [])) != len(batch["task_ids"])
-                or {job.get("project_task_id") for job in report["jobs"]} != set(batch["task_ids"])):
-            raise ValueError("The terminal report does not match the original tasks.")
-        for entry in report["jobs"]:
+            proofs = _stopped_batch_proofs(workspace, project_key, root, batch, current)
+            if not proofs:
+                raise ValueError("The batch has no terminal report; its Workers may still be running.")
+            entries = []
+            value["reason"] = "The original Workers were stopped. Review their records or explicitly abandon this batch."
+        else:
+            report = json.loads(raw)
+            entries = report["jobs"]
+            if (report.get("run_id") != dispatch_id or report.get("project_root") != str(Path(root).resolve())
+                    or len(entries) != len(batch["task_ids"])
+                    or {job.get("project_task_id") for job in entries} != set(batch["task_ids"])):
+                raise ValueError("The terminal report does not match the original tasks.")
+        for entry in entries:
             job = {"dispatch_run_id": dispatch_id, **entry}
             task_id = job["project_task_id"]
             try:
@@ -188,7 +237,6 @@ def project_batch_recovery_evidence(*, workspace, project_key, root, run_id):
     elif not value["reason"]:
         value["reason"] = ("Only the listed failed tasks will run again; successful results are retained."
                            if value["retryable_task_ids"] else "Retained results can be inspected or the undelivered batch explicitly abandoned.")
-    current = store.read().get("project_continuation") or {}
     if _continuation_pending_for_recovery(current, batch, "sha256:" + sha256(raw).hexdigest() if raw else None):
         value.update(can_resume_continuation=bool(value["retryable_task_ids"]), continuation_id=current["id"])
     value["version"] = _digest({"run_id": run_id, "dispatch_id": dispatch_id, "report": sha256(raw).hexdigest() if raw else None,
