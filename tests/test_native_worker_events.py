@@ -154,3 +154,73 @@ def test_original_batch_slot_outlives_the_spawning_controller(tmp_path, monkeypa
             owner.wait()
     assert owner.returncode == 0
     assert not batch_process_active(root, batch)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The detached batch lease uses POSIX flock.")
+def test_detached_batch_exit_and_review_replay_use_the_original_confirmation(tmp_path, monkeypatch):
+    from goodteam_os import project_batch_process as batches
+    from goodteam_os import project_iteration_execution as execution
+    from goodteam_os.assistant_queue import project_task_proposal
+    from goodteam_os.dispatch_workspace import dispatch_artifact_root
+    from goodteam_os.project_registry import ProjectRegistry
+    from goodteam_os.task_assistant_session import TaskAssistantSessionStore
+    from goodteam_os.tasks import LocalTaskStore
+    from test_dispatch_isolation import repository
+
+    monkeypatch.setenv("GOODTEAM_STATE_DIR", str(tmp_path / "state"))
+    root = repository(tmp_path / "source")
+    config = tmp_path / "projects" / "demo.local.yaml"
+    config.parent.mkdir()
+    config.write_text(f"key: DEMO\nrepos:\n  root: {root}\nworker_backend:\n  mode: codex\n")
+    ProjectRegistry().register_project(config, root=root, key="DEMO")
+    store = TaskAssistantSessionStore(tmp_path, "DEMO")
+    task = LocalTaskStore(root, "DEMO").create_task(
+        title="Report fixture", description="Read the fixture.", role="implementation",
+        write_domains=["README.md"], acceptance_criteria=["Return a report."],
+    )
+    proposal = project_task_proposal(task, proposal_id="fixture-native", text=task["description"],
+                                     source="manual", source_message_ids=[])
+    store._mutate(lambda session: {**session, "queued_task_proposals": [proposal]})
+    args = dict(workspace=tmp_path, project_key="DEMO", root=root, project_config=config,
+                proposal_ids=[proposal["id"]], expected_revisions={proposal["id"]: 1}, confirmed=True)
+    launches = []
+
+    real_popen = subprocess.Popen
+
+    def fail_launch(command, **options):
+        if command[:2] != [sys.executable, "-I"]:
+            return real_popen(command, **options)
+        launches.append(command)
+        assert options["cwd"].name != "source"
+        raise OSError("fixture early failure")
+
+    monkeypatch.setattr(batches.subprocess, "Popen", fail_launch)
+    monkeypatch.setattr(execution, "_dispatch_initial_batch", lambda **_: pytest.fail("A Worker must not be recreated."))
+    with batches.preserve_web_batches(tmp_path):
+        confirmed = execution.run_queued_iteration_batch(**args, background=True)
+        run_id = confirmed["run_id"]
+        saved = store.read()["project_task_batches"][run_id]
+        assert saved["status"] == "blocked" and saved["error"] == batches.BATCH_PROCESS_EXIT_ERROR
+        assert not execution.run_queued_iteration_batch(**args, background=True)["execution_started"]
+        assert not execution.run_queued_iteration_batch(**args)["execution_started"]
+        assert len(launches) == 1
+
+        # Simulate the original executor durably recording the review before
+        # a controller exits between settlement and Work publication.
+        report = dispatch_artifact_root(root, saved["dispatch_run_id"]) / "report.json"
+        report.write_text("{}")
+
+        def pending_review(session):
+            session["project_task_batches"][run_id].update(status="review", error="")
+            return session
+
+        store._mutate(pending_review)
+        replayed = []
+        monkeypatch.setattr(batches, "start_batch_process", lambda *_: replayed.append(run_id))
+        assert execution.run_queued_iteration_batch(**args, background=True)["run_id"] == run_id
+        assert replayed == [run_id]
+        store.append_event(execution._batch_result_event_id(saved) + ":worker-results", "conversation_replied",
+                           content="Worker results for review.",
+                           details={"run_id": run_id, "source_evidence": {"worker_results": [{"job_id": "worker-fixture"}]}})
+        assert execution.run_queued_iteration_batch(**args, background=True)["status"] == "review"
+        assert replayed == [run_id]

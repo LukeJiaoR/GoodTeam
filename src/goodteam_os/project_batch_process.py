@@ -12,7 +12,7 @@ try:
 except ImportError:
     fcntl = None
 
-from goodteam_os.dispatch_workspace import dispatch_artifact_root
+from goodteam_os.dispatch_workspace import dispatch_artifact_root, dispatch_workspace_lock
 from goodteam_os.skills.filesystem import directory, open_lock_file
 
 
@@ -78,18 +78,23 @@ def _record_launch_failure(workspace, project_key, root, run_id):
     from goodteam_os.project_iteration_recovery import read_confirmed_project_batch
 
     _, batch = read_confirmed_project_batch(workspace, project_key, root, run_id)
-    if batch.get("status") not in {"claimed", "running"} or batch.get("current_recovery_attempt"):
-        return
-    report = dispatch_artifact_root(root, batch["dispatch_run_id"]) / "report.json"
-    if not report.exists():
-        _settle_batch(workspace, project_key, root, batch,
-                      error=BATCH_PROCESS_EXIT_ERROR)
+    with dispatch_workspace_lock(root, batch["dispatch_run_id"]) as artifacts:
+        _, batch = read_confirmed_project_batch(workspace, project_key, root, run_id)
+        if batch.get("status") not in {"claimed", "running"} or batch.get("current_recovery_attempt"):
+            return
+        if not (artifacts / "report.json").exists():
+            _settle_batch(workspace, project_key, root, batch, error=BATCH_PROCESS_EXIT_ERROR)
 
 
 def start_batch_process(workspace, project_key, root, batch):
     dispatch_id = batch["dispatch_run_id"]
     run_id = batch["run_id"]
     package_parent = Path(__file__).resolve().parents[1]
+    environment = os.environ.copy()
+    for variable in ("GOODTEAM_STATE_DIR", "XDG_STATE_HOME", "GOODTEAM_HOME", "GOODTEAM_PROJECTS_REGISTRY",
+                     "GOODTEAM_MODEL_CONFIG", "GOODTEAM_CODEX_PATH", "CODEX_HOME"):
+        if path := environment.get(variable):
+            environment[variable] = str(Path(path).expanduser().resolve())
     entry = (
         "import sys; sys.path.insert(0, sys.argv.pop(1)); "
         "from goodteam_os.project_batch_process import _run; _run(*sys.argv[1:])"
@@ -101,7 +106,7 @@ def start_batch_process(workspace, project_key, root, batch):
             process = subprocess.Popen(
                 [sys.executable, "-I", "-c", entry, str(package_parent),
                  str(workspace), project_key, str(root), run_id, str(slot)],
-                cwd=package_parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                cwd=package_parent, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=(slot,),
             )
         except OSError:
