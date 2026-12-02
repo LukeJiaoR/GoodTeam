@@ -283,29 +283,17 @@ and decision_project_head, not only the report's original source_project_head.
 Do not grant Researcher authority unless allow_investigation is explicitly true.
 """
     if context.get("backlog_judgment_source") is not None:
-        if team_roles:
-            base += """
+        base += """
 This packet has NO verified delivery or terminal Worker-result source. Its
 backlog_judgment_source is an authorized task-ledger observation only; its
 receipt must never be described as completed execution or accepted delivery.
 Use these actual blocked/dependency facts to judge useful next steps. You may
 register a concrete Human question through human_question, or propose new work
-within this grant's existing task/role/path/budget permissions. Do not repeat unknown
-or running work, bypass dependencies, claim
-that a question was answered, or use a Human reply as new authority. No follow-up
-means this judgment proposes none, not that the unfinished project is complete.
-"""
-        else:
-            base += """
-This packet has NO verified delivery or terminal Worker-result source. Its
-backlog_judgment_source is an authorized task-ledger observation only; its
-receipt must never be described as completed execution or accepted delivery.
-Use these actual blocked/dependency facts to judge useful next steps. You may
-register a concrete Human question through human_question, or propose new work
-within this grant's existing task/role/path/budget permissions. Research still
-requires allow_investigation and an available Researcher; planning still requires
-allow_planning. Do not repeat unknown or running work, bypass dependencies, claim
-that a question was answered, or use a Human reply as new authority. No follow-up
+within this grant's existing task/role/path/budget permissions. """ + (
+            "Do not repeat unknown\nor running work, bypass dependencies, claim\n" if team_roles else
+            "Research still\nrequires allow_investigation and an available Researcher; planning still requires\n"
+            "allow_planning. Do not repeat unknown or running work, bypass dependencies, claim\n"
+        ) + """that a question was answered, or use a Human reply as new authority. No follow-up
 means this judgment proposes none, not that the unfinished project is complete.
 """
     if discovery.get("use_project_backlog") and context.get("batch_feedback"):
@@ -317,9 +305,7 @@ Use the prior failures and explain what makes this retry useful. Judge repeated
 failure by its evidence and progress. If the work is looping without progress,
 ask the owner about the unresolved decision. Successful results are retained.
 A retry proposal does not start a Worker or prove completion.
-"""
-    if discovery.get("use_project_backlog") and context.get("batch_feedback"):
-        base += """
+
 When a writing batch supplies a candidate, decide whether the work needs behavior
 verification by qa, independent code inspection by code_review, both, or has
 sufficient evidence already. Use the original acceptance criteria, risks and
