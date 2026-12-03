@@ -1,5 +1,5 @@
 """[INPUT]: 执行账本中的任务、运行记录和事件。
-[OUTPUT]: 提取来源、正整数 PR 编号、CI、评审、合并和最终状态。
+[OUTPUT]: 提取来源、正整数 PR 编号、CI、评审、合并和最终状态；CI 和合并共用最近记录查找。
 [POS]: 证据清单和记忆归档共用的回放规则。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -101,12 +101,13 @@ def ci_observations(events: list[LedgerEvent]) -> list[dict[str, Any]]:
     return observations
 
 
+def _latest_payload(events: list[LedgerEvent], transition: str) -> dict[str, Any]:
+    return next((event.payload for event in reversed(events) if event.payload.get("transition") == transition), {})
+
+
 def ci_summary(events: list[LedgerEvent]) -> dict[str, Any]:
-    for event in reversed(events):
-        if event.payload.get("transition") == "ci_observed":
-            summary = event.payload.get("summary")
-            return dict(summary) if isinstance(summary, dict) else {}
-    return {}
+    summary = _latest_payload(events, "ci_observed").get("summary")
+    return dict(summary) if isinstance(summary, dict) else {}
 
 
 def review_observations(events: list[LedgerEvent]) -> list[dict[str, Any]]:
@@ -145,15 +146,11 @@ def review_summary(events: list[LedgerEvent]) -> dict[str, Any]:
 
 
 def merge_summary(events: list[LedgerEvent]) -> dict[str, Any]:
-    for event in reversed(events):
-        if event.payload.get("transition") == "merge_completed":
-            return {
-                "merged": True,
-                "merged_at": event.payload.get("merged_at", ""),
-                "merge_commit_sha": event.payload.get("merge_commit_sha", ""),
-                "merged_by": event.payload.get("merged_by", ""),
-            }
-    return {"merged": False, "merged_at": "", "merge_commit_sha": "", "merged_by": ""}
+    payload = _latest_payload(events, "merge_completed")
+    return {
+        "merged": bool(payload),
+        **{key: payload.get(key, "") for key in ("merged_at", "merge_commit_sha", "merged_by")},
+    }
 
 
 def json_ready(value: Any) -> Any:
