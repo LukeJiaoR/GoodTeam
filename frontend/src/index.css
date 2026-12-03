@@ -5,32 +5,18 @@
   --color-duo-bg: #F7F7F7;
 
   --color-surface-base: var(--surface-base);
-  --color-surface-raised: var(--surface-raised);
-  --color-surface-sunken: var(--surface-sunken);
-  --color-surface-overlay: var(--surface-overlay);
   --color-border-subtle: var(--border-subtle);
-  --color-border-strong: var(--border-strong);
-  --color-text-primary: var(--text-primary);
-  --color-text-secondary: var(--text-secondary);
   --color-text-muted: var(--text-muted);
   --color-text-inverse: var(--text-inverse);
   --color-accent: var(--accent);
   --color-accent-text: var(--accent-text);
-  --color-accent-bg: var(--accent-bg);
-  --color-accent-ring: var(--accent-ring);
   
-  --color-status-success: var(--success);
   --color-status-success-bg: var(--success-bg);
-  --color-status-success-text: var(--success-text);
   --color-status-warning: var(--warning);
   --color-status-warning-bg: var(--warning-bg);
   --color-status-warning-text: var(--warning-text);
   --color-status-danger: var(--danger);
   --color-status-danger-bg: var(--danger-bg);
-  --color-status-danger-text: var(--danger-text);
-  --color-status-info: var(--info);
-  --color-status-info-bg: var(--info-bg);
-  --color-status-info-text: var(--info-text);
 
   --shadow-card: var(--shadow-card);
   --shadow-button: var(--shadow-button);
