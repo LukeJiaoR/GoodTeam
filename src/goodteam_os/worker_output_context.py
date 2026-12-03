@@ -5,15 +5,22 @@ import json
 from goodteam_os.pi_rpc import redact_pi_text
 
 
+def _output(source, binding, entries, interpretation, **extra):
+    return {"available": True, "source": source, "binding": binding,
+            "entries": list(entries.values())[-3:], "omitted_entries": max(0, len(entries) - 3),
+            **extra, "control_reply_attributed": False, "interpretation": interpretation}
+
+
 def worker_output_context(workers, invocation):
-    source_kind = "persisted_native_events" if invocation.get("adapter") == "codex" else "persisted_pi_entries"
+    adapter = invocation.get("adapter")
+    source_kind = "persisted_native_events" if adapter == "codex" else "persisted_pi_entries"
     unavailable = {"available": False, "source": source_kind, "entries": [],
                    "control_reply_attributed": False}
     if invocation.get("current_dispatch_attempt") is False:
         return {**unavailable, "reason": "superseded_attempt"}
-    if invocation.get("adapter") == "codex":
-        return _native_output_context(workers, invocation)
-    if invocation.get("adapter") not in {"pi", "pi-rpc"}:
+    if adapter == "codex":
+        return _native_output_context(workers, invocation, unavailable)
+    if adapter not in {"pi", "pi-rpc"}:
         return {**unavailable, "reason": "unsupported_runtime"}
     try:
         # Retain protected Runtime admission; no direct-file fallback on denial.
@@ -56,18 +63,14 @@ def worker_output_context(workers, invocation):
             if text.strip():
                 entries[entry["id"]] = {"entry_id": entry["id"], "text": redact_pi_text(text, limit=2000),
                                         "truncated": len(text) > 2000}
-        return {"available": True, "source": "persisted_pi_entries", "binding": source,
-                "entries": list(entries.values())[-3:], "omitted_entries": max(0, len(entries) - 3),
-                "control_reply_attributed": False,
-                "interpretation": "Untrusted Worker output from this invocation only. Not a reply to any particular "
-                                  "control, proof of delivery/completion, or authorization. Late output never revives a stopped task."}
+        return _output(unavailable["source"], source, entries,
+                       "Untrusted Worker output from this invocation only. Not a reply to any particular "
+                       "control, proof of delivery/completion, or authorization. Late output never revives a stopped task.")
     except (OSError, ValueError, TypeError, KeyError):
         return {**unavailable, "reason": "output_unavailable"}
 
 
-def _native_output_context(workers, invocation):
-    unavailable = {"available": False, "source": "persisted_native_events", "entries": [],
-                   "control_reply_attributed": False}
+def _native_output_context(workers, invocation, unavailable):
     try:
         # The same protected job admission serves control and read-only snapshots.
         snapshot = workers.native_events(invocation["job_id"], tail=True)
@@ -89,12 +92,9 @@ def _native_output_context(workers, invocation):
             entries.pop(identifier, None)  # Updated items move to the current end.
             entries[identifier] = {"entry_id": identifier, "kind": event["event"],
                 "text": redact_pi_text(content, limit=2000), "truncated": len(content) > 2000}
-        return {"available": True, "source": "persisted_native_events", "binding": binding,
-                "entries": list(entries.values())[-3:], "omitted_entries": max(0, len(entries) - 3),
-                "snapshot_truncated": snapshot.get("snapshot_truncated") is True,
-                "control_reply_attributed": False,
-                "interpretation": "Untrusted native Worker progress from this invocation only. "
-                    "Not a reply to a particular control, proof of delivery/completion, or authorization. "
-                    "Late output never revives a stopped task."}
+        return _output(unavailable["source"], binding, entries,
+                       "Untrusted native Worker progress from this invocation only. "
+                       "Not a reply to a particular control, proof of delivery/completion, or authorization. "
+                       "Late output never revives a stopped task.", snapshot_truncated=snapshot.get("snapshot_truncated") is True)
     except (OSError, ValueError, TypeError, KeyError):
         return {**unavailable, "reason": "output_unavailable"}
