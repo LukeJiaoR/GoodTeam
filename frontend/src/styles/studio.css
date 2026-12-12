@@ -197,8 +197,6 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .project-conversation-scope { width: 100%; max-width: 54rem; margin-inline: auto; background: transparent; border: 0; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-pane--manager .team-pane__header { min-height: 64px; padding: 14px 18px; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-pane--manager .team-pane__header h2 { font-size: 1rem; font-weight: 550; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-pane--manager .team-pane__eyebrow { display: none; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-avatar--manager { border-radius: 11px; color: var(--product-text-muted); background: var(--product-bg); }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event__bubble { position: relative; border: 0; background: transparent; border-radius: 0; padding: 0; box-shadow: none; max-width: min(100%, 65ch); flex: 1; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-dock { width: 100%; max-width: 54rem; margin-inline: auto; padding: 12px 20px 8px; border-top: 0; background: transparent; overflow: visible; }
 /* Reserve the composer; only the transcript consumes the remaining chat height. */
@@ -244,8 +242,7 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event--system { justify-content: flex-start; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-system-chip { display: flex; justify-content: flex-start; gap: .5rem; width: 100%; max-width: 100%; padding: .15rem 0; font-size: var(--chat-control); line-height: 1.6; text-align: start; background: transparent; border-radius: 0; box-shadow: none; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-system-chip time { font-size: var(--chat-meta); color: var(--work-text-muted); margin-inline-start: auto; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-pane--manager :is(.project-conversation-scope, .project-conversation-follow, .team-change-context, .project-composer-modes) { font-size: var(--chat-control); line-height: 1.5; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-pane--manager :is(.team-pane__eyebrow, .team-manager-heading .product-status-badge) { font-size: var(--chat-meta); }
+.product-shell--studio .work-workspace-shell[data-workspace] .team-pane--manager :is(.project-conversation-scope, .project-conversation-follow, .project-composer-modes) { font-size: var(--chat-control); line-height: 1.5; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-entry { margin: 0; padding: 0; background: transparent; border-radius: 0; box-shadow: none; gap: .5rem; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-composer-modes { border: 0; padding: 0; gap: .25rem; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-composer-modes button { min-height: 2.75rem; padding: .35rem .65rem; font-weight: 400; color: var(--work-text-muted); }
@@ -260,14 +257,12 @@
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row .product-button { min-height: 2.75rem; font-size: var(--chat-control); border-radius: 8px; }
 /* ChatGPT reference: quiet message canvas and a single composer surface. */
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event:not(.team-manager-event--system) { margin-block: .75rem; }
-.product-shell--studio .work-workspace-shell[data-workspace] .team-manager-event > .team-avatar { display: none; }
 .product-shell--studio .work-workspace-shell[data-workspace] .team-manager-system-chip__text { flex: 1; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-assistant-settings { border-color: transparent; background: transparent; }
 .product-shell--studio .work-workspace-shell[data-workspace] .project-conversation-scope { border-bottom: 0; color: var(--work-text-muted); font-size: var(--chat-meta); }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; min-width: 0; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row [data-send-icon="true"] { width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row .project-composer-modes { flex-wrap: wrap; gap: 0; }
-.product-shell--studio .work-workspace-shell[data-workspace] :is(.conversation-message-details, .team-change-context-help) > summary:focus-visible { outline: 2px solid var(--work-focus); outline-offset: 2px; }
 @media (max-width: 767px) {
   .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row { flex-wrap: wrap; }
   .product-shell--studio .work-workspace-shell[data-workspace] .conversation-submit-row .product-button { margin-inline-start: auto; }

@@ -4,8 +4,6 @@
  * [POS]: Work 展示项目建议，提供立即执行和稍后排队入口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { useState } from 'react';
-import TaskSearchConfiguration from './TaskSearchConfiguration';
 import TaskDelegationSummary from './TaskDelegationSummary';
 /** Project advice enters the existing queue; starting requires explicit confirmation. */
 function iterationPlanningRequest(snapshot, language = 'en') {
@@ -19,7 +17,6 @@ function iterationPlanningRequest(snapshot, language = 'en') {
 export default function ProjectIterationSuggestion({
   snapshot, choice, queuedTasks = [], onPlan, onQueue, onInspect, disabled, language = 'en',
 }) {
-  const [editingSearch, setEditingSearch] = useState({});
   if (snapshot?.schema_version !== 'project_iteration_backlog.v1') return null;
   const zh = String(language).startsWith('zh');
   const candidate = snapshot.next_candidate;
@@ -35,7 +32,7 @@ export default function ProjectIterationSuggestion({
   const queuedCount = selectedIds.filter(id => queued.has(id)).length;
   const fullyQueued = Boolean(current && selectedIds.length && queuedCount === selectedIds.length);
   const selectedQueue = selectedIds.map(id => (queuedTasks || []).find(item => item.project_task_id === id && item.status === 'queued'));
-  const canStartBatch = fullyQueued && selectedQueue.every(item => item && Object.hasOwn(item, 'web_search'));
+  const canStartBatch = fullyQueued && selectedQueue.every(item => item && item.web_search == null);
   const activeBatch = (queuedTasks || []).some(item => item.batch_run_id && item.status === 'running');
   const activeQueue = (queuedTasks || []).filter(item => item.batch_run_id && item.status === 'running');
   const batchProgress = (queuedTasks || []).filter(item => item.batch_run_id && ['running', 'review', 'blocked'].includes(item.status));
@@ -77,15 +74,25 @@ export default function ProjectIterationSuggestion({
         ? (zh ? '只读研究，不修改项目文件' : 'Read only; no project file changes')
         : (item.assignment?.write_domains || []).join(', ')}</p>
       <ul>{(item.assignment?.acceptance_criteria || []).map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
-      <TaskSearchConfiguration key={`${item.id}:${item.revision}`} item={item} disabled={disabled || activeBatch} onAction={onQueue} language={language} onEditingChange={value => setEditingSearch(previous => ({ ...previous, [`${item.id}:${item.revision}`]: value }))} />
+      {item.web_search != null ? (
+        <button type="button" disabled={disabled} onClick={() => onQueue?.({
+          action: 'configure_queued_search', proposal_id: item.id, expected_revision: item.revision,
+          confirmed: true, web_search: null,
+        })}>{zh ? '移除已停用的网页搜索' : 'Remove retired Web Search'}</button>
+      ) : (
+        <button type="button" disabled={disabled || activeBatch} onClick={() => onQueue?.({
+          action: 'start_queued_task_batch', proposal_ids: [item.id],
+          expected_revisions: { [item.id]: item.revision }, confirmed: true,
+        })}>{zh ? '确认并执行此任务（可能消耗模型额度）' : 'Confirm and run this task (uses model)'}</button>
+      )}
     </div>)}
     {!current && queuedGroups.filter(group => group.length > 1).map(group => <div key={group[0].source_event_id}>
-      <p>{zh ? '已排队的原批次（使用最新配置逐项确认）' : 'Original queued group (confirm latest configurations)'}</p>
+      <p>{zh ? '已排队的原批次' : 'Original queued group'}</p>
       <ul>{group.map(item => <li key={item.id}>{item.project_task_id}</li>)}</ul>
-      <button type="button" disabled={disabled || activeBatch || group.some(item => !Object.hasOwn(item, 'web_search') || editingSearch[`${item.id}:${item.revision}`])}
+      <button type="button" disabled={disabled || activeBatch || group.some(item => item.web_search != null)}
         onClick={() => onQueue?.({ action: 'start_queued_task_batch', proposal_ids: group.map(item => item.id),
           expected_revisions: Object.fromEntries(group.map(item => [item.id, item.revision])), confirmed: true })}>
-        {zh ? '确认最新范围、搜索配置与费用并执行原批次' : 'Confirm latest scope, search configuration and charges and run queued group'}
+        {zh ? '确认并执行原批次（可能消耗模型额度）' : 'Confirm and run queued group (uses model)'}
       </button>
     </div>)}
     {waiting ? (
@@ -141,7 +148,7 @@ export default function ProjectIterationSuggestion({
       <div>
         <small>{zh ? '任务确认后在隔离工作区运行，并回传验收证据。'
           : 'Queued tasks run in isolated workspaces after confirmation and return evidence for candidate acceptance.'}</small>
-        {canStartBatch && <button type="button" disabled={disabled || activeBatch || selectedQueue.some(item => editingSearch[`${item.id}:${item.revision}`])} onClick={() => onQueue?.({
+        {canStartBatch && <button type="button" disabled={disabled || activeBatch} onClick={() => onQueue?.({
           action: 'start_queued_task_batch',
           proposal_ids: selectedQueue.map(item => item.id),
           expected_revisions: Object.fromEntries(selectedQueue.map(item => [item.id, item.revision])),

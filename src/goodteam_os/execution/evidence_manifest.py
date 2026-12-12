@@ -1,4 +1,4 @@
-"""[INPUT]: 执行账本、角色记忆和共享证据规则。
+"""[INPUT]: 一次历史执行回放、项目根目录和共享证据规则。
 [OUTPUT]: build_evidence_manifest 生成执行证据清单。
 [POS]: 汇总执行回放、候选检查和记忆归档链接供只读查询。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from goodteam_os.execution.candidate_validation import candidate_evidence
@@ -14,7 +15,6 @@ from goodteam_os.execution.evidence_manifest_extractors import (
     ci_observations,
     ci_summary,
     final_status,
-    json_ready,
     merge_summary,
     pr_identity,
     pr_ref,
@@ -25,20 +25,16 @@ from goodteam_os.execution.evidence_manifest_extractors import (
 )
 from goodteam_os.execution.execution_replay_graph import execution_replay_graph_manifest
 from goodteam_os.execution.github_broker_status import github_broker_status_manifest
-from goodteam_os.execution.ledger import ExecutionLedger
 from goodteam_os.execution.memory_provenance import build_memory_provenance_projection
 from goodteam_os.execution.models import ExecutionRun, ExecutionRunStatus, LedgerEvent
+from goodteam_os.execution.review_workbench_contract import json_ready
 from goodteam_os.execution.runtime_policy import runtime_policy_manifest
 from goodteam_os.execution.task_input_evidence import task_input_evidence
 from goodteam_os.memory import RoleMemoryStore
 
 
-def build_evidence_manifest(
-    ledger: ExecutionLedger,
-    memory_store: RoleMemoryStore,
-    execution_id: str,
-) -> dict[str, Any]:
-    replay = ledger.replay(execution_id)
+def build_evidence_manifest(project_root: Path, replay: dict[str, Any]) -> dict[str, Any]:
+    execution_id = replay["execution_id"]
     task = replay["task"]
     run = replay["run"]
     ledger_events = replay["events"]
@@ -52,15 +48,15 @@ def build_evidence_manifest(
     status = final_status(run, pr_number, ci_state=ci_state, merged=merged)
     incomplete_reason = _incomplete_reason(run, pr_number, events, ci_state=ci_state, merged=merged)
     memory_provenance = build_memory_provenance_projection(
-        memory_store,
+        RoleMemoryStore(project_root),
         ledger_events,
         execution_id,
         final_status=status,
         incomplete_reason=incomplete_reason,
     )
-    input_evidence = task_input_evidence(ledger.project_root, execution_id,
+    input_evidence = task_input_evidence(project_root, execution_id,
                                         worker_job_id=str(run.worker_job_id) if run else "")
-    validation = candidate_evidence(ledger.project_root, execution_id)
+    validation = candidate_evidence(project_root, execution_id)
     checks = {item["index"]: item for item in validation.get("criteria", [])}
     for index, item in enumerate(input_evidence.get("acceptance_coverage", [])):
         item["check_status"] = checks.get(index, {}).get("check_status", "unknown")
@@ -83,7 +79,7 @@ def build_evidence_manifest(
         "task_contract": contract_manifest,
         "task_input": input_evidence,
         "candidate_validation": validation,
-        "correction_loop": correction_evidence(ledger.project_root, execution_id),
+        "correction_loop": correction_evidence(project_root, execution_id),
         "runtime_policy": runtime_policy_manifest(ledger_events),
         "github_broker_status": github_broker_status_manifest(run, ledger_events),
         "pr": _pr_manifest(pr_repo, pr_number, run, events),

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import process from 'node:process';
-import { test, expect, importProject } from './fixtures.js';
+import { test, expect, expectNoWorkerJobs, importProject } from './fixtures.js';
 import { clickMutation, getJson, sendTask, workState } from './business-loop-helpers.js';
 
 function git(root, ...args) {
@@ -51,7 +51,7 @@ test('business loop: confirm two project tasks and inspect their isolated Worker
   const first = await prepareTask(page, fixture.key, 'Implement a searchable project list.');
 
   const unconfirmed = await workState(page, fixture.key);
-  expect(unconfirmed.worker_jobs).toEqual([]);
+  expectNoWorkerJobs(fixture.root);
   expect(Object.keys(unconfirmed.task_assistant_session.project_task_batches || {})).toEqual([]);
   const original = await confirmDraft(page, fixture.key, first);
 

@@ -61,7 +61,7 @@ export default function useProjectConversation({ projectKey, refresh }) {
   };
 
   return {
-    busy, error, delivery, deliver,
+    busy, error, delivery,
     send: (text, attachments = []) => deliver('message', text, (messageId) => runApi.sendTaskAssistantMessage(projectKey, {
       message_id: messageId, text, background: true,
       ...(attachments.length ? { attachments: attachments.map(item => item.id) } : {}),

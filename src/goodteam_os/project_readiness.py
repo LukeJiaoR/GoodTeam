@@ -110,10 +110,6 @@ def _is_project_signal(entry: Path) -> bool:
     )
 
 
-def classify_project_mode(root: Path) -> str:
-    return str(assess_project_mode(root)["mode"])
-
-
 class ProjectReadinessStore:
     def __init__(self, workspace: Path, *, workspace_fd: int | None = None):
         self.workspace = workspace

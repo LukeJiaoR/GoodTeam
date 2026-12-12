@@ -29,7 +29,6 @@ from .task_locks import TaskSkillIdentity
 
 ADAPTER = "goodteam.codex-trusted-review.v1"
 POLICY_SCHEMA = "goodteam.codex-trusted-review-policy.v1"
-START_SCHEMA = "goodteam.trusted-native-review-start.v1"
 
 
 def runtime_boundaries(reference):

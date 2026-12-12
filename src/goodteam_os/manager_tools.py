@@ -95,17 +95,16 @@ class ManagerTools:
         self.adapter = adapter
         self.skills = None
         self.skill_storage_unavailable = False
-        self.personal_skill = None
 
     def instructions(self, *, text, context):
         from goodteam_os.projects import load_project_target
-        from goodteam_os.team_control_plane import TeamControlPlaneStore
+        from goodteam_os.team_control_plane import TeamControlPlaneStore, attached_team_state
         from goodteam_os.manager_skill_context import ManagerSkillContext
         from goodteam_os.skills.models import SkillError
 
         target = load_project_target(self.runtime.config)
-        TeamControlPlaneStore(self.runtime.workspace, self.runtime.key).load_or_migrate(
-            legacy_target=target, config_path=self.runtime.config)
+        if attached_team_state(target) is None:
+            TeamControlPlaneStore(self.runtime.workspace, self.runtime.key).load_or_migrate(legacy_target=target)
         try:
             self.skills = ManagerSkillContext(self.runtime.workspace, self.runtime.key, self.runtime.root,
                 self.logical_id, {"text": text, "context": context, "background": self.background})
@@ -150,8 +149,6 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
 """
         if self.background:
             prompt += "\nThis is an existing bounded background judgment. Follow its requested output schema. Tools are read-only for this judgment.\n"
-        if self.personal_skill is not None and not self.skill_storage_unavailable:
-            prompt += "\n" + self.personal_skill["method"]["text"] + "\n"
         from goodteam_os.manager_execution import _manager_settings
         extra = _manager_settings(target).get("additional_prompt", "")
         method_context = (self.skills.instructions if self.skills is not None else
@@ -171,9 +168,6 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
         ]
         if self.skill_storage_unavailable:
             return values
-        if self.personal_skill is not None and not self.background:
-            from goodteam_os.personal_skill_host import learning_spec
-            values.append(learning_spec())
         values.append(_spec("goodteam_skill_resource", "Read a resource from this invocation's pinned Manager Skill package.",
                             {"skill_id": _STRING, "path": _STRING}, ("skill_id", "path")))
         if not self.background:
@@ -335,10 +329,6 @@ Use the project terminal, when available, for local diagnostics. Delegate implem
         if self.skills is not None:
             self.skills.preflight()
         session = self._current(logical_ids)
-        if name == "goodteam_personal_skill":
-            from goodteam_os.personal_skill_host import record
-            return record(self.runtime, session, logical_ids[-1], arguments, self.personal_skill["profile"]["generation"],
-                          method_digest=self.personal_skill["method"]["sha256"])
         if name == "goodteam_terminal":
             ready = self._readiness()
             return run_terminal(self.runtime.root, arguments, writable=False,

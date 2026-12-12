@@ -62,26 +62,6 @@ for line in sys.stdin:
         threads[thread].append(turn)
         send({"id":request["id"],"result":{"turn":turns[turn]}})
         send({"method":"turn/started","params":{"threadId":thread,"turn":turns[turn]}})
-        if text in ("Pause the marketplace until delivery works.", "Now reuse is the bottleneck.",
-                    "I meant protecting existing users takes priority."):
-            profile = json.loads(next(item["text"].split("\n", 1)[1] for item in params["input"]
-                                      if item["text"].startswith("Personal Skill (")))
-            if not profile["entries"]:
-                args = {"action":"notice","quote":text,"understanding":"Prefer deepening delivery.",
-                        "situation":"Choosing a strategic investment","prediction":"Will defer reuse even after delivery works."}
-            elif text == "Now reuse is the bottleneck.":
-                entry = profile["entries"][0]
-                args = {"action":"compare","entry_id":entry["id"],"trial_id":entry["open_trial"]["id"],
-                        "quote":text,"reading":"challenges","reason":"The bottleneck changed.",
-                        "refinement":"Invest in the current constraint."}
-            else:
-                entry = profile["entries"][0]
-                assert entry["open_trial"] is None
-                args = {"action":"clarify","entry_id":entry["id"],"quote":text}
-            send({"id":"personal-"+turn,"method":"item/tool/call","params":{
-                "threadId":thread,"turnId":turn,"callId":"personal-"+turn,"tool":"goodteam_personal_skill","arguments":args}})
-            reply = json.loads(sys.stdin.readline())
-            assert reply["result"]["success"], reply
         if text.startswith("read-memory-"):
             text = text.removeprefix("read-memory-")
             send({"id": "memory-" + turn, "method": "item/tool/call", "params": {
@@ -148,49 +128,6 @@ def wait_running(runtime, logical_id):
     pytest.fail("Native turn never became running")
 
 
-def test_personal_skill_trials_revise_a_later_decision_and_pause_at_the_next_turn(runtime):
-    from goodteam_os.personal_skill_host import settings
-
-    native, log = runtime
-    def say(key, message):
-        native.store.append_message(key, "user", message)
-        native.run(logical_id=key, text=message, context="")
-        return native.store.read()["manager_app_server"]["requests"][key]
-
-    assert settings(native.workspace)["profile"]["enabled"] is False
-    off = say("ordinary", "Which iteration looks useful?")
-    assert "personal_skill_ref" not in off
-    settings(native.workspace, {"action": "toggle", "enabled": True, "expected_revision": 0})
-    first = say("first", "Pause the marketplace until delivery works.")
-    profile = settings(native.workspace)["profile"]
-    assert len(profile["entries"]) == 1 and profile["entries"][0]["trials"][0]["feedback"] is None
-    assert settings(native.workspace, current_only=True)["entries"] == []
-    followup = say("second", "Now reuse is the bottleneck.")
-    profile = settings(native.workspace)["profile"]
-    insight = profile["entries"][0]
-    assert first["personal_skill_ref"] != followup["personal_skill_ref"]
-    assert insight["trials"][0]["feedback"]["quote"] == "Now reuse is the bottleneck."
-    assert insight["understanding"] == "Invest in the current constraint." and not insight["user_edited"]
-    assert settings(native.workspace, current_only=True)["entries"][0]["understanding"] == insight["understanding"]
-    correction = "I meant protecting existing users takes priority."
-    say("third", correction)
-    next_turn = say("fourth", "What investment fits this project?")
-    calls = [json.loads(line) for line in log.read_text().splitlines()]
-    inputs = [call["params"]["input"] for call in calls if call.get("method") == "turn/start"][-1]
-    context = json.loads(next(item["text"].split("\n", 1)[1] for item in inputs if item["text"].startswith("Personal Skill (")))
-    assert context["entries"][0]["understanding"] == correction
-    profile = settings(native.workspace)["profile"]
-    assert len(profile["entries"][0]["trials"]) == 1 and settings(native.workspace, current_only=True)["entries"][0]["understanding"] == correction
-    settings(native.workspace, {"action": "toggle", "enabled": False, "expected_revision": profile["revision"]})
-    paused = say("paused", "What should the team do now?")
-    assert paused["thread_id"] != next_turn["thread_id"] and "personal_skill_ref" not in paused
-    calls = [json.loads(line) for line in log.read_text().splitlines()]
-    final_thread = [c["params"] for c in calls if c.get("method") == "thread/start"][-1]
-    assert "goodteam_personal_skill" not in {tool["name"] for tool in final_thread["dynamicTools"]}
-    final_input = [c["params"]["input"] for c in calls if c.get("method") == "turn/start"][-1]
-    assert all("Personal Skill (" not in item["text"] for item in final_input)
-
-
 def test_chat_survives_blocked_skill_storage(runtime, monkeypatch):
     native, log = runtime
     monkeypatch.setenv("GOODTEAM_STATE_DIR", str(native.workspace / "operator-state"))
@@ -212,6 +149,9 @@ def test_repository_context_belongs_to_the_native_conversation(runtime, tmp_path
     native, log = runtime
     monkeypatch.setenv("GOODTEAM_STATE_DIR", str(native.workspace / "operator-state"))
     monkeypatch.setenv("GOODTEAM_TASK_INPUT_STATE_DIR", str(tmp_path_factory.mktemp("protected")))
+    legacy_context = native.root / ".goodteam" / "context" / "understanding.md"
+    legacy_context.parent.mkdir(parents=True)
+    legacy_context.write_text("OBSOLETE_CONTEXT_SNAPSHOT")
     first = native.run(logical_id="first", text="Discuss the first version.", context="")
     (native.root / ".env").write_text("hidden")
     native.run(logical_id="second", text="What should we prioritize?", context="")
@@ -237,6 +177,8 @@ def test_repository_context_belongs_to_the_native_conversation(runtime, tmp_path
     assert initial["status"] == "observed" and initial["empty"] and initial["root_entries"] == []
     assert initial["truncated"] is False and initial["git_metadata_present"] is False
     assert repository(observations[1]) == refreshed["repository"]
+    assert "OBSOLETE_CONTEXT_SNAPSHOT" not in json.dumps(records)
+    assert legacy_context.read_text() == "OBSOLETE_CONTEXT_SNAPSHOT"
     starts = [row["params"] for row in records if row.get("method") == "turn/start"]
     assert [p["input"] for p in starts[:3]] == [[{"type": "text", "text": text}] for text in (
         "Discuss the first version.", "What should we prioritize?", "Continue planning.")]
@@ -334,7 +276,7 @@ def test_restarted_public_request_requires_exact_terminal_outcome_and_no_mutatio
         ({**original, "attempt_id": "different-attempt"}, None, False, "interrupted"),
         ({**original, "turn_id": "unknown-native-turn"}, None, False, "interrupted"),
         (original, "shared_receipt", False, "interrupted"),
-        (original, "personal_skill", False, "interrupted"),
+        (original, "legacy_personal_skill", False, "interrupted"),
         (original, "unrelated_receipt", False, "failed"),
         (original, None, True, "stopped"),
     )
@@ -344,7 +286,7 @@ def test_restarted_public_request_requires_exact_terminal_outcome_and_no_mutatio
             manager["requests"][logical_id] = record
             manager["requests"]["first-input"] = {**original, "attempt_id": "first-input-attempt"}
             first_input = manager["requests"]["first-input"]
-            if effect == "personal_skill":
+            if effect == "legacy_personal_skill":
                 first_input["personal_skill_ref"] = "captured"
             if effect == "unrelated_receipt":
                 first_input["turn_id"] = "another-turn"
@@ -400,20 +342,15 @@ def test_slow_background_memory_pickup_does_not_block_user_message(runtime, monk
 
     native, _ = runtime
     entered, release = threading.Event(), threading.Event()
-    real_store = memory_module.runtime_role_memory_store
+    capture = memory_module.RoleMemoryStore.build_pickup_packet
 
-    def slow_store(*args, **kwargs):
-        store = real_store(*args, **kwargs)
-        capture = store.build_pickup_packet
-        def build(*args, **kwargs):
-            if kwargs.get("query") == "hold-background":
-                entered.set()
-                assert release.wait(3)
-            return capture(*args, **kwargs)
-        store.build_pickup_packet = build
-        return store
+    def slow_capture(role_store, *args, **kwargs):
+        if kwargs.get("query") == "hold-background":
+            entered.set()
+            assert release.wait(3)
+        return capture(role_store, *args, **kwargs)
 
-    monkeypatch.setattr(memory_module, "runtime_role_memory_store", slow_store)
+    monkeypatch.setattr(memory_module.RoleMemoryStore, "build_pickup_packet", slow_capture)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         background = pool.submit(native.run, logical_id="slow-memory", text="hold-background", context="evidence",
                                  background=True, phase="project_running_observation")
@@ -434,19 +371,14 @@ def test_stop_during_memory_pickup_prevents_native_start(runtime, monkeypatch):
 
     native, log = runtime
     entered, release = threading.Event(), threading.Event()
-    real_store = memory_module.runtime_role_memory_store
+    capture = memory_module.RoleMemoryStore.build_pickup_packet
 
-    def slow_store(*args, **kwargs):
-        store = real_store(*args, **kwargs)
-        capture = store.build_pickup_packet
-        def build(*args, **kwargs):
-            entered.set()
-            assert release.wait(3)
-            return capture(*args, **kwargs)
-        store.build_pickup_packet = build
-        return store
+    def slow_capture(role_store, *args, **kwargs):
+        entered.set()
+        assert release.wait(3)
+        return capture(role_store, *args, **kwargs)
 
-    monkeypatch.setattr(memory_module, "runtime_role_memory_store", slow_store)
+    monkeypatch.setattr(memory_module.RoleMemoryStore, "build_pickup_packet", slow_capture)
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(native.run, logical_id="stop-before-start", text="finish-now", context="original")
         try:
@@ -464,20 +396,15 @@ def test_duplicate_request_captures_memory_once(runtime, monkeypatch):
 
     native, log = runtime
     entered, release = threading.Event(), threading.Event()
-    real_store, captures = memory_module.runtime_role_memory_store, []
+    capture, captures = memory_module.RoleMemoryStore.build_pickup_packet, []
 
-    def slow_store(*args, **kwargs):
-        store = real_store(*args, **kwargs)
-        capture = store.build_pickup_packet
-        def build(*args, **kwargs):
-            captures.append(1)
-            entered.set()
-            assert release.wait(3)
-            return capture(*args, **kwargs)
-        store.build_pickup_packet = build
-        return store
+    def slow_capture(role_store, *args, **kwargs):
+        captures.append(1)
+        entered.set()
+        assert release.wait(3)
+        return capture(role_store, *args, **kwargs)
 
-    monkeypatch.setattr(memory_module, "runtime_role_memory_store", slow_store)
+    monkeypatch.setattr(memory_module.RoleMemoryStore, "build_pickup_packet", slow_capture)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(native.run, logical_id="duplicate", text="hold-original", context="original")
         try:

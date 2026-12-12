@@ -1,5 +1,7 @@
 # Authorized Web Search for read-only Researcher / Planner
 
+> Historical implementation record for retired Pi hosted Web Search. Read-only Researcher and Planner tasks continue through the original Role and batch.
+
 The existing #701 task search policy can now accompany newly captured
 readonly_pi_methods.v1 Researcher/Planner jobs. Explicit policy is still required:
 pinned Provider reference/revision, model, request count and timeout. Missing

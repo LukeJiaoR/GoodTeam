@@ -18,10 +18,9 @@ A read of an absent role returns a pure empty view at the absence observation;
 it does not create a role directory or lock. Concurrent first initialization
 may occur after that observation, but the reader never proceeds to unlocked
 file reads. Reads of existing roles acquire the stable lock, creating only the
-lock leaf when upgrading an existing legacy role. `read_memory_index` repairs
-existing roles; on an absent role it now returns an empty index without the old
-initialization side effect. Explicit ensure/append/refresh/rebuild operations
-remain the initialization paths.
+lock leaf when upgrading an existing legacy role. Appends and retries repair
+the derived index as part of publication. Browse and pickup read the validated
+WAL under the same lock.
 Forked children discard inherited Python ownership and lock descriptors.
 
 1. Under the role lock, read one validated WAL snapshot and check every available
@@ -46,16 +45,11 @@ honoring file and directory fsync and atomic rename.
 
 All event readers, including browse, lookup, execution provenance and retrieval,
 use the validated snapshot entrypoint. Prompt capture reads WAL and legacy
-sources under the role lock. Model/embedding work runs outside the lock; before
-returning context or ranked results the current revision is checked again. A
+sources under the role lock. Lexical ranking runs outside the lock.
+Browse and pickup check the current revision again before returning results. A
 concurrent change returns an explicit unavailable/retry outcome rather than
 emitting stale results. Frozen packets still only retain original active IDs;
 validation does not add later facts or rewrite historical capture files.
-
-The optional embedding cache is derived data. It is merged and atomically
-published under the role lock after model computation; it does not authorize
-memory events. No embedding model is installed or invoked implicitly by this
-storage change.
 
 ## Checkpoints and migration
 
@@ -129,8 +123,7 @@ non-regular files and unsafe hard links through the existing anchored filesystem
 primitives. This is not a promise of protection against a privileged process
 replacing lock files or filesystem components.
 
-The WAL and embedding cache are limited to 32 MiB each; each markdown/index file
-is limited to 8 MiB. A limit produces a safe error, not truncation. Since WAL
+The WAL is limited to 32 MiB. Each markdown or index file is limited to 8 MiB. A limit produces a safe error, not truncation. Since WAL
 commit precedes projection publication, a projection-size error may require
 repair after an already committed event. Existing oversized files are retained
 but unavailable to this backend. Prompt budgets remain independent and bounded.

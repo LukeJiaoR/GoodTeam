@@ -898,16 +898,8 @@
 .product-shell .knowledge-memory section li > button { display: grid; gap: 0.3rem; width: 100%; padding: 0.8rem; color: var(--product-text); background: transparent; border: 0; text-align: left; cursor: pointer; }
 .product-shell .knowledge-memory section li > button.is-active { background: var(--product-surface-muted); }
 .product-shell .knowledge-memory section li code { overflow: hidden; color: var(--product-text-muted); font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
-.product-shell .knowledge-memory-inspector,
-.product-shell .knowledge-cross-memory { margin-top: 1.5rem; padding: 1rem; background: var(--product-surface); border: 1px solid var(--product-border); border-radius: var(--product-radius); }
+.product-shell .knowledge-memory-inspector { margin-top: 1.5rem; padding: 1rem; background: var(--product-surface); border: 1px solid var(--product-border); border-radius: var(--product-radius); }
 .product-shell .knowledge-memory-inspector pre { max-height: 28rem; overflow: auto; font-size: 0.76rem; }
-.product-shell .knowledge-cross-memory { display: grid; gap: 0.85rem; }
-.product-shell .knowledge-cross-memory h2,
-.product-shell .knowledge-cross-memory p { margin: 0; }
-.product-shell .knowledge-cross-memory fieldset { display: flex; flex-wrap: wrap; gap: 0.65rem 1rem; padding: 0.8rem; border: 1px solid var(--product-border); }
-.product-shell .knowledge-cross-memory fieldset label { display: flex; grid-template-columns: auto 1fr; gap: 0.4rem; align-items: center; }
-.product-shell .knowledge-cross-memory ol { border-top: 1px solid var(--product-border); }
-.product-shell .knowledge-cross-memory li { padding: 0.8rem 0; }
 
 @media (max-width: 767px) {
   .product-shell .product-page { width: min(100% - 2rem, 42rem); padding: 2rem 0 3rem; }
@@ -921,9 +913,6 @@
 /* ---- Review decision result (track B) ---- */
 
 /* ---- Dirty-state dialog (track A) ---- */
-
-/* ---- D/E/F track styles ---- */
-.product-shell .knowledge-scope-hint { margin: 0.4rem 0 0; color: var(--product-warning); font-size: 0.8rem; }
 
 /* ---- Decision Snippets & Keyboard Hints ---- */
 
@@ -1374,8 +1363,7 @@
 .knowledge-memory-search input { width: 100%; min-width: 0; background: transparent; border: 0; outline: 0; }
 .product-shell--work .knowledge-memory-workspace > ol { overflow: hidden; border: 1px solid var(--product-border); border-radius: 7px; }
 .product-shell--work .knowledge-memory-workspace > ol li:last-child { border-bottom: 0; }
-.product-shell--work .knowledge-memory-inspector,
-.product-shell--work .knowledge-cross-memory { border-radius: 7px; }
+.product-shell--work .knowledge-memory-inspector { border-radius: 7px; }
 
 @media (max-width: 820px) {
 

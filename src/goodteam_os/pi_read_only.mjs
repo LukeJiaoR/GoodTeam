@@ -5,10 +5,9 @@ export default function (pi) {
   const required = ['read', 'grep', 'find', 'ls', 'goodteam_skill_resource'];
   const canReadUrl = raw?.version === 'pi-read-only-tools.v2';
   if (canReadUrl) required.push('goodteam_read_url');
-  const permitted = new Set([...required, 'goodteam_web_search']);
   if (!raw || (!canReadUrl && raw.version !== 'pi-read-only-tools.v1') || typeof raw.nonce !== 'string' ||
-      !Array.isArray(raw.tools) || required.some(name => !raw.tools.includes(name)) || raw.tools.some(name => !permitted.has(name)) ||
-      new Set(raw.tools).size !== raw.tools.length) throw new Error('Missing explicit host tool policy');
+      !Array.isArray(raw.tools) || raw.tools.length !== required.length ||
+      required.some(name => !raw.tools.includes(name))) throw new Error('Missing explicit host tool policy');
   const allowed = [...raw.tools].sort();
   let witnessed = false;
   if (canReadUrl) {

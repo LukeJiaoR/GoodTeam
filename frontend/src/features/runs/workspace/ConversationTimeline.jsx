@@ -1,39 +1,25 @@
 /**
  * [INPUT]: 接收对话记录、系统事件和来源证据。
- * [OUTPUT]: 提供消息行、可回答的选择题和工作台头像。
+ * [OUTPUT]: 提供消息行、可回答的选择题、历史扫描覆盖和系统事件凭据。
  * [POS]: 区分助手回复、用户消息和系统事件。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {
-  AlertCircle,
   AlertTriangle,
   Bot,
   ChevronDown,
-  FileCheck2,
   GitPullRequest,
   Layers,
-  RotateCcw,
-  ShieldCheck,
-  Terminal,
 } from 'lucide-react';
 import { timelineReadingId } from './conversationReading';
 import MarkdownView from '../../../components/ui/MarkdownView';
-import ProjectUnderstandingReply from './ProjectUnderstandingReply';
 import { timelineCopy } from './timelineCopy';
 import { deliveryLabel } from './conversationFeedback';
 import { focusWorkContext } from './currentWorkContext';
 import { AttachmentList } from './ConversationAttachments';
 import ConversationChoiceForm from './ConversationChoiceForm';
 
-function TeamAvatar({ label, manager = false }) {
-  const initial = String(label || '').trim().slice(0, 1).toUpperCase() || 'G';
-  return (
-    <span aria-hidden="true" className={`team-avatar${manager ? ' team-avatar--manager' : ''}`}>
-      {manager ? <Bot size={18} strokeWidth={1.9} /> : initial}
-    </span>
-  );
-}
-
+// Persisted conversations can still contain historical Worker and PR events.
 const SYSTEM_TIMELINE_EVENTS = new Set([
   'deliverable_ready',
   'verification_updated',
@@ -58,32 +44,20 @@ function getSystemEventMeta(event, kind) {
     case 'project_continuation_batch_started':
     case 'project_continuation_environment_changed':
     case 'project_continuation_environment_unavailable':
-      return { Icon: Layers, tone: 'info', category: 'continuation' };
-    case 'work_dispatched':
-    case 'work_progressed':
-    case 'mission_organized':
-      return { Icon: Terminal, tone: 'info', category: 'dispatch' };
-    case 'verification_updated':
-      return { Icon: ShieldCheck, tone: 'success', category: 'verification' };
-    case 'review_updated':
-      return { Icon: FileCheck2, tone: 'purple', category: 'review' };
+      return { Icon: Layers, tone: 'info' };
     case 'deliverable_ready':
     case 'implementation_completed':
-      return { Icon: GitPullRequest, tone: 'success', category: 'deliverable' };
-    case 'work_retried':
-    case 'work_retry_converged':
-    case 'work_retry_in_progress':
-      return { Icon: RotateCcw, tone: 'accent', category: 'retry' };
+      return { Icon: GitPullRequest, tone: 'success' };
     case 'work_blocked':
     case 'work_retry_blocked':
     case 'work_retry_ambiguous':
     case 'attention_required':
     case 'team_decision_failed':
-      return { Icon: AlertTriangle, tone: 'warning', category: 'blocked' };
+      return { Icon: AlertTriangle, tone: 'warning' };
     default:
-      if (kind === 'outcome') return { Icon: GitPullRequest, tone: 'success', category: 'deliverable' };
-      if (kind === 'attention') return { Icon: AlertCircle, tone: 'warning', category: 'blocked' };
-      return { Icon: Layers, tone: 'neutral', category: 'progress' };
+      if (kind === 'outcome') return { Icon: GitPullRequest, tone: 'success' };
+      if (kind === 'attention') return { Icon: AlertTriangle, tone: 'warning' };
+      return { Icon: Layers, tone: 'neutral' };
   }
 }
 
@@ -118,7 +92,7 @@ function SystemTimelineItem({ item, copy, metadata }) {
   const { entries, extraContent, hasDetails } = extractSystemDetails(item, copy);
 
   const chipContent = (
-    <div className="team-manager-system-chip" data-tone={meta.tone} data-category={meta.category}>
+    <div className="team-manager-system-chip" data-tone={meta.tone}>
       <span className="team-manager-system-chip__icon" aria-hidden="true">
         <Icon size={12} strokeWidth={2.2} />
       </span>
@@ -172,7 +146,7 @@ function SystemTimelineItem({ item, copy, metadata }) {
   );
 }
 
-function TimelineItem({ item, language, t, continuationNoticeId, onReplyChoices, replyBusy, managerName }) {
+export function TimelineItem({ item, language, t, continuationNoticeId, onReplyChoices, replyBusy, managerName }) {
   const itemTimestamp = item.timestamp || item.created_at || '';
   const timestamp = Date.parse(itemTimestamp);
   const formatted = Number.isFinite(timestamp)
@@ -184,14 +158,15 @@ function TimelineItem({ item, language, t, continuationNoticeId, onReplyChoices,
   const actorLabel = item.actor === 'user' ? t('work.manager.you') : (managerName || t('work.manager.name'));
   const copy = timelineCopy(item, t);
   const isContinuationHandoff = item.event === 'project_continuation_handoff' && item.details?.phase;
-  const isUnderstanding = ['project_understanding_ready', 'project_understanding_incomplete'].includes(item.event);
+  const isHistoricalInventory = ['project_understanding_ready', 'project_understanding_incomplete'].includes(item.event);
+  const inventory = item.details?.inventory_scan;
   const isSystem = item.actor === 'system' || (item.actor !== 'user' && SYSTEM_TIMELINE_EVENTS.has(item.event));
   const metadata = formatted ? (
     <div className="conversation-message-metadata">
       <time className="conversation-message-time" dateTime={itemTimestamp} title={`${actorLabel} · ${formatted}`}>{timeOnly || formatted}</time>
     </div>
   ) : null;
-  const hasDoubleContent = Boolean(item.content && copy && !isContinuationHandoff && !isUnderstanding && copy !== item.content);
+  const hasDoubleContent = Boolean(item.content && copy && !isContinuationHandoff && copy !== item.content);
 
   if (isSystem) {
     return (
@@ -219,11 +194,14 @@ function TimelineItem({ item, language, t, continuationNoticeId, onReplyChoices,
         ) : (
           <MarkdownView content={copy} interactive language={language} renderChoices={renderChoices} />
         )}
-        {isUnderstanding ? <ProjectUnderstandingReply content={item.content} scan={item.details?.inventory_scan}
-          incomplete={item.event === 'project_understanding_incomplete'} t={t} /> : null}
         {hasDoubleContent ? (
           <MarkdownView content={item.content} interactive language={language} renderChoices={renderChoices} />
         ) : null}
+        {isHistoricalInventory ? <p>{t('assistant.understanding.scope')}</p> : null}
+        {isHistoricalInventory && typeof inventory?.complete === 'boolean' ? <p>{t(
+          `assistant.understanding.coverage.${inventory.complete ? 'complete' : 'incomplete'}`,
+          { files: inventory.files_seen ?? 0, directories: inventory.directories_seen ?? 0, omitted: inventory.snapshot_omitted_files ?? 0 },
+        )}</p> : null}
         {isContinuationHandoff && continuationNoticeId && item.details?.id === continuationNoticeId ? <button type="button"
           onClick={event => focusWorkContext(event.currentTarget.closest('.product-work-page'), 'continuation', {
             matches: node => node.dataset.noticeId === continuationNoticeId,
@@ -236,5 +214,3 @@ function TimelineItem({ item, language, t, continuationNoticeId, onReplyChoices,
     </li>
   );
 }
-
-export { TeamAvatar, TimelineItem };

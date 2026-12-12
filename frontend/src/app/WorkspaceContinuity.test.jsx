@@ -15,6 +15,8 @@ test('successful import refreshes the mounted sidebar and survives leaving and r
   let resolveOldList;
   const oldProjects = projects;
   vi.spyOn(projectApi, 'listProjects')
+    // The directory page reads first, then the layout starts the sidebar read.
+    .mockResolvedValueOnce({ projects: oldProjects })
     .mockImplementationOnce(() => new Promise(resolve => { resolveOldList = resolve; }))
     .mockImplementation(async () => ({ projects }));
   vi.spyOn(projectApi, 'importProject').mockImplementation(async () => {

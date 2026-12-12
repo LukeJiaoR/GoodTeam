@@ -13,8 +13,7 @@ def test_terminal_handoff_is_atomic_bound_to_delivery_and_retains_stop(tmp_path,
               "batches_started": 1, "max_batches": 2, "manager_calls": 2, "max_manager_calls": 2}
     _save(store, active)
     attention = {"id": "other-approval", "kind": "approval"}
-    store.set_attention(attention)
-    store._mutate(lambda session: {**session, "project_task_batches": {
+    store._mutate(lambda session: {**session, "attention_request": attention, "project_task_batches": {
         "own": {"expected_continuation_id": "grant", "status": "delivered", "task_ids": ["DEMO-1"],
                 "delivery_receipt": {"receipt_id": "sha256:own"}},
         "other": {"expected_continuation_id": "other", "status": "delivered", "task_ids": ["DEMO-99"],

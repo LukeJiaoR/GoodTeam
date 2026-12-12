@@ -1,9 +1,9 @@
 // Presentation only. Never interpret a message or manufacture an executable action.
 import { statusText, translated } from './presentationUtils';
 
-export function currentWorkContext({ workspace, projectKey, title, freshness = 'ready', t }) {
+export function currentWorkContext({ workspace, projectAssistant, projectKey, title, freshness = 'ready', t }) {
   const mission = workspace?.mission;
-  const identityMismatch = Boolean(mission?.project_key && mission.project_key !== projectKey);
+  const identityMismatch = [mission, projectAssistant].some(item => item?.project_key && item.project_key !== projectKey);
   const base = { title: title || t('work.current.emptyTitle'), status: 'unknown', target: null };
   const result = (status, reason, target = null) => ({ ...base, status, reason, target });
   if (identityMismatch || freshness !== 'ready') {
@@ -13,8 +13,9 @@ export function currentWorkContext({ workspace, projectKey, title, freshness = '
     return result('unknown', t('work.current.unknown'), 'refresh');
   }
   const attention = workspace.attention_request;
-  if (['pending', 'stale', 'failed'].includes(workspace.pending_team_decision?.status)) {
-    return result('needs_input', t(workspace.pending_team_decision.status === 'pending'
+  const teamDecision = projectAssistant?.pending_team_decision;
+  if (['pending', 'stale', 'failed'].includes(teamDecision?.status)) {
+    return result('needs_input', t(teamDecision.status === 'pending'
       ? 'work.current.teamDecision' : 'assistant.teamStale'), 'team');
   }
   if (attention) {
@@ -27,12 +28,12 @@ export function currentWorkContext({ workspace, projectKey, title, freshness = '
     actor => ['working', 'reviewing', 'fixing'].includes(actor.state))) {
     return result(mission.status, statusText(mission.status, t), 'execution');
   }
-  const draft = workspace.proposed_task;
+  const draft = projectAssistant?.proposed_task;
   if (draft && draft.status !== 'cancelled') {
     if (draft.needs_clarification) return result('needs_input', t('assistant.needsClarification'), 'composer');
     return result('needs_input', t('work.current.draftPending'), 'draft');
   }
-  if (Object.values(workspace.assistant_requests || {}).some((request) => ['failed', 'interrupted'].includes(request.status))) {
+  if (Object.values(projectAssistant?.assistant_requests || {}).some((request) => ['failed', 'interrupted'].includes(request.status))) {
     return result('needs_input', t('work.current.requestRecovery'), 'recovery');
   }
   if (!mission) return result('idle', t('work.current.start'), 'composer');
@@ -52,10 +53,9 @@ export function currentWorkContext({ workspace, projectKey, title, freshness = '
 }
 
 // Find the existing surface; this deliberately does not invoke an API mutation.
-export const WORK_CONTEXT_TARGETS = {
-  attention: { tab: 'manager', selector: '.team-attention, .assistant-project-mode, .team-task-proposal' },
+const WORK_CONTEXT_TARGETS = {
+  attention: { tab: 'manager', selector: '.team-attention, .team-task-proposal' },
   team: { tab: 'manager', selector: '.assistant-team-decision' },
-  projectMode: { tab: 'manager', selector: '.assistant-project-mode' },
   preparation: { tab: 'manager', selector: '.team-attention[data-kind="project_preparation"]' },
   draft: { tab: 'manager', selector: '.team-task-proposal' },
   recovery: { tab: 'manager', selector: '.assistant-request' },

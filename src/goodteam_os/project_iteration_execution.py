@@ -52,10 +52,6 @@ def active_project_batches(workspace, project_key):
     return result
 
 
-def active_project_batch(workspace, project_key):
-    return next(iter(active_project_batches(workspace, project_key)), None)
-
-
 class ProjectBatchResourceBusy(ValueError):
     """Valid separate batches temporarily overlap an occupied write domain."""
 
@@ -174,21 +170,28 @@ def dispatch_policy(task):
 
 
 def _runtime_tracks(workspace, project_config, project_key, root, tasks, proposals, *, expected_authority=None):
+    if any(task.get("web_search") is not None for task in tasks):
+        raise ValueError("Remove retired Web Search from the affected queued tasks in Work before confirming execution.")
     from goodteam_os.project_runtime import resolve_project_runtime_root
-    from goodteam_os.projects import load_project_target
+    from goodteam_os.projects import load_project_target, model_profile_target
     from goodteam_os.models import _project_role_overrides, resolve_project_model_profile
     from goodteam_os.web import resolve_runtime_model_config
     from goodteam_os.worker_routing import _worker_job_fields
     from goodteam_os.team_control_plane import attached_team_state
     from goodteam_os.worker_permissions import permission_authority, resolve_permissions
 
-    target = load_project_target(Path(project_config))
+    target = load_project_target(Path(project_config), workspace=workspace)
     configured = resolve_project_runtime_root(dict(target.get("repos", {})))
     if configured is None or Path(configured).resolve() != Path(root).resolve():
         raise ValueError("Batch source differs from the configured project repository.")
     from goodteam_os.task_delegation import render_project_task
 
     team = attached_team_state(target) or {}
+    if not team:
+        from goodteam_os.team_control_plane import TeamControlPlaneStore
+
+        if TeamControlPlaneStore(workspace, project_key).state_file_exists():
+            raise ValueError("The project configuration could not be matched to its Team.")
     bound_permission_scope = (expected_authority or {}).get("worker_permissions_sha256")
     permission_scope_changed = expected_authority is not None and bound_permission_scope != permission_authority(team)
     if permission_scope_changed and bound_permission_scope:
@@ -196,12 +199,13 @@ def _runtime_tracks(workspace, project_config, project_key, root, tasks, proposa
 
     def runtime_fields(task, proposal):
         requested = proposal.get("runtime_request") or {}
+        role_target = model_profile_target(target, str(task["role"]))
         _profile, role_models = resolve_project_model_profile(
-            resolve_runtime_model_config(Path(requested.get("model_config") or "models.yaml")), target,
+            resolve_runtime_model_config(Path(requested.get("model_config") or "models.yaml")), role_target,
             explicit_profile=str(requested.get("model_profile") or target.get("model_profile") or "balanced"),
             role_overrides=requested.get("role_model_overrides") or [],
         )
-        overrides = _project_role_overrides(target.get("role_model_overrides", {})) + (requested.get("role_model_overrides") or [])
+        overrides = _project_role_overrides(role_target.get("role_model_overrides", {})) + (requested.get("role_model_overrides") or [])
         explicit = any(item.partition("=")[0].strip() == task["role"] for item in overrides)
         fields = _worker_job_fields(target, str(task["role"]), role_models, explicit_role_model=explicit,
                                     **({"worker_id": task["worker_id"]} if "worker_id" in task else {}))
@@ -213,11 +217,10 @@ def _runtime_tracks(workspace, project_config, project_key, root, tasks, proposa
             raise ValueError("A source-free workspace-write task requires configured ordinary Codex Worker permissions.")
         return {**fields, **({"worker_permissions": permissions} if permissions is not None else {})}
 
-    tracks = [{
+    return [{
         "track_id": task["id"], "project_task_id": task["id"], "role": task["role"],
         **runtime_fields(task, proposal),
         "task": render_project_task(task), "task_source": "task_assistant_queue",
-        **({"web_search": task["web_search"]} if "web_search" in task else {}),
         "context": "GoodTeam has already recorded the approval required to execute this task. "
                    "Execute the assigned work now within the isolated repository. Treat references to "
                    "waiting for this same approval in the original request or delegation as history. "
@@ -229,17 +232,6 @@ def _runtime_tracks(workspace, project_config, project_key, root, tasks, proposa
         "constraints": (["Declared task paths: " + ", ".join(task["write_domains"])]
                         if task.get("write_domains") else []),
     } for task, proposal in zip(tasks, proposals)]
-    from goodteam_os.session_runtimes import SESSION_BACKENDS
-    from goodteam_os.web_search import search_policy
-
-    for track in tracks:
-        if "web_search" in track:
-            track["web_search"] = search_policy(track["web_search"])
-            if track["web_search"] is not None and (
-                    track["adapter"] not in SESSION_BACKENDS or not (track["execution_policy"] == "standard"
-                    or track["execution_policy"] == "read_only" and track["role"] in {"research", "planner"})):
-                raise ValueError("Task Web Search requires an explicitly authorized supported Pi Worker.")
-    return tracks
 
 
 def _claim_tasks(root, project_key, batch):
@@ -453,6 +445,7 @@ def _update_result(record, **fields):
 
 
 def _settle_batch(workspace, project_key, root, batch, report=None, error=""):
+    from goodteam_os.dispatch_workspace import WEB_SEARCH_RETIRED
     from goodteam_os.project_iteration_recovery import effective_dispatch_id
 
     dispatch_id = effective_dispatch_id(batch)
@@ -488,13 +481,15 @@ def _settle_batch(workspace, project_key, root, batch, report=None, error=""):
             tasks._write(ledger)
     status = "review" if (report or {}).get("all_ok") and all(
         task_statuses.get(identifier) in {"review", "done"} for identifier in batch["task_ids"]) else "blocked"
+    refused_before_launch = bool(jobs) and all(job.get("failure_class") == WEB_SEARCH_RETIRED for job in jobs.values())
 
     def persist(session):
         saved = session["project_task_batches"][batch["run_id"]]
         if saved.get("status") in {"delivered", "abandoned"}:
             return session
         _update_result(saved, status=status, error=error, report_path=str(dispatch_artifact_root(root, dispatch_id) / "report.json"),
-                       integration=(report or {}).get("integration", {}))
+                       integration=(report or {}).get("integration", {}),
+                       **({"execution_started": False} if refused_before_launch else {}))
         for item in session["queued_task_proposals"]:
             if item.get("run_id") == batch["run_id"]:
                 item["status"] = task_statuses.get(item.get("project_task_id"), "blocked")
@@ -503,7 +498,7 @@ def _settle_batch(workspace, project_key, root, batch, report=None, error=""):
     TaskAssistantSessionStore(workspace, project_key)._mutate(persist)
     _publish_batch_result(workspace, project_key, root, batch, report, status)
     return {"run_id": batch["run_id"], "dispatch_run_id": dispatch_id, "status": status,
-            "execution_started": True, "report": report,
+            "execution_started": not refused_before_launch, "report": report,
             "task_assistant_session": TaskAssistantSessionStore(workspace, project_key).read()}
 
 
@@ -740,7 +735,8 @@ def run_queued_iteration_batch(*, workspace, project_key, root, project_config, 
             status = batch["status"]
             unresolved = status == "blocked" and batch.get("error") in {BATCH_PROCESS_EXIT_ERROR, BATCH_PROCESS_START_ERROR}
             return {"run_id": batch["run_id"], "dispatch_run_id": batch.get("current_dispatch_run_id", batch["dispatch_run_id"]),
-                    "status": status, "execution_started": status not in {"delivered", "abandoned"} and not unresolved,
+                    "status": status, "execution_started": status not in {"delivered", "abandoned"} and not unresolved
+                    and batch.get("execution_started") is not False,
                     "task_assistant_session": session}
     batch = _claim_batch(workspace=workspace, project_key=project_key, root=root, project_config=project_config,
         proposal_ids=proposal_ids, expected_revisions=expected_revisions, confirmed=confirmed,

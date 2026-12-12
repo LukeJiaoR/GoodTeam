@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable
 from itertools import chain
 from typing import Any
 
 from goodteam_os.execution.memory_provenance import PROVENANCE_TRANSITION
 from goodteam_os.execution.models import ExecutionRun, ExecutionRunStatus, ExecutionTask, LedgerEvent
+from goodteam_os.execution.review_workbench_contract import json_ready
 
 
 def source_events(events: list[LedgerEvent]) -> list[LedgerEvent]:
@@ -154,12 +154,6 @@ def merge_summary(events: list[LedgerEvent]) -> dict[str, Any]:
                 "merged_by": event.payload.get("merged_by", ""),
             }
     return {"merged": False, "merged_at": "", "merge_commit_sha": "", "merged_by": ""}
-
-
-def json_ready(value: Any) -> Any:
-    if hasattr(value, "to_dict"):
-        value = value.to_dict()
-    return json.loads(json.dumps(value))
 
 
 def _repo_from_events(events: list[LedgerEvent]) -> str:

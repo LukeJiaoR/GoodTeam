@@ -1,12 +1,14 @@
 /**
- * [INPUT]: 读取产品路由、项目导航目标与外观偏好。
- * [OUTPUT]: 提供共享顶栏、侧栏与页面 Outlet 上下文。
+ * [INPUT]: 读取产品路由、项目目录、导航目标与外观偏好。
+ * [OUTPUT]: 提供共享顶栏、侧栏与页面 Outlet 上下文，包括当前项目显示名。
  * [POS]: 在产品路由外层协调项目与任务导航的展开和焦点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ProjectSidebar from './ProjectSidebar';
+import { projectApi } from '../features/projects/projectApi';
+import useProjectsSnapshot from '../features/projects/useProjectsSnapshot';
 import { ManagerProfileContext, useManagerProfileState } from '../features/workspace/managerProfile';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useAppearancePreferences } from '../hooks/useAppearancePreferences';
@@ -26,6 +28,7 @@ export default function ProductLayout() {
   const { pathname, search } = useLocation();
   const preferences = useAppearancePreferences();
   const { language, t } = preferences;
+  const projectsSnapshot = useProjectsSnapshot(projectApi);
   const [projectNavigationHost, setProjectNavigationHost] = useState(null);
   const [workQuery, setWorkQuery] = useState('');
   const [narrowSidebar, setNarrowSidebar] = useState(isNarrowSidebar);
@@ -44,6 +47,7 @@ export default function ProductLayout() {
   const projectKey = (() => {
     try { return projectMatch ? decodeURIComponent(projectMatch[1]) : ''; } catch { return ''; }
   })();
+  const projectName = projectsSnapshot.projects.find(item => item.project.project_key === projectKey)?.project.display_name || projectKey;
   const destinations = projectNavigationDestinations(projectKey, pathname, search);
   const settingsDestination = projectKey ? routes.projectSettings(projectKey) : '/settings';
   useEffect(() => { rememberProjectLocation(pathname, search); }, [pathname, search]);
@@ -93,12 +97,13 @@ export default function ProductLayout() {
         <strong>{sectionTitle}</strong>
       </header>
       <ProjectSidebar projectKey={projectKey} workRoute={workRoute} destinations={destinations} settingsDestination={settingsDestination}
+        projectsSnapshot={projectsSnapshot}
         preferences={preferences} navigationHost={projectNavigationHost} setNavigationHost={setProjectNavigationHost}
         query={workQuery} setQuery={setWorkQuery} toggle={narrowSidebar ? null : sidebarToggle}
         onNavigate={closeProjectNavigation} onEscape={handleSidebarEscape} />
       <div className="studio-main">
         <ManagerProfileContext.Provider value={managerProfile}>
-          <Outlet context={{ language, t, preferences, projectNavigationHost, workQuery, openProjectNavigation, closeProjectNavigation }} />
+          <Outlet context={{ language, t, preferences, projectName, projectNavigationHost, workQuery, openProjectNavigation, closeProjectNavigation }} />
         </ManagerProfileContext.Provider>
       </div>
     </div>

@@ -270,7 +270,7 @@ def _work_feedback(session, value):
 
 
 def _packet(workspace, project_key, root, value, outcome, *, project_config=None, backlog_source=None):
-    from goodteam_os.memory import runtime_role_memory_store
+    from goodteam_os.memory import RoleMemoryStore
     from goodteam_os.project_iteration_planner import _project_evidence
     from goodteam_os.team_control_plane import MANAGER_ROLE, team_view_for_config
 
@@ -301,7 +301,7 @@ def _packet(workspace, project_key, root, value, outcome, *, project_config=None
         "backlog": snapshot, "verified_outcome": outcome,
         "allowed_source_refs": refs,
         "repository_understanding": _project_evidence(Path(workspace), project_key, Path(root), inspect_missing=True),
-        "memory_pickup": runtime_role_memory_store(root).build_pickup_packet("orchestrator", query=value["discovery"]["objective"])}
+        "memory_pickup": RoleMemoryStore(root).build_pickup_packet("orchestrator", query=value["discovery"]["objective"])}
     if undelivered is not None:
         packet["undelivered_source"] = undelivered
     if backlog_source is not None:
@@ -337,7 +337,7 @@ def _packet(workspace, project_key, root, value, outcome, *, project_config=None
         from goodteam_os.team_control_plane import attached_team_state, TeamDispatchBlocked, resolve_worker_for_role
         from goodteam_os.worker_permissions import permission_authority
 
-        target = load_project_target(Path(project_config))
+        target = load_project_target(Path(project_config), workspace=workspace)
         state = attached_team_state(target) or {}
         if permission_authority(state) == value["authority"]["worker_permissions_sha256"]:
             for role in packet["role_capabilities"]:

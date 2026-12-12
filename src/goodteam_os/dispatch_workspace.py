@@ -22,6 +22,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from goodteam_os.memory_storage import read_bytes, role_lock
@@ -43,6 +44,7 @@ from goodteam_os.skills.filesystem import directory
 
 
 DIRECTORY_SNAPSHOT_SCHEMA = "dispatch_directory_snapshot.v1"
+WEB_SEARCH_RETIRED = "web_search_retired"
 
 
 class DispatchWorkspaceError(ValueError):
@@ -393,7 +395,7 @@ class DispatchWorkspace:
             raise DispatchWorkspaceError("Retained dispatch original index changed.")
         return captured
 
-    def collect(self, job_id: str, *, include_source_preview: bool = False, source_preview_scope=None) -> dict:
+    def collect(self, job_id: str) -> dict:
         root = self._verify_job(job_id)
         first = _capture(root, self.limits, extra_paths=self.metadata["files"])
         second = _capture(root, self.limits, extra_paths=self.metadata["files"])
@@ -408,11 +410,6 @@ class DispatchWorkspace:
                   "workspace_path": str(root)}
         _write_json(self.artifact_root / f"result-{hashlib.sha256(job_id.encode()).hexdigest()[:24]}.json",
                     {**result, "files": _file_manifest(second)})
-        if include_source_preview:
-            from goodteam_os.source_preview import build_source_preview
-
-            result["source_preview"] = build_source_preview(capture=second, result=result,
-                                                            project_key=source_preview_scope[0], run_id=source_preview_scope[1])
         return result
 
     def integrate(self, job_ids: list[str], *, expected_results: dict[str, str] | None = None,
@@ -772,8 +769,55 @@ def _verify_dispatch_result(workspace: DispatchWorkspace, result: dict) -> dict:
     return {key: retained[key] for key in ("job_id", "workspace_path", "baseline_commit", "result_commit", "changed_files")}
 
 
-def dispatch_job_terminal(project_root: Path, result: dict) -> tuple[dict, str]:
-    """Original host return or an explicit local retirement, never a stale label."""
+def _search_job_has_launch_evidence(root: Path, *records: dict) -> bool:
+    for record in records:
+        invocation = record.get("invocation_evidence")
+        if (record.get("started_at") or record.get("pid") is not None or record.get("process_alive") is True
+                or invocation is not None and (
+                    not isinstance(invocation, dict) or invocation.get("external_invocation") is True)):
+            return True
+    for name in ("stdout.txt", "stderr.txt", "pi_session.json", "pi_events.jsonl", "pi_protocol.jsonl",
+                 "setup-result.json", "web_search.json", "dispatch-verify.json"):
+        path = root / name
+        if path.exists() or path.is_symlink():
+            return True
+    return bool(read_bytes(root / "result.md"))
+
+
+def retire_unstarted_search_job(project_root: Path, job_id: str) -> dict:
+    """Preserve the original untouched Worker request and record a refusal to start."""
+    from goodteam_os.memory_storage import atomic_write
+
+    root = Path(project_root) / ".goodteam" / "workers" / "jobs" / _identifier(job_id)
+    with role_lock(root, create=False) as present:
+        raw = read_bytes(root / "job.json", maximum=1024 * 1024) if present else None
+        job = json.loads(raw) if raw is not None else {}
+        if (job.get("id") != job_id or job.get("adapter") not in {"pi", "pi-rpc"}
+                or job.get("web_search") is None):
+            raise DispatchWorkspaceError("Missing original Pi Web Search request.")
+        identity = {key: job[key] for key in ("run_id", "role", "adapter", "project_key", "project_task_id",
+                                             "track_id", "idempotency_key", "method_loading_mode",
+                                             "task_skill_context", "skill_execution_snapshot_ref") if key in job}
+        path = root / "status.json"
+        if read_bytes(path, maximum=1024 * 1024) is not None:
+            old, _proof = dispatch_job_terminal(project_root, {
+                **identity, "job_id": job_id, "dispatch_run_id": job["run_id"],
+            })
+            return old
+        if job.get("status") != "queued" or _search_job_has_launch_evidence(root, job):
+            raise DispatchWorkspaceError("The original Pi Worker may have started. Preserve its execution evidence.")
+        status = {**identity, "job_id": job_id, "status": "failed", "failure_class": WEB_SEARCH_RETIRED,
+                  "summary": "Web Search has been retired. This Worker was refused before launch.",
+                  "updated_at": datetime.now(UTC).isoformat(), "process_alive": False,
+                  "original_job_sha256": hashlib.sha256(raw).hexdigest(),
+                  "invocation_evidence": {"kind": "unavailable", "adapter": job["adapter"], "provider": "none",
+                                          "external_invocation": False, "reason": WEB_SEARCH_RETIRED}}
+        atomic_write(path, json.dumps(status, sort_keys=True).encode("utf-8"))
+        return status
+
+
+def dispatch_job_terminal(project_root: Path, result: dict, *, check_report_binding: bool = True) -> tuple[dict, str]:
+    """Read an original host return, pre-launch refusal, or explicit local retirement."""
     job_id = _identifier(result["job_id"])
     source_id = _identifier(result["dispatch_run_id"])
     root = Path(project_root) / ".goodteam" / "workers" / "jobs" / job_id
@@ -794,14 +838,32 @@ def dispatch_job_terminal(project_root: Path, result: dict) -> tuple[dict, str]:
 
         RoleMethodInput(WorkerJobStore(project_root), job_id, prepare=False)
         immutable_request = True
+    refused = isinstance(status, dict) and status.get("failure_class") == WEB_SEARCH_RETIRED
     if (not isinstance(status, dict) or not isinstance(job, dict)
             or job.get("id") != job_id or job.get("run_id") != source_id
             or status.get("job_id") != job_id or status.get("run_id") != source_id
             or any(status.get(key) != job.get(key) or job.get(key) != result.get(key) for key in ("role", "adapter"))
-            or (not immutable_request and job.get("status") != status.get("status"))
+            or (not immutable_request and not refused and job.get("status") != status.get("status"))
             or status.get("process_alive") is True):
         raise DispatchWorkspaceError("Original Worker termination is unknown or still live.")
     proof = hashlib.sha256(raw + b"\0" + job_raw).hexdigest()
+    if refused:
+        invocation = status.get("invocation_evidence")
+        fields = ("project_key", "project_task_id", "track_id", "idempotency_key",
+                  "method_loading_mode", "task_skill_context", "skill_execution_snapshot_ref")
+        if (job.get("adapter") not in {"pi", "pi-rpc"} or job.get("web_search") is None
+                or (job.get("method_loading_mode") and not immutable_request)
+                or job.get("status") != "queued" or status.get("status") != "failed"
+                or status.get("process_alive") is not False or status.get("pid") is not None
+                or status.get("exit_code") is not None
+                or status.get("original_job_sha256") != hashlib.sha256(job_raw).hexdigest()
+                or any(status.get(key) != job.get(key) for key in fields)
+                or check_report_binding and any(job.get(key) != result.get(key) for key in ("project_task_id", "track_id"))
+                or not isinstance(invocation, dict) or invocation.get("external_invocation") is not False
+                or invocation.get("reason") != WEB_SEARCH_RETIRED
+                or _search_job_has_launch_evidence(root, job, status)):
+            raise DispatchWorkspaceError("The retired Web Search refusal does not match an unstarted original Worker.")
+        return status, proof
     retired = (read_bytes(dispatch_artifact_root(project_root, source_id) / ("retired-worker-" + job_id + ".json"))
                if status.get("status") == "running" else None)
     if retired is not None:
@@ -858,7 +920,8 @@ def read_dispatch_recovery(project_root: Path, source: dict) -> dict:
         job.setdefault("dispatch_run_id", report["run_id"])
         status, _proof = dispatch_job_terminal(project_root, job)
         if job["project_task_id"] in selected:
-            if status["status"] != "failed" or job.get("outcome") == "ok":
+            if (status["status"] != "failed" or status.get("failure_class") == WEB_SEARCH_RETIRED
+                    or job.get("outcome") == "ok"):
                 raise DispatchWorkspaceError("Only an observed failed Worker can receive a new attempt.")
         elif job.get("outcome") == "ok":
             verify_dispatch_result(project_root, job)

@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 
 from goodteam_os.dispatch_workspace import (
-    dispatch_artifact_root, dispatch_job_terminal, read_dispatch_recovery, verify_dispatch_result,
+    WEB_SEARCH_RETIRED, dispatch_artifact_root, dispatch_job_terminal, read_dispatch_recovery, verify_dispatch_result,
 )
 from goodteam_os.goal_continuation import goal_guard
 from goodteam_os.skills.pi_methods import ORDINARY_METHODS
@@ -186,6 +186,8 @@ def project_batch_recovery_evidence(*, workspace, project_key, root, run_id):
              "unknown_task_ids": [], "can_abandon": False, "can_resume_continuation": False,
              "continuation_id": "", "current_dispatch_run_id": dispatch_id, "attempt_id": attempt_id}
     proofs, raw, invalid_results = {}, None, []
+    legacy_search_tasks = {track.get("project_task_id") for track in batch.get("tracks", [])
+                           if track.get("web_search") is not None}
     current = store.read().get("project_continuation") or {}
     try:
         from goodteam_os.project_batch_process import batch_process_active
@@ -211,6 +213,8 @@ def project_batch_recovery_evidence(*, workspace, project_key, root, run_id):
             task_id = job["project_task_id"]
             try:
                 status, proof = dispatch_job_terminal(root, job)
+                if status.get("failure_class") == WEB_SEARCH_RETIRED and task_id not in legacy_search_tasks:
+                    raise ValueError("The retired Web Search refusal is outside the original batch scope.")
                 proofs[task_id] = proof
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 value["unknown_task_ids"].append(task_id)
@@ -218,7 +222,8 @@ def project_batch_recovery_evidence(*, workspace, project_key, root, run_id):
                 continue
             # Bad output never proves a process is live. It may prevent safe
             # reuse/delivery while still allowing cancellation of ended work.
-            if status["status"] == "failed" and job.get("outcome") != "ok":
+            if (status["status"] == "failed" and job.get("outcome") != "ok"
+                    and task_id not in legacy_search_tasks):
                 value["retryable_task_ids"].append(task_id)
             elif status["status"] == "completed" and job.get("outcome") == "ok":
                 try:
@@ -229,6 +234,8 @@ def project_batch_recovery_evidence(*, workspace, project_key, root, run_id):
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     invalid_results.append(task_id)
                     value["reason"] = str(exc)
+        if legacy_search_tasks and not value["reason"]:
+            value["reason"] = "Web Search has been retired. Affected Workers cannot be retried under the old allowance."
         if not _quality_quiescent(root, batch):
             raise ValueError("A quality check, Reviewer or correction has an unknown outcome; preserve its execution slot.")
         value["can_abandon"] = not value["unknown_task_ids"]

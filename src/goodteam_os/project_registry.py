@@ -67,10 +67,6 @@ class ProjectRegistry:
     def list_registered_projects(self) -> list[dict[str, Any]]:
         return self._read_data()["projects"]
 
-    def list_registered_configs(self) -> list[Path]:
-        active, _removed = self.partition_configs()
-        return active
-
     def partition_configs(self, local_configs: Iterable[Path] = ()) -> tuple[list[Path], list[Path]]:
         data = self._read_data()
         removed = set(data.get("removed_configs", []))
@@ -127,39 +123,6 @@ class ProjectRegistry:
                 entry["state_path"] = str(resolved_state)
             entry["updated_at"] = now_iso
             self._write_data(data)
-
-    def unregister_project(self, key_or_config_path: str | Path) -> bool:
-        with _REGISTRY_LOCK, state_documents.document_lock(self.registry_path):
-            data = self._read_data()
-            projects = list(data.get("projects", []))
-            target_str = str(key_or_config_path).strip()
-            target_path = Path(target_str).expanduser().resolve() if "/" in target_str or "\\" in target_str else None
-            normalized_key = None
-            try:
-                normalized_key = normalize_project_key(target_str)
-            except ValueError:
-                normalized_key = None
-
-            initial_count = len(projects)
-            filtered = []
-            for entry in projects:
-                if not isinstance(entry, dict):
-                    continue
-                entry_key = str(entry.get("key", "")).strip()
-                entry_config = str(entry.get("config_path", "")).strip()
-                entry_path = Path(entry_config).expanduser().resolve() if entry_config else None
-
-                if normalized_key and entry_key == normalized_key:
-                    continue
-                if target_path and entry_path == target_path:
-                    continue
-                filtered.append(entry)
-
-            if len(filtered) != initial_count:
-                data["projects"] = filtered
-                self._write_data(data)
-                return True
-            return False
 
     def find_project(self, project_key: str) -> dict[str, Any] | None:
         key = normalize_project_key(project_key)

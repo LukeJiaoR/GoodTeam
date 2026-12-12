@@ -526,11 +526,3 @@ class AutomaticCandidateReviewService:
         elif phase == "awaiting_worker" and value["runtime_admission"]["available"]:
             value["next_action"] = "Continue automatic review with the correction cost acknowledgement to run the prepared Worker."
         return value
-
-    def stop(self, execution_id):
-        snapshot = self.validation._snapshot(execution_id)
-        root = self.validation._root(execution_id)
-        with role_lock(root, create=False):
-            start, _context = self._load(snapshot)
-            _write(root / "automatic-review-stop.json", {"start_receipt": start["receipt_id"]})
-        return {"status": "blocked", "reason": "correction_stopped_by_operator"}

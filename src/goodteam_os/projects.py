@@ -1,16 +1,18 @@
 """[INPUT]: 项目配置、仓库目录与 Team 状态。
-[OUTPUT]: 提供项目诊断，并统一写入 Manager 与 Worker 的角色配置。
+[OUTPUT]: 创建初始配置，读取项目与 Team 状态，并生成本机诊断。
 [POS]: 向 Manager 和 Worker 提供项目配置。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import json
 import os
+from functools import cache
 from pathlib import Path
 from shutil import which
 
 from goodteam_os.models import _parse_simple_yaml
-from goodteam_os.staging import deployment_backend_report, delivery_contract_report
-from goodteam_os.team_control_plane import attach_team_control_plane
+from goodteam_os.team_control_plane import (
+    MANAGER_ROLE, ROLE_KEYS, attach_team_control_plane, attached_team_state, role_runtime_defaults,
+)
 from goodteam_os.workers import worker_backend_doctor
 
 
@@ -31,12 +33,21 @@ DELIVERY_MODES = (
 )
 
 
-def load_project_target(config_path: Path) -> ProjectTarget:
+def load_project_target(config_path: Path, *, workspace: Path | None = None) -> ProjectTarget:
     target = _parse_simple_yaml(config_path)
     # Attach canonical Team Control Plane state (lazy migration on first
     # touch) so every consumer sees the same current team truth.
-    attach_team_control_plane(target, config_path)
+    attach_team_control_plane(target, config_path, workspace=workspace)
     return target
+
+
+def model_profile_target(target: ProjectTarget, role: str) -> ProjectTarget:
+    state = attached_team_state(target)
+    if state is None:
+        return target
+    runtime = role_runtime_defaults(state, role)
+    overrides = {role: f"{runtime[0]}:{runtime[1]}"} if runtime and runtime[1] else {}
+    return {**target, "role_model_overrides": overrides}
 
 
 def _slug(value: str) -> str:
@@ -66,9 +77,6 @@ def build_registered_project_config(
         f"  root: {_yaml_scalar(root.resolve())}\n"
         "worker_backend:\n"
         f"  mode: {_yaml_scalar(worker_mode)}\n"
-        "task_backend:\n"
-        "  mode: local\n"
-        "  sync: \n"
     )
 
 
@@ -107,16 +115,6 @@ workers:
   ui: {worker_mode}
   implementation: {worker_mode}
   qa: {worker_mode}
-task_backend:
-  mode: local
-# Optional reviewer profile opt-in. Leave commented to keep zero-profile default.
-# reviewer_profiles:
-#   implementation:
-#     - correctness-security
-#   release:
-#     - product-operator
-delivery_contract:
-  required: false
 """
 
 
@@ -189,72 +187,6 @@ def init_project(
     }
 
 
-def update_worker_backend_config(
-    config_path: Path,
-    *,
-    mode: str | None = None,
-    workers: dict[str, str],
-    role_model_overrides: dict[str, str] | None = None,
-    worker_type_settings: dict[str, dict[str, object]] | None = None,
-) -> None:
-    """Update only worker backend blocks in a local project config."""
-    lines = config_path.read_text(encoding="utf-8").splitlines(keepends=True)
-    worker_lines = [f"  {role}: {backend}\n" for role, backend in workers.items()]
-    workers_block = ["workers:\n", *worker_lines] if worker_lines else []
-
-    if mode is not None:
-        lines = _replace_or_append_top_level_block(lines, "worker_backend", ["worker_backend:\n", f"  mode: {mode}\n"])
-    lines = _replace_or_append_top_level_block(lines, "workers", workers_block)
-    if role_model_overrides is not None:
-        model_lines = [f"  {role}: {model}\n" for role, model in role_model_overrides.items()]
-        model_block = ["role_model_overrides:\n", *model_lines] if model_lines else []
-        lines = _replace_or_append_top_level_block(lines, "role_model_overrides", model_block)
-    if worker_type_settings is not None:
-        settings_block = [line + "\n" for line in worker_type_settings_lines(worker_type_settings)]
-        lines = _replace_or_append_top_level_block(lines, "worker_type_settings", settings_block)
-    config_path.write_text("".join(lines), encoding="utf-8")
-
-
-def worker_type_settings_lines(settings_by_role: dict[str, dict[str, object]]) -> list[str]:
-    lines = ["worker_type_settings:"] if settings_by_role else []
-    for role, settings in settings_by_role.items():
-        lines.append(f"  {role}:")
-        for field in ("reasoning_depth", "additional_prompt"):
-            if settings.get(field):
-                lines.append(f"    {field}: {_yaml_scalar(settings[field])}")
-        if settings.get("desired_instances"):
-            lines.append(f"    desired_instances: {int(settings['desired_instances'])}")
-    return lines
-
-
-def _replace_or_append_top_level_block(lines: list[str], key: str, replacement: list[str]) -> list[str]:
-    block = _find_top_level_block(lines, key)
-    if block is not None:
-        start, end = block
-        return [*lines[:start], *replacement, *lines[end:]]
-    if not replacement:
-        return lines
-    appended = list(lines)
-    if appended and not appended[-1].endswith("\n"):
-        appended[-1] = f"{appended[-1]}\n"
-    return [*appended, *replacement]
-
-
-def _find_top_level_block(lines: list[str], key: str) -> tuple[int, int] | None:
-    header = f"{key}:"
-    for index, line in enumerate(lines):
-        if line.startswith(header):
-            end = index + 1
-            while end < len(lines) and (_is_more_indented(lines[end]) or not lines[end].strip()):
-                end += 1
-            return index, end
-    return None
-
-
-def _is_more_indented(line: str) -> bool:
-    return line.startswith(" ") or line.startswith("\t")
-
-
 def _read_env_file(env_file: Path) -> dict[str, str]:
     if not env_file.is_file():
         return {}
@@ -301,8 +233,21 @@ def check_project_target(target: ProjectTarget) -> dict[str, object]:
         }
         for name, path in dict(target.get("repos", {})).items()
     }
+    @cache
+    def preflight(mode):
+        return worker_backend_doctor(mode)
+
+    state = attached_team_state(target)
+    if state is None:
+        configured_workers = dict(target.get("workers", {}))
+    else:
+        configured_workers = {}
+        for role in (*ROLE_KEYS, MANAGER_ROLE):
+            runtime = role_runtime_defaults(state, role, backend_doctor=preflight)
+            if runtime:
+                configured_workers[role] = runtime[0]
     workers = {}
-    for role, command in dict(target.get("workers", {})).items():
+    for role, command in configured_workers.items():
         resolved = which(str(command))
         workers[role] = {
             "command": str(command),
@@ -325,15 +270,14 @@ def check_project_target(target: ProjectTarget) -> dict[str, object]:
     global_mode = str(dict(target.get("worker_backend", {})).get("mode", "codex") or "codex")
     role_worker_backends = {
         str(role): (str(backend).strip() or global_mode)
-        for role, backend in dict(target.get("workers", {})).items()
+        for role, backend in configured_workers.items()
         if str(role).strip()
     }
-    preflights = {backend: worker_backend_doctor(backend) for backend in sorted({global_mode, *role_worker_backends.values()})}
+    preflights = {backend: preflight(backend) for backend in sorted({global_mode, *role_worker_backends.values()})}
     return {
         "project": {
             "name": target.get("name", ""),
             "key": target.get("key", ""),
-            "plane_project_id": target.get("plane_project_id", ""),
         },
         "repos": repos,
         "workers": workers,
@@ -342,6 +286,4 @@ def check_project_target(target: ProjectTarget) -> dict[str, object]:
         "worker_backend_preflight": preflights[global_mode],
         "role_worker_backends": role_worker_backends,
         "worker_backends_preflight": preflights,
-        "deployment_backend": deployment_backend_report(target, ssh_available=bool(which("ssh"))),
-        "delivery_contract": delivery_contract_report(target),
     }

@@ -42,7 +42,6 @@ def test_explicit_project_statements_survive_compaction_without_expanding_intake
 
 
 def test_complete_ordinary_prompt_budget_rejects_before_cli_call(tmp_path, monkeypatch):
-    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
     workers = WorkerJobStore(tmp_path)
     context = "补充上下文" * 12_000  # Context alone fits; the complete prompt does not.
     job = workers.create_job(run_id="budget", role="implementation", adapter="claude",

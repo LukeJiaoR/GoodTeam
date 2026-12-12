@@ -286,15 +286,15 @@ def test_workspace_entries_respect_external_active_and_removed_registrations(tmp
     # Resolve the shared registry at completion, after the user approved the transfer.
     removed_config = external_config("CHECKOUT", checkout, removed=True)
     removed_contents = removed_config.read_bytes()
-    assert removed_config not in registry.list_registered_configs()
+    assert removed_config not in registry.partition_configs()[0]
     status, completed = web.handle_project_api_post(workspace, "/api/workspace/projects/clone-existing/complete", {})
     assert status == 200 and completed["project"]["config_path"] == str(removed_config)
-    assert removed_config in registry.list_registered_configs()
+    assert removed_config in registry.partition_configs()[0]
 
     other = tmp_path / "other"
     other.mkdir()
     second_key = external_config("LOCAL-2", tmp_path / "unrelated", removed=True)
     status, imported = submit("local-new", "import_local_project", root=str(other), display_name="Local")
     assert status == 201 and imported["project"]["project_key"] == "LOCAL-3"
-    assert second_key not in registry.list_registered_configs()
+    assert second_key not in registry.partition_configs()[0]
     assert local_config.read_bytes() == local_contents and removed_config.read_bytes() == removed_contents

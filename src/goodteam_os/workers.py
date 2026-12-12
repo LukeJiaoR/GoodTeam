@@ -30,10 +30,9 @@ from goodteam_os.codex_permissions import WORKSPACE_WRITE_ARGS, read_only_args
 from goodteam_os.skills.pi_methods import (
     CODEX_METHODS, METHOD_MODES, ORDINARY_METHODS, ORDINARY_PI_METHODS, CONFIGURED_CODEX_METHODS, RoleMethodInput,
 )
-from goodteam_os.web_search import search_policy
 from goodteam_os.database import provider_environment
 from goodteam_os.skills.worker_creation_lock import published_job_paths, serialized_worker_creation
-from goodteam_os.memory import RoleMemoryStore, default_embedder, runtime_role_memory_store
+from goodteam_os.memory import RoleMemoryStore
 from goodteam_os.memory_handoff import MemoryHandoffStore, PreparedMemoryRecord, digest as memory_digest
 from goodteam_os.roles import role_definition, stable_role_prompt
 from goodteam_os.pi_rpc import PiRpcError
@@ -43,8 +42,7 @@ from goodteam_os.providers import (
 )
 from goodteam_os.provider_launch import AGENT_KEY_ENV, configure_cli
 from goodteam_os.provider_protocols import AGENT_PROTOCOLS, canonical_agent, fetch_models
-from goodteam_os.provider_usage import record_codex_usage
-from goodteam_os.native_worker_events import NativeWorkerAborted
+from goodteam_os.native_worker_events import NativeWorkerAborted, codex_token_usage
 from goodteam_os.session_runtimes import (
     SESSION_BACKENDS,
     PiSessionRuntime,
@@ -251,10 +249,6 @@ def _worker_sandbox_context_prompt(job: dict[str, Any]) -> str:
     if "project_environment" in visible:
         visible["project_environment"] = {key: value for key, value in visible["project_environment"].items() if key != "setup"}
     return json.dumps(visible, indent=2, sort_keys=True)
-
-
-def parse_result_sections(text: str) -> list[tuple[str, str]]:
-    return [(horizon, item) for horizon, item, _ in parse_categorized_result_sections(text)]
 
 
 def parse_categorized_result_sections(text: str) -> list[tuple[str, str, str]]:
@@ -1160,11 +1154,11 @@ class WorkerJobStore:
             worker_permissions = confirmed_permissions(worker_permissions)
         if (method_loading_mode or method_workspace_mode) and task_skill_context is _NO_TASK_SKILL_CONTEXT:
             raise ValueError("Method loading mode requires a captured Role task")
-        web_search = search_policy(web_search)
+        # Historical dispatch input is retained only to reject launch and bind the original receipt.
         if web_search is not None and (adapter not in SESSION_BACKENDS
                 or (task_skill_context is not _NO_TASK_SKILL_CONTEXT
                     and method_loading_mode not in ORDINARY_PI_METHODS) or task_input is not None):
-            raise ValueError("Web Search is opt-in for ordinary Pi jobs only")
+            raise ValueError("Only ordinary Pi jobs can contain historical Web Search input.")
         associations = {"project_task_id": project_task_id, "track_id": track_id}
         if any(not isinstance(value, str) or value != value.strip() or len(value) > 256
                for value in associations.values()):
@@ -1247,8 +1241,9 @@ class WorkerJobStore:
                 or canonical_agent(adapter) in AGENT_PROTOCOLS and task_input is None):
             # Only new requests capture the active provider. Explicit None is
             # the original local configuration, including pre-provider jobs.
-            reference = (ProviderStore().capture(canonical_agent(adapter))
-                         if provider_connection is _CAPTURE_PROVIDER_CONNECTION else provider_connection)
+            reference = provider_connection
+            if reference is _CAPTURE_PROVIDER_CONNECTION:
+                reference = ProviderStore().capture(canonical_agent(adapter)) if web_search is None else None
             if reference is not None or adapter == "codex":
                 job["provider_connection"] = reference
         for key, value in {
@@ -1308,7 +1303,7 @@ class WorkerJobStore:
         self._write_json(job_root / "job.json", job)
         role_config, role_prompt = _role_prompt_for_job(role)
         (job_root / "role_prompt.md").write_text(role_prompt, encoding="utf-8")
-        role_memory_store = runtime_role_memory_store(self.project_root, local_embedder=default_embedder)
+        role_memory_store = RoleMemoryStore(self.project_root)
         role_memory_paths = role_memory_store.ensure_role_memory(
             role_key=role,
             role_name=str(role_config.get("name", role)),
@@ -1371,7 +1366,7 @@ class WorkerJobStore:
             if values.get("web_search") is None:
                 values.pop("web_search")
             elif values.get("method_loading_mode") not in ORDINARY_PI_METHODS:
-                raise ValueError("Protected Skill workers cannot acquire search authority")
+                raise ValueError("Only ordinary Pi jobs can contain historical Web Search input.")
             if (values.get("project_task_id") or values.get("track_id")) and values.get("method_loading_mode") not in ORDINARY_METHODS:
                 raise ValueError("Protected Workers retain their original task association protocol.")
             return self._create_skill_job(values)
@@ -1393,7 +1388,7 @@ class WorkerJobStore:
                 if existing.get("worker_permissions") != job_spec.get("worker_permissions"):
                     raise ValueError("The original Worker permissions changed")
                 if existing.get("web_search") != job_spec.get("web_search"):
-                    raise ValueError("The original Worker search authorization changed")
+                    raise ValueError("The historical Worker search input changed")
                 if is_skill_job_id(existing.get("id")) or has_skill_fields(existing):
                     raise ValueError("A Skill-backed job cannot be replayed as legacy input.")
                 if any(key in existing and existing[key] != job_spec.get(key, "")
@@ -1585,6 +1580,11 @@ class WorkerJobStore:
             if job.get("method_loading_mode") in METHOD_MODES:
                 from goodteam_os.skills.pi_methods import ordinary_execution_slot
                 with ordinary_execution_slot(self, job_id):
+                    if job.get("web_search") is not None:
+                        from goodteam_os.dispatch_workspace import retire_unstarted_search_job
+
+                        RoleMethodInput(self, job_id, prepare=False)
+                        return retire_unstarted_search_job(self.project_root, job_id)
                     return self._run_job(job_id, sandbox_context=sandbox_context)
         return self._run_job(job_id, sandbox_context=sandbox_context)
 
@@ -1595,6 +1595,10 @@ class WorkerJobStore:
             return run_skill_worker_job(self, job_id, sandbox_context=sandbox_context)
         job_root = self.root / job_id
         job = self._read_json(job_root / "job.json")
+        if job.get("web_search") is not None:
+            from goodteam_os.dispatch_workspace import retire_unstarted_search_job
+
+            return retire_unstarted_search_job(self.project_root, job_id)
         if job.get("phase") == "project_running_observation" and self._launch_authorizer is None:
             raise ValueError("Running observation requires its live continuation launch authority.")
         self._admit_input_dispatch(job_root, job)
@@ -1792,6 +1796,8 @@ class WorkerJobStore:
         from goodteam_os.skills.worker_requests import reject_unverified_runtime_entry
 
         reject_unverified_runtime_entry(job_root, job, method_input=method_input)
+        if job.get("web_search") is not None:
+            raise ValueError("Web Search has been retired. This original Pi job cannot start or resume.")
         if job.get("phase") == "project_running_observation" and (
                 self._launch_authorizer is None or method_input is None or not method_input.manager_tools):
             raise ValueError("Running observation requires its original atomic Manager prompt authority")
@@ -1936,7 +1942,7 @@ class WorkerJobStore:
                     self._process_pi_controls(job_root, job, runtime)
 
                 runtime.wait_until_settled(PI_OVERALL_TIMEOUT_SECONDS, tick=tick)
-                self._fail_pending_pi_controls(job_root, job, "Pi session settled before RPC acknowledgement")
+                self._fail_pending_pi_controls(job_root, "Pi session settled before RPC acknowledgement")
             if runtime.aborted:
                 aborted = PiRpcError("Pi session was aborted (local or Runtime cancellation)")
                 aborted.failure_class = "pi_aborted"
@@ -1975,7 +1981,7 @@ class WorkerJobStore:
                 },
             ), prompt, transport_ref)
         except (PiRpcError, TimeoutError, ValueError, FileNotFoundError) as exc:
-            self._fail_pending_pi_controls(job_root, job, f"Pi session stopped before RPC acknowledgement: {exc}")
+            self._fail_pending_pi_controls(job_root, f"Pi session stopped before RPC acknowledgement: {exc}")
             failure_class = getattr(exc, "failure_class", "pi_overall_timeout" if isinstance(exc, TimeoutError) else "pi_session_mismatch")
             summary = f"Pi session failed [{failure_class}]: {exc}"
             result_path.write_text(f"# Worker Result\n\nStatus: failed\n\n{summary}\n", encoding="utf-8")
@@ -2020,13 +2026,13 @@ class WorkerJobStore:
                 control_id = str(control.get("id") or "")
                 if not control_id:
                     raise ValueError("Pi control command is missing an id")
-                self._reconcile_pi_control_terminal_audit(job_root, job, control)
+                if self._settle_retired_pi_control(job_root, control):
+                    continue
                 states = self._pi_control_ack_states(job_root)
                 current_state = str(states.get(control_id, {}).get("state") or "queued")
                 if current_state in {"rpc_accepted", "failed"}:
                     self._record_pi_control_terminal(
                         job_root,
-                        job,
                         control,
                         current_state,
                         error=str(states.get(control_id, {}).get("error") or ""),
@@ -2036,7 +2042,6 @@ class WorkerJobStore:
                 if current_state == "processing":
                     self._record_pi_control_terminal(
                         job_root,
-                        job,
                         control,
                         "failed",
                         error="Pi control acknowledgement is ambiguous after worker restart",
@@ -2062,7 +2067,6 @@ class WorkerJobStore:
                     raise ValueError(f"unknown Pi control action: {action}")
                 self._record_pi_control_terminal(
                     job_root,
-                    job,
                     control,
                     "rpc_accepted",
                     states=states,
@@ -2091,7 +2095,6 @@ class WorkerJobStore:
                 if control_id:
                     self._record_pi_control_terminal(
                         job_root,
-                        job,
                         control,
                         "failed",
                         error=str(exc)[:500],
@@ -2102,7 +2105,7 @@ class WorkerJobStore:
                     {"control_id": control_id, "error": str(exc)[:500]},
                 )
 
-    def _fail_pending_pi_controls(self, job_root: Path, job: dict[str, Any], error: str) -> None:
+    def _fail_pending_pi_controls(self, job_root: Path, error: str) -> None:
         path = job_root / "pi_control_queue.jsonl"
         if not path.is_file():
             return
@@ -2113,7 +2116,8 @@ class WorkerJobStore:
             except json.JSONDecodeError:
                 continue
             control_id = str(control.get("id") or "")
-            self._reconcile_pi_control_terminal_audit(job_root, job, control)
+            if self._settle_retired_pi_control(job_root, control):
+                continue
             states = self._pi_control_ack_states(job_root)
             state = str(states.get(control_id, {}).get("state") or "queued")
             if not control_id:
@@ -2124,7 +2128,6 @@ class WorkerJobStore:
                 terminal_error = error[:500]
             self._record_pi_control_terminal(
                 job_root,
-                job,
                 control,
                 terminal_state,
                 error=terminal_error,
@@ -2134,7 +2137,6 @@ class WorkerJobStore:
     def _record_pi_control_terminal(
         self,
         job_root: Path,
-        job: dict[str, Any],
         control: dict[str, Any],
         state: str,
         *,
@@ -2152,7 +2154,8 @@ class WorkerJobStore:
             current_states = self._pi_control_ack_states(job_root)
             current = current_states.get(control_id, {})
             current_state = str(current.get("state") or "queued")
-            audit = self._telegram_terminal_control(job_root, control_id)
+            audit = (self._telegram_terminal_control(job_root, control_id)
+                     if control.get("source") == "telegram" else None)
 
             if audit is not None:
                 audit_state = str(audit.get("control_state") or "")
@@ -2189,53 +2192,25 @@ class WorkerJobStore:
 
             if states is not None:
                 states[control_id] = current_states[control_id]
-            if str(control.get("source") or "") != "telegram" or audit is not None:
-                return
-            audit_context = control.get("audit_context", {})
-            payload = {
-                **(
-                    {str(key): str(value) for key, value in audit_context.items()}
-                    if isinstance(audit_context, dict)
-                    else {}
-                ),
-                "recorded_at": self._now(),
-                "event": "telegram_runtime_control",
-                "project_key": str(job.get("project_key") or ""),
-                "job_id": str(job.get("id") or ""),
-                "execution_id": str(job.get("execution_id") or job.get("run_id") or ""),
-                "action": str(control.get("action") or ""),
-                "control_id": control_id,
-                "control_state": state,
-                "actor_ref": str(control.get("actor") or ""),
-            }
-            if error:
-                payload["error"] = error[:500]
-            self._append_jsonl(job_root / "pi_events.jsonl", payload)
         finally:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
             os.close(lock_fd)
 
-    def _reconcile_pi_control_terminal_audit(
-        self,
-        job_root: Path,
-        job: dict[str, Any],
-        control: dict[str, Any],
-    ) -> None:
-        if str(control.get("source") or "") != "telegram":
-            return
+    def _settle_retired_pi_control(self, job_root: Path, control: dict[str, Any]) -> bool:
+        """Replay a durable receipt or close a pending Telegram command without invoking Pi."""
+        if control.get("source") != "telegram":
+            return False
         control_id = str(control.get("id") or "")
-        if not control_id:
-            return
-        audit = self._telegram_terminal_control(job_root, control_id)
-        if audit is None:
-            return
-        self._record_pi_control_terminal(
-            job_root,
-            job,
-            control,
-            str(audit.get("control_state") or ""),
-            error=str(audit.get("error") or ""),
-        )
+        if control_id:
+            saved = self._telegram_terminal_control(job_root, control_id)
+            ack = self._pi_control_ack_states(job_root).get(control_id, {})
+            if saved is not None:
+                self._record_pi_control_terminal(
+                    job_root, control, saved["control_state"], error=str(saved.get("error") or ""),
+                )
+            elif ack.get("state") not in {"rpc_accepted", "failed"}:
+                self._record_pi_control_terminal(job_root, control, "failed", error="Telegram control retired")
+        return True
 
     @staticmethod
     def _telegram_terminal_control(job_root: Path, control_id: str) -> dict[str, Any] | None:
@@ -2353,13 +2328,12 @@ class WorkerJobStore:
             if existing is not None:
                 if str(existing.get("action") or "") != action:
                     raise ValueError("control_id is already bound to another action")
-                self._reconcile_pi_control_terminal_audit(job_root, job, existing)
+                self._settle_retired_pi_control(job_root, existing)
                 acknowledgement = self._pi_control_ack_states(job_root).get(requested_control_id, {})
                 acknowledgement_state = str(acknowledgement.get("state") or "queued")
                 if acknowledgement_state in {"rpc_accepted", "failed"}:
                     self._record_pi_control_terminal(
                         job_root,
-                        job,
                         existing,
                         acknowledgement_state,
                         error=str(acknowledgement.get("error") or ""),
@@ -2373,6 +2347,8 @@ class WorkerJobStore:
                     timeout=None if wait_for_ack else 0,
                 )
 
+        if source == "telegram":
+            raise ValueError("Telegram control retired")
         status = self.session_status(job_id)
         if status["session_status"] != "running" or not status["process_alive"]:
             if action == "abort" and status["session_status"] == "aborted":
@@ -2394,9 +2370,6 @@ class WorkerJobStore:
                 str(key): str(value)
                 for key, value in audit_context.items()
                 if value and key in {
-                    "telegram_chat_id",
-                    "telegram_message_id",
-                    "telegram_user_id",
                     "command",
                     "project_key",
                 }
@@ -2447,20 +2420,8 @@ class WorkerJobStore:
             if request is not None:
                 matches.append((job_id, request))
         if len(matches) > 1:
-            raise ValueError("Telegram control identity is ambiguous within the configured project")
+            raise ValueError("Pi control identity is ambiguous within the configured project")
         return matches[0] if matches else None
-
-    def find_session_control(
-        self,
-        control_id: str,
-        *,
-        project_key: str,
-        run_id: str | None = None,
-    ) -> tuple[str, dict[str, Any]] | None:
-        """Compatibility wrapper; Telegram control lookup must be project-wide."""
-        if run_id is not None:
-            raise ValueError("run-scoped Telegram control lookup is unsafe")
-        return self.find_project_session_control(control_id, project_key=project_key)
 
     def _wait_for_pi_control_ack(
         self,
@@ -2981,11 +2942,10 @@ class WorkerJobStore:
                 text = text.replace(secret, "[REDACTED]")
             return text
 
-        def observed_usage(stdout, status):
+        def observed_usage(stdout):
             if job.get("adapter") != "codex" or "--json" not in command or capture != "output_file":
                 return {}
-            return record_codex_usage(job, model=model, provider=runtime_evidence.get("provider_connection", {}),
-                                      started_at=started_at, status=status, stdout=stdout)
+            return {"token_usage": codex_token_usage(stdout)}
 
         running_summary = f"{label} is running."
         native_events = job.get("adapter") == "codex" and "--json" in command and not correction
@@ -3106,7 +3066,7 @@ class WorkerJobStore:
                     encoding="utf-8",
                 )
                 terminal_error = ("failed", summary, {**base_extra, "exit_code": None, "timeout_seconds": timeout_seconds,
-                                                     **observed_usage(partial_stdout, "failed")})
+                                                     **observed_usage(partial_stdout)})
             finally:
                 stop_heartbeat.set()
                 if correction and process is not None:
@@ -3152,7 +3112,7 @@ class WorkerJobStore:
             job,
             status,
             summary,
-            extra={**base_extra, "exit_code": returncode, **observed_usage(stdout, status)},
+            extra={**base_extra, "exit_code": returncode, **observed_usage(stdout)},
         ), prompt, transport_ref)
 
     @contextmanager
@@ -3293,9 +3253,6 @@ class WorkerJobStore:
                                  citations=memory.citations, packet_digest=memory.packet_digest,
                                  validation=memory.validation) if handoff is not None else None
         return _PreparedWorkerPrompt(prompt, memory, record)
-
-    def _render_worker_pickup_context(self, job_root: Path) -> str:
-        return self._validated_worker_memory(job_root).fragment
 
     def _validated_worker_memory(self, job_root: Path, *, role: str | None = None) -> _ValidatedWorkerMemory:
         from goodteam_os.memory_storage import read_bytes
@@ -4092,4 +4049,3 @@ def _last_relevant_error(stderr: str) -> str:
         if "error:" in lowered or "unexpected status" in lowered or "stream disconnected" in lowered:
             return stripped
     return ""
-

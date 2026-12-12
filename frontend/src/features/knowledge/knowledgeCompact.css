@@ -29,8 +29,7 @@
 .product-shell.product-shell--workspace .product-knowledge-page .knowledge-memory-workspace { padding: 12px; }
 .product-shell.product-shell--workspace .product-knowledge-page .knowledge-memory-records > li button { padding: 10px 12px; }
 .product-shell.product-shell--workspace .product-knowledge-page .knowledge-memory-record-body { font-size: 14px; line-height: 1.6; }
-.product-shell.product-shell--workspace .product-knowledge-page :is(small, .knowledge-memory-record-meta, .memory-provenance__notice, .memory-provenance__hit-source) { font-size: 12px; }
-.product-shell.product-shell--workspace .product-knowledge-page .knowledge-cross-memory { padding: 12px; gap: 10px; }
+.product-shell.product-shell--workspace .product-knowledge-page :is(small, .knowledge-memory-record-meta, .memory-provenance__notice) { font-size: 12px; }
 .product-shell.product-shell--workspace .product-knowledge-page :is(code, .file-location) { overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   .product-shell.product-shell--workspace .product-knowledge-page :is(.knowledge-artifacts, .knowledge-memory) { grid-template-columns: minmax(0, 1fr); }

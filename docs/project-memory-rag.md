@@ -1,10 +1,19 @@
-# Project memory retrieval with PostgreSQL
+# Historical project memory retrieval with PostgreSQL
+
+The pgvector and FastEmbed retrieval paths have been retired. Current Manager
+and Worker pickups use lexical retrieval from the project's Role memory. See
+the [Memory Model](memory-model.md) for the current behavior. Saved legacy
+configuration, indexes and frozen pickup provenance are historical records.
+PostgreSQL remains available for control-plane state and shared provider settings.
+
+The configuration steps, bounds and verification below describe the original
+implementation at the recorded revisions.
 
 Tracked by #679. Scope: help a later Manager/Worker pickup retrieve an earlier
 project lesson even when the query uses different words. This extends the
 existing memory service, Worker inputs and outcome-discovery adapter.
 
-## Configuration
+## Former configuration
 
 1. Use the existing `GOODTEAM_DATABASE_URL` and connection pool. Install pgvector
    on that PostgreSQL server, then have the database administrator run
@@ -78,7 +87,7 @@ usage/cost aggregation is not implemented and the settings UI discloses this.
 The first version indexes role memory only, not repository files or an external
 knowledge base; it does not share knowledge across roles/projects automatically.
 
-## Verification
+## Historical verification
 
 Tier 3: control plane (provider configuration and Worker input preparation),
 with isolated PG/HTTP and browser integration checks for the live path.

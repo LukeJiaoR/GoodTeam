@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from fnmatch import fnmatch
-from hashlib import sha256
 from pathlib import PurePosixPath
 
 from goodteam_os.repository_access import RepositoryAccessError
@@ -48,10 +47,6 @@ SENSITIVE_PATH_PATTERNS = (
     "*.p12",
     "*.pfx",
 )
-
-
-def hash_bytes(value: bytes) -> str:
-    return f"sha256:{sha256(value).hexdigest()}"
 
 
 def redact_observation_text(

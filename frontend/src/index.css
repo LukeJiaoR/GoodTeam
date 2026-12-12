@@ -192,22 +192,6 @@ body {
   background: var(--border-strong);
 }
 
-/* Theme transition configuration */
-.theme-transition {
-  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;
-  transition-duration: var(--transition-speed);
-  transition-timing-function: var(--transition-timing);
-}
-
-/* Card hover physics */
-.theme-card-hover {
-  transition: transform var(--transition-speed) var(--transition-timing), box-shadow var(--transition-speed) var(--transition-timing), background-color var(--transition-speed) var(--transition-timing);
-}
-.theme-card-hover:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 0 var(--border-strong);
-}
-
 /* Button active state physics */
 .duo-button-physics {
   transition: transform var(--transition-speed) var(--transition-timing), box-shadow var(--transition-speed) var(--transition-timing), opacity var(--transition-speed) var(--transition-timing);

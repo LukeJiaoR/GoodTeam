@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from goodteam_os import web
-from goodteam_os.assistant_queue import queue_project_request
+from goodteam_os.assistant_queue import project_task_proposal
 from goodteam_os.manager_tools import ManagerTools
 from goodteam_os.memory_storage import MemoryStorageError
 from goodteam_os.project_import import import_project
@@ -24,11 +24,15 @@ def test_empty_project_resumes_the_original_read_only_batch_without_git(tmp_path
     assert home["readiness"]["project_mode"] == "unconfirmed"
     assert home["git_baseline"]["scaffold_available"] is True
     assert list(root.iterdir()) == []
-    queued = queue_project_request(workspace=workspace, project_key=key, root=root,
-        request_id="first-plan", text="规划第一次迭代。")
+    text = "规划第一次迭代。"
+    task = LocalTaskStore(root, key).create_task(title=text, description=text,
+                                                role="planner", execution_policy="read_only")
+    queued = project_task_proposal(task, proposal_id="first-plan", text=text,
+                                   source="project_request", source_message_ids=["first-plan"])
     request = {"proposal_ids": [queued["id"]], "expected_revisions": {queued["id"]: queued["revision"]},
                "confirmed": True}
     store = TaskAssistantSessionStore(workspace, key)
+    store._mutate(lambda session: {**session, "queued_task_proposals": [queued]})
 
     # Retain a real pre-fix failure so Work and the Manager can explain it on read.
     batch_inputs = dict(workspace=workspace, project_key=key, root=root, project_config=project["config_path"], **request)

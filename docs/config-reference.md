@@ -17,7 +17,7 @@ flowchart TD
     Local[projects/KEY.local.yaml]
     Discovery[Project config discovery]
     Doctor[goodteam-os doctor]
-    Runtime[Workflow runtime]
+    Runtime[Project Work and task batches]
 
     Template --> Local
     Init --> Local
@@ -39,10 +39,6 @@ repos:
   root: /absolute/path/to/your/repo
 worker_backend:
   mode: fake
-task_backend:
-  mode: local
-delivery_contract:
-  required: false
 ```
 
 ## Top-Level Fields
@@ -58,21 +54,14 @@ delivery_contract:
 | `repos` | Yes | Named local repository paths GoodTeam may inspect or write. |
 | `worker_backend` | Yes | Default worker backend mode. |
 | `workers` | Optional | Per-role worker backend overrides. |
-| `task_backend` | Usually | Local task ledger backend. |
+| `repository` | Optional | GitHub `OWNER/REPO` identity used to match Issue intake. `github_repository` is also recognized. With neither field, intake uses the registered repository's `origin`. |
 | `providers` | Optional | Provider credential metadata for doctor checks. |
-| `delivery_contract` | Optional | Functional evidence requirements before release/staging decisions. |
 
-> **Worker configuration is derived, not canonical (#402).** Since the Team
-> Control Plane landed, `worker_backend`, `workers`,
-> `worker_type_settings` (including `desired_instances`), and
-> `role_model_overrides` are a compatibility view that GoodTeam rewrites from
-> the canonical team state after every team mutation. Team composition truth
-> (Role capabilities, Worker instances, runtimes, lifecycles) lives in
-> `state/projects/<KEY>/team-state.json`, with every change recorded in
-> `state/projects/<KEY>/team-events.jsonl`. Mutate teams through the Team
-> surface, the Task Assistant, or `POST /api/projects/<key>/team/commands` —
-> see `docs/team-control-plane.md`. Hand-editing the worker blocks has no
-> effect after the project's team state has been created.
+> `worker_backend` supplies the project default. Legacy per-role settings in
+> `workers`, `worker_type_settings` and `role_model_overrides` seed the first
+> Team state. Once it exists, Team owns the live per-role Worker and Manager
+> settings and records changes in its audit ledger. Apply changes through Team,
+> the Task Assistant, or `POST /api/projects/<key>/team/commands`.
 
 Project configuration supports indented mappings, lists of scalar values and
 flat bracketed lists. Quoting an item keeps a comma inside its value. Plain
@@ -182,22 +171,18 @@ Operator rules:
 - Keep `.local.yaml` out of git when paths reveal private machine details.
 - Confirm the dashboard project key before approving or dispatching work.
 
-## Operator CI Gate
+## Issue Intake and Batch Quality
 
-Known-project Issue automation must declare every check context that is required
-before review, Telegram approval, or merge. The values must match GitHub check-run
-names exactly:
+`goodteam task enqueue <issue-url>` matches an open GitHub Issue to a registered
+project and records the snapshot as a Manager conversation input. Review and
+execution then follow the ordinary project task path. Repository merge rules
+still apply to the actual Git delivery.
 
-```yaml
-required_checks:
-  backend: backend
-  frontend: frontend
-```
-
-When this mapping is omitted, the operator queries protected required-status
-contexts from the configured base branch. If neither source provides a non-empty
-set, preflight fails closed. A check that has not appeared yet remains missing;
-an unrelated successful check never satisfies this gate.
+Configure host checks and independent review for a successful batch with
+[`goodteam batch-quality`](project-batch-quality.md) and the original `run_id`.
+`required_checks` and `delivery_contract` describe the retired Operator gate
+and staging flow in historical configs. Use the batch's own acceptance
+criteria and validation receipt to assess current delivery.
 
 ## Worker Backend
 
@@ -219,7 +204,7 @@ Reference modes:
 | `pi` | Drives an optional persistent Pi RPC session; `pi-rpc` is an alias. |
 | `noop` | Produces no real worker execution. Useful for disabled paths. |
 
-Per-role overrides live under `workers`:
+For a project without Team state, legacy per-role overrides live under `workers`:
 
 ```yaml
 workers:
@@ -230,22 +215,26 @@ workers:
 
 Anything omitted falls back to `worker_backend.mode`.
 
-Use `goodteam-os doctor` after changing worker backends. Doctor should surface
-missing CLIs, missing credentials, or known auth traps before a dispatch fails.
+Use `goodteam-os doctor` after changing worker backends. Doctor reports missing
+CLIs, missing credentials, or known auth traps before dispatch. For a project
+configuration registered outside the workspace `projects/` directory, pass the
+owning workspace explicitly so Doctor can resolve its Team state.
 
-## Task Backend
-
-```yaml
-task_backend:
-  mode: local
+```sh
+goodteam-os doctor --project-config /path/to/config.yaml --workspace /path/to/workspace
 ```
 
-The local task ledger lives under the target repo's `.goodteam/` directory. This
-keeps project work inspectable without requiring an external tracker.
+## Task Ledger
+
+Work and Issue intake share the project's task ledger. File-backed projects
+store it under `.goodteam/tasks/tasks.json` in the target repository. Projects
+using PostgreSQL use the same document identity. Older configs may contain a
+`task_backend` block from the retired external tracker integration.
 
 ## Providers
 
-Provider entries are optional and are primarily used for readiness checks.
+Project YAML `providers` entries supply metadata for `doctor` readiness checks.
+Manage runtime connections and per-Agent defaults in [Settings](codex-providers.md).
 
 ```yaml
 providers:
@@ -258,17 +247,6 @@ providers:
 Do not commit secrets. Reference environment variable names or local env files;
 keep actual credentials outside version control.
 
-## Delivery Contract
-
-```yaml
-delivery_contract:
-  required: false
-```
-
-A delivery contract declares that functional evidence is required before the
-project can pass later gates. Keep contract requirements concrete enough that an
-operator can decide whether the evidence satisfies them.
-
 ## Config Safety Checklist
 
 ```text
@@ -278,7 +256,7 @@ Private machine paths live in .local.yaml.
 Worker backend mode matches available credentials.
 Doctor was run after backend/provider changes.
 Delivery standards are concrete.
-Delivery contract requirements are not vague.
+Confirmed tasks have concrete acceptance criteria.
 No secrets are committed.
 ```
 

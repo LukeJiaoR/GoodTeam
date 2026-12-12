@@ -12,9 +12,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from goodteam_os.execution import ExecutionAPI
-from goodteam_os.failure_patterns import FailurePatternLibrary
-from goodteam_os.memory import RoleMemoryStore
 from goodteam_os.projects import (
     DELIVERY_MODES,
     WORKER_MODES,
@@ -22,26 +19,15 @@ from goodteam_os.projects import (
     init_project,
     load_project_target,
 )
-from goodteam_os.smoke import run_smoke_suite
 from goodteam_os.operator_manager_intake import enqueue_github_issue
 from goodteam_os.service import DEFAULT_PORT, restart_service, service_status, stop_service
 from goodteam_os.supervisor import ComponentHeartbeat, run_supervisor
-from goodteam_os.tasks import LocalTaskStore, build_task_board, serialize_task_board
 from goodteam_os.web import serve
 from goodteam_os.workers import WorkerJobStore
 
 if TYPE_CHECKING:
     from goodteam_os.execution.correction_native import TrustedCodexCorrectionAdmission
     from goodteam_os.skills.codex_runtime import CodexReviewAdmission
-
-
-def _candidate_check_arguments(command):
-    command.add_argument("--criterion", type=int, action="append", required=True,
-                         help="Zero-based original acceptance criterion; mapping is not semantic proof")
-    command.add_argument("--seconds", type=int, default=30)
-    command.add_argument("--review-base", default="",
-                         help="Original exact base SHA for the admitted independent Reviewer.")
-    command.add_argument("argv", nargs=argparse.REMAINDER)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -132,12 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor = subparsers.add_parser("doctor")
     doctor.add_argument("--project-config", type=Path, required=True)
-
-    board = subparsers.add_parser("board")
-    board.add_argument("--project-root", type=Path, required=True)
-
-    workers = subparsers.add_parser("workers")
-    workers.add_argument("--project-root", type=Path, required=True)
+    doctor.add_argument("--workspace", type=Path, help="Workspace that owns an externally registered project configuration")
 
     worker_session = subparsers.add_parser("worker-session", help="Inspect or control a persistent worker session")
     worker_session_subparsers = worker_session.add_subparsers(dest="worker_session_command", required=True)
@@ -150,96 +131,18 @@ def build_parser() -> argparse.ArgumentParser:
         if command == "abort":
             session_command.add_argument("--reason", default="Operator requested abort")
 
-    failure_patterns = subparsers.add_parser("failure-patterns")
-    failure_patterns.add_argument("--project-root", type=Path, required=True)
-    failure_patterns.add_argument("--min-hits", type=int, default=3)
-    failure_patterns.add_argument("--min-confirmed", type=int, default=3)
-    failure_patterns.add_argument("--max-false-positive-rate", type=float, default=0.0)
-    failure_patterns.add_argument("--min-llm-triage-samples", type=int, default=5)
-
-    smoke = subparsers.add_parser("smoke")
-    smoke.add_argument("--workspace", type=Path, default=Path("."))
-    smoke.add_argument("--suite", default="contentops,self")
-    smoke.add_argument("--cycles", type=int, default=2)
-    smoke.add_argument("--autonomy", choices=["full"], default="full")
-    smoke.add_argument("--worker-mode", choices=["fake", "noop", "codex"], default="fake")
-    smoke.add_argument("--dry-run", action="store_true")
-
     inspect_local = subparsers.add_parser("local-codex-inspect", help="Inspect existing Codex without calling a model")
     inspect_local.add_argument("--codex", type=Path, required=True)
     inspect_local.add_argument("--codex-home", type=Path, required=True)
     inspect_local.add_argument("--model", required=True)
 
-    memory_append = subparsers.add_parser("memory-append")
-    memory_append.add_argument("--project-root", type=Path, required=True)
-    memory_append.add_argument("--role", required=True)
-    memory_append.add_argument("--horizon", required=True)
-    memory_append.add_argument("--text", required=True)
-    memory_append.add_argument("--source", default="")
-    memory_append.add_argument("--supersedes", default="")
-
     execution = subparsers.add_parser("execution")
     execution_subparsers = execution.add_subparsers(dest="execution_command", required=True)
 
-    for command in ("pr", "ci", "replay", "review"):
+    for command in ("replay", "review"):
         execution_command = execution_subparsers.add_parser(command)
         execution_command.add_argument("--execution-id", required=True)
         execution_command.add_argument("--project-root", type=Path, required=True)
-    review_decision = execution_subparsers.add_parser("record-review-decision")
-    review_decision.add_argument("--execution-id", required=True)
-    review_decision.add_argument("--project-root", type=Path, required=True)
-    review_decision.add_argument(
-        "--decision",
-        required=True,
-        choices=["approve", "request_changes", "reject"],
-    )
-    review_decision.add_argument("--reviewer", required=True)
-    review_decision.add_argument("--reason", default="")
-    review_decision.add_argument("--validation-receipt", default="")
-    review_decision.add_argument("--head", default="")
-    correction = execution_subparsers.add_parser("start-correction-loop")
-    correction.add_argument("--execution-id", required=True)
-    correction.add_argument("--project-root", type=Path, required=True)
-    correction.add_argument("--head", required=True)
-    correction.add_argument("--validation-receipt", required=True)
-    correction.add_argument("--max-rounds", type=int, default=3)
-    correction.add_argument("--wall-seconds", type=int, default=900)
-    stop_correction = execution_subparsers.add_parser("stop-correction-loop")
-    stop_correction.add_argument("--execution-id", required=True)
-    stop_correction.add_argument("--project-root", type=Path, required=True)
-    stop_correction.add_argument("--loop-id", required=True)
-    prepare_worker = execution_subparsers.add_parser("prepare-correction-worker")
-    for flag in ("execution-id", "loop-id", "head", "validation-receipt", "operation-id"):
-        prepare_worker.add_argument("--" + flag, required=True)
-    prepare_worker.add_argument("--project-root", type=Path, required=True)
-    prepare_worker.add_argument("--max-seconds", type=int, default=120)
-    run_worker = execution_subparsers.add_parser("run-correction-worker")
-    run_worker.add_argument("--execution-id", required=True)
-    run_worker.add_argument("--project-root", type=Path, required=True)
-    run_worker.add_argument("--job-id", required=True)
-    run_worker.add_argument("--acknowledge-external-cost", action="store_true",
-        help="Explicitly authorize one configured runtime attempt within its captured time budget; provider cost is unknown, not dollar-capped")
-    validate = execution_subparsers.add_parser("validate-candidate")
-    validate.add_argument("--execution-id", required=True)
-    validate.add_argument("--project-root", type=Path, required=True)
-    validate.add_argument("--head", required=True)
-    validate.add_argument("--operation-id", required=True)
-    _candidate_check_arguments(validate)
-    validate.add_argument("--correction-worker", default="", help="Protected correction job selecting its isolated candidate worktree")
-    continue_review = execution_subparsers.add_parser("continue-automatic-review", help="Resume the frozen automatic review without re-entering its inputs")
-    continue_review.add_argument("--execution-id", required=True)
-    continue_review.add_argument("--project-root", type=Path, required=True)
-    for correction_command in (run_worker, continue_review):
-        correction_command.add_argument("--trusted-codex-correction-policy", type=Path,
-            help="Existing exact-task native correction policy; separate from Reviewer admission.")
-    for automatic_command in (validate, continue_review):
-        automatic_command.add_argument("--local-codex-policy", type=Path, help="Existing task-bound local Reviewer policy.")
-        automatic_command.add_argument("--trusted-codex-review-policy", type=Path, help="Existing task-bound trusted native Reviewer policy.")
-        automatic_command.add_argument("--acknowledge-external-cost", action="store_true",
-            help="Acknowledge correction runtime cost within the frozen budget; does not grant runtime admission.")
-    stop_review = execution_subparsers.add_parser("stop-automatic-review", help="Stop subsequent automatic review and correction admissions")
-    stop_review.add_argument("--execution-id", required=True)
-    stop_review.add_argument("--project-root", type=Path, required=True)
     return parser
 
 
@@ -247,11 +150,10 @@ def main(argv: list[str] | None = None, *, codex_review_admission: CodexReviewAd
          codex_correction_admission: TrustedCodexCorrectionAdmission | None = None) -> int:
     args = build_parser().parse_args(argv)
     batch_quality_entry = args.command == "batch-quality" and args.quality_command == "advance"
-    correction_entry = (args.command == "execution" and args.execution_command in {
-        "run-correction-worker", "continue-automatic-review"}) or batch_quality_entry or args.command == "serve"
+    correction_entry = batch_quality_entry or args.command == "serve"
     correction_policy = getattr(args, "trusted_codex_correction_policy", None)
     if codex_correction_admission is not None and not correction_entry:
-        raise ValueError("Codex correction composition requires an explicit correction, batch-quality advance, or server startup entry.")
+        raise ValueError("Codex correction composition requires batch-quality advance or server startup.")
     if correction_policy is not None and codex_correction_admission is not None:
         raise ValueError("Choose one correction startup authority.")
     if correction_policy is not None:
@@ -280,10 +182,8 @@ def main(argv: list[str] | None = None, *, codex_review_admission: CodexReviewAd
         from goodteam_os.skills.codex_local import LocalCodexReviewAdmission
 
         codex_review_admission = LocalCodexReviewAdmission(local_policy)
-    automatic_entry = (args.command == "execution" and args.execution_command in {
-        "run", "validate-candidate", "continue-automatic-review"}) or batch_quality_entry
-    if codex_review_admission is not None and args.command != "serve" and not automatic_entry:
-        raise ValueError("This Codex Reviewer composition is supported by serve and automatic review entry points.")
+    if codex_review_admission is not None and not correction_entry:
+        raise ValueError("Codex Reviewer composition requires batch-quality advance or server startup.")
     from goodteam_os.skills.codex_runtime import review_worker_kwargs
 
     runtime_kwargs = review_worker_kwargs(codex_review_admission)
@@ -357,27 +257,14 @@ def main(argv: list[str] | None = None, *, codex_review_admission: CodexReviewAd
         )
         print(json.dumps(result, indent=2))
         print(
-            f"\nWrote {result['config_path']}. Next:\n"
-            f"  goodteam-os start \"Your idea\" --project-key {args.key.upper()} "
-            f"--project-config {result['config_path']} --workspace ./run\n"
-            f"  goodteam-os serve --workspace ./run",
+            f"\nWrote {result['config_path']}.\n"
+            "Run `goodteam restart` from the GoodTeam workspace, then open /projects and select the project.",
             file=sys.stderr,
         )
         return 0
     if args.command == "doctor":
-        target = load_project_target(args.project_config)
+        target = load_project_target(args.project_config, workspace=args.workspace)
         print(json.dumps(check_project_target(target), indent=2))
-        return 0
-    if args.command == "board":
-        payload = serialize_task_board(build_task_board(LocalTaskStore(args.project_root).list_tasks()))
-        print(json.dumps(payload, indent=2))
-        return 0
-    if args.command == "workers":
-        payload = {
-            "project_root": str(args.project_root),
-            "jobs": WorkerJobStore(args.project_root).list_jobs(),
-        }
-        print(json.dumps(payload, indent=2))
         return 0
     if args.command == "worker-session":
         store = WorkerJobStore(args.project_root)
@@ -394,55 +281,6 @@ def main(argv: list[str] | None = None, *, codex_review_admission: CodexReviewAd
             print(f"worker-session: {exc}", file=sys.stderr)
             return 2
         print(json.dumps(payload, indent=2))
-        return 0
-    if args.command == "failure-patterns":
-        payload = FailurePatternLibrary(args.project_root).routing_readiness_report(
-            min_hits=args.min_hits,
-            min_confirmed=args.min_confirmed,
-            max_false_positive_rate=args.max_false_positive_rate,
-            min_llm_triage_samples=args.min_llm_triage_samples,
-        )
-        print(json.dumps(payload, indent=2))
-        return 0
-    if args.command == "smoke":
-        payload = run_smoke_suite(
-            workspace=args.workspace,
-            suites=[suite.strip() for suite in args.suite.split(",") if suite.strip()],
-            cycles=args.cycles,
-            autonomy=args.autonomy,
-            dry_run=args.dry_run,
-            worker_mode=args.worker_mode,
-        )
-        print(json.dumps(payload, indent=2))
-        return 0 if payload.get("status") in {"passed", "planned"} else 1
-    if args.command == "memory-append":
-        store = RoleMemoryStore(args.project_root)
-        event_path = store.event_path(args.role)
-        before_count = (
-            sum(1 for line in event_path.read_text(encoding="utf-8").splitlines() if line.strip())
-            if event_path.is_file()
-            else 0
-        )
-        kwargs = {
-            "horizon": args.horizon,
-            "text": args.text,
-            "source": args.source,
-        }
-        if args.supersedes:
-            kwargs["supersedes"] = args.supersedes
-        try:
-            event = store.append_memory_event(args.role, **kwargs)
-        except ValueError as exc:
-            print(f"memory-append: {exc}", file=sys.stderr)
-            return 2
-        after_count = sum(1 for line in event_path.read_text(encoding="utf-8").splitlines() if line.strip())
-        payload = {
-            "status": "ok" if after_count > before_count else "deduped",
-            "role": event["role_key"],
-            "horizon": event["horizon"],
-            "source": event.get("source", ""),
-        }
-        print(json.dumps(payload))
         return 0
     if args.command == "batch-retire-worker":
         from goodteam_os.project_iteration_recovery import retire_project_batch_worker
@@ -486,7 +324,11 @@ def main(argv: list[str] | None = None, *, codex_review_admission: CodexReviewAd
         return 0
     if args.command == "execution":
         try:
-            payload = _run_execution_command(args, **runtime_kwargs, **correction_runtime_kwargs)
+            from goodteam_os.execution.api import ExecutionAPI
+
+            api = ExecutionAPI(args.project_root)
+            reader = api.get_review_workbench if args.execution_command == "review" else api.replay
+            payload = reader(args.execution_id)
         except ValueError as exc:
             print(f"execution: {exc}", file=sys.stderr)
             return 2
@@ -523,58 +365,6 @@ def _print_service_status(payload: dict[str, object]) -> None:
                 f"{name.title()}: {component.get('status', 'unknown')} "
                 f"(ready={str(bool(component.get('ready'))).lower()}, restarts={component.get('restart_count', 0)})"
             )
-
-
-def _run_execution_command(args: argparse.Namespace, *, codex_review_admission=None,
-                           codex_correction_admission=None) -> dict[str, object]:
-    from goodteam_os.skills.codex_runtime import review_worker_kwargs
-    from goodteam_os.execution.correction_native import correction_worker_kwargs
-
-    api = ExecutionAPI(args.project_root, **review_worker_kwargs(codex_review_admission),
-                       **correction_worker_kwargs(codex_correction_admission))
-    if args.execution_command == "pr":
-        return api.create_or_reuse_pr(args.execution_id)
-    if args.execution_command == "ci":
-        return api.observe_ci(args.execution_id)
-    if args.execution_command == "replay":
-        return api.replay(args.execution_id)
-    if args.execution_command == "review":
-        return api.get_review_workbench(args.execution_id)
-    if args.execution_command == "start-correction-loop":
-        return api.start_correction_loop(args.execution_id, receipt_id=args.validation_receipt, head_sha=args.head,
-                                         max_rounds=args.max_rounds, wall_seconds=args.wall_seconds)
-    if args.execution_command == "stop-correction-loop":
-        return api.stop_correction_loop(args.execution_id, loop_id=args.loop_id)
-    if args.execution_command == "prepare-correction-worker":
-        return api.prepare_correction_worker(args.execution_id, loop_id=args.loop_id, head_sha=args.head,
-            receipt_id=args.validation_receipt, operation_id=args.operation_id, max_seconds=args.max_seconds)
-    if args.execution_command == "run-correction-worker":
-        return api.run_correction_worker(args.execution_id, args.job_id,
-            acknowledge_external_cost=args.acknowledge_external_cost)
-    if args.execution_command == "validate-candidate":
-        command = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
-        optional = {"correction_worker": args.correction_worker} if args.correction_worker else {}
-        return api.validate_and_review_candidate(args.execution_id, operation_id=args.operation_id, head_sha=args.head,
-            argv=command, criteria=args.criterion, seconds=args.seconds, review_base=args.review_base,
-            acknowledge_external_cost=args.acknowledge_external_cost, **optional)
-    if args.execution_command == "continue-automatic-review":
-        return api.advance_automatic_review(args.execution_id, acknowledge_external_cost=args.acknowledge_external_cost)
-    if args.execution_command == "stop-automatic-review":
-        return api.stop_automatic_review(args.execution_id)
-    if args.execution_command == "record-review-decision":
-        if args.validation_receipt or args.head:
-            if not args.validation_receipt or not args.head:
-                raise ValueError("Both --validation-receipt and --head are required")
-            return api.attest_candidate_review(args.execution_id, receipt_id=args.validation_receipt,
-                                              head_sha=args.head, reviewer=args.reviewer,
-                                              decision=args.decision, reason=args.reason)
-        return api.record_review_decision(
-            args.execution_id,
-            args.decision,
-            args.reviewer,
-            args.reason,
-        )
-    raise ValueError(f"Unknown execution command: {args.execution_command}")
 
 
 if __name__ == "__main__":

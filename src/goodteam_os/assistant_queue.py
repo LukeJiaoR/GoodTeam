@@ -1,11 +1,12 @@
 """[INPUT]: 项目任务账、任务摘要与会话。
-[OUTPUT]: 绑定原任务卡的队列提案、校验及待确认条目。
+[OUTPUT]: 绑定原任务卡的队列提案、校验、待确认条目及旧搜索授权撤销记录。
 [POS]: Manager 与人工请求共用的队列。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 
 from datetime import UTC, datetime
 from hashlib import sha256
+import json
 from uuid import uuid4
 
 from goodteam_os.assistant_requests import conversation_lock, response
@@ -72,7 +73,7 @@ def _apply(session, request):
                             source_message_ids=[*proposal["source_message_ids"], message_id])
             # Editing the Manager's exact task removes its source binding.
             # The result is ordinary human-authored work, not a prior decision.
-            for field in ("project_task_id", "project_task_digest", "source_event_id"):
+            for field in ("project_task_id", "project_task_digest", "source_event_id", "web_search"):
                 proposal.pop(field, None)
             proposal["source"] = "human_edited"
         elif action == "discard_queued_task":
@@ -127,6 +128,7 @@ def project_task_proposal(task, *, proposal_id, text, source, source_message_ids
         "source": source, "source_message_ids": source_message_ids,
         "status": "queued", "confirmed": False, "run_id": "", "created_at": datetime.now(UTC).isoformat(),
         "project_task_id": task["id"], "project_task_digest": task_evidence_digest(task),
+        **({"web_search": task["web_search"]} if task.get("web_search") is not None else {}),
     }
 
 
@@ -141,9 +143,6 @@ def _project_task_request(task):
     domains = task.get("write_domains") or []
     if domains:
         parts.append("Declared write scope (must be independently enforced): " + ", ".join(domains))
-    if task.get("web_search") is not None:
-        import json
-        parts.append("Explicit Web Search allowance (not an amount budget): " + json.dumps(task["web_search"], sort_keys=True))
     return "\n\n".join(parts)
 
 
@@ -204,7 +203,7 @@ def queue_manager_iteration_choice(*, workspace, project_key, root, expected_bac
                 # A recommendation is bound to its Manager event. Only human-authored text has source message IDs.
                 proposal = project_task_proposal(task, proposal_id=proposal_id, text=_project_task_request(task),
                                                  source="manager_project_iteration", source_message_ids=[])
-                proposal.update(source_event_id=event_id, web_search=task.get("web_search"))
+                proposal["source_event_id"] = event_id
                 prepared.append(proposal)
 
             def append(session):
@@ -244,99 +243,78 @@ def queue_manager_iteration_choice(*, workspace, project_key, root, expected_bac
 
 
 def configure_queued_search(store, root, project_key, request):
-    """Explicit user configuration only; retain task identity and invalidate old confirmation.
+    """Remove a retired capability from an unconfirmed original task.
 
-    Caller owns the conversation lock. A crash between ledger and queue writes
-    fails closed at the existing digest check; it never starts a Worker.
+    Caller owns the conversation lock. An interrupted write can finish only
+    when restoring the old allowance reproduces the earlier task digest.
     """
-    from goodteam_os.web_search import search_policy
-    from goodteam_os.providers import ProviderStore
-
-    if request.get("confirmed") is not True or "web_search" not in request:
-        raise ValueError("Explicit search configuration confirmation is required.")
-    policy = search_policy(request["web_search"])
-    if policy is not None:
-        ProviderStore().resolve(policy["provider"])
+    if request.get("confirmed") is not True or request.get("web_search", False) is not None:
+        raise ValueError("Web Search has been retired. Confirm removal of the original allowance.")
     tasks = LocalTaskStore(root, project_key)
     with tasks._lock():
         session = store.read()
         proposal = next((item for item in session.get("queued_task_proposals", [])
                          if item["id"] == request.get("proposal_id")), None)
-        if (proposal is None or proposal.get("status") != "queued" or proposal.get("confirmed")
+        if (proposal is None or proposal.get("status") not in {"queued", "selected"} or proposal.get("confirmed")
                 or proposal.get("run_id") or proposal.get("batch_run_id")
                 or type(request.get("expected_revision")) is not int
-                or proposal["revision"] != request["expected_revision"] or not proposal.get("project_task_id")):
-            raise ValueError("Reload an unconfirmed queued project task before configuring search.")
-        task = require_queued_project_task(root, project_key, proposal)
-        original = tasks._read()
-        if policy is not None and not (task.get("execution_policy", "workspace_write") == "workspace_write"
-                or task.get("execution_policy") == "read_only" and task.get("role") in {"research", "planner"}):
-            raise ValueError("Task Web Search requires an explicitly authorized supported Worker task.")
-        updated = {**task, "updated_at": datetime.now(UTC).isoformat()}
-        if policy is None:
-            updated.pop("web_search", None)
-        else:
-            updated["web_search"] = policy
-        ledger = {**original, "tasks": [updated if item["id"] == task["id"] else item for item in original["tasks"]]}
-        tasks._write(ledger)
+                or proposal["revision"] != request["expected_revision"] or not proposal.get("project_task_id")
+                or any(proposal["id"] in batch.get("proposal_ids", [])
+                       or proposal["project_task_id"] in batch.get("task_ids", [])
+                       for batch in session.get("project_task_batches", {}).values())):
+            raise ValueError("Reload the unconfirmed queued project task before removing retired Web Search.")
+        draft = (session.get("proposed_task") or {}) if proposal["status"] == "selected" else None
+        if draft is not None and (
+                draft.get("status") not in {"draft", "confirmed"} or draft.get("run_id") or draft.get("batch_run_id")
+                or draft.get("pending_change")
+                or any(draft.get(key) != proposal.get(key) for key in (
+                    "id", "revision", "project_task_id", "project_task_digest", "exact_request"))):
+            raise ValueError("The selected draft no longer matches the unconfirmed queue revision.")
+        allowance = proposal.get("web_search")
+        if allowance is None:
+            raise ValueError("The original task has no retired Web Search allowance to remove.")
+        task = tasks.get_task(proposal["project_task_id"])
+        ledger_already_updated = "web_search" not in task
+        prior_task = {**task, "web_search": allowance} if ledger_already_updated else task
+        if prior_task.get("web_search") != allowance or task_evidence_digest(prior_task) != proposal["project_task_digest"]:
+            raise ValueError("The project task changed; obtain a new recommendation to remove retired Web Search.")
+        updated = require_queued_project_task(root, project_key, {
+            **proposal, "project_task_digest": task_evidence_digest(task),
+        })
+        updated.pop("web_search", None)
+        original = None
+        if not ledger_already_updated:
+            original = tasks._read()
+            ledger = {**original, "tasks": [updated if item["id"] == task["id"] else item for item in original["tasks"]]}
+            tasks._write(ledger)
         try:
-            text = (proposal["exact_request"] if proposal.get("source") == "manager_conversation"
-                    else _project_task_request(updated))
+            text = proposal["exact_request"]
+            if proposal.get("source") != "manager_conversation":
+                text = text.removesuffix("\n\nExplicit Web Search allowance (not an amount budget): "
+                                         + json.dumps(allowance, sort_keys=True))
+
             def apply(current):
                 item = next(item for item in current["queued_task_proposals"] if item["id"] == proposal["id"])
-                item.update(project_task_digest=task_evidence_digest(updated), exact_request=text,
-                            revision=proposal["revision"] + 1, web_search=policy)
-                current["timeline"].append({"message_id": f"search-config:{item['id']}:{item['revision']}",
-                    "actor": "user", "event": "queued_search_configured", "content": text,
-                    "created_at": datetime.now(UTC).isoformat(),
-                    "details": {"proposal_id": item["id"], "web_search": policy, "execution_started": False}})
+                fields = {"project_task_digest": task_evidence_digest(updated), "exact_request": text,
+                          "revision": proposal["revision"] + 1}
+                item.update(fields)
+                item.pop("web_search", None)
+                details = {"proposal_id": item["id"], "execution_started": False}
+                if draft is not None:
+                    current["proposed_task"].update(fields)
+                    current["proposed_task"].pop("web_search", None)
+                    if draft.get("confirmed"):
+                        details["revoked_draft_confirmation"] = {"revision": draft["revision"],
+                            "selected_team_revision": draft.get("selected_team_revision")}
+                        current["proposed_task"].update(confirmed=False, status="draft")
+                        current["proposed_task"].pop("selected_team_revision", None)
+                        current["status"] = "waiting_for_human"
+                current["timeline"].append({"message_id": f"search-removed:{item['id']}:{item['revision']}",
+                    "actor": "user", "event": "queued_search_removed", "content": text,
+                    "created_at": datetime.now(UTC).isoformat(), "details": details})
                 return current
             store._mutate(apply)
         except Exception:
-            tasks._write(original)
+            if original is not None:
+                tasks._write(original)
             raise
-
-
-def queue_project_request(*, workspace, project_key, root, request_id, text,
-                          acceptance_criteria=None, runtime_request=None, metadata=None):
-    """Adapt an unassigned request into an ordinary Planner task in this queue.
-
-    Planner methods decide the decomposition. This intake neither implements the
-    request nor invents Worker assignments from natural-language text.
-    """
-    identity = sha256(f"project-request:{project_key}:{request_id}".encode()).hexdigest()
-    reference = "project-request:" + identity
-    store = TaskAssistantSessionStore(workspace, project_key)
-    tasks = LocalTaskStore(root, project_key)
-    with conversation_lock(store):
-        session = store.read()
-        old = next((item for item in session.get("queued_task_proposals", []) if item["id"] == identity), None)
-        criteria = list(acceptance_criteria or [])
-        runtime = dict(runtime_request or {})
-        context = dict(metadata or {})
-        if old:
-            if (old["exact_request"] != text or old.get("runtime_request", {}) != runtime
-                    or old.get("request_metadata", {}) != context or old.get("request_criteria", []) != criteria):
-                raise ValueError("This request ID already names different task input.")
-            return old
-        matches = [task for task in tasks.list_tasks() if reference in task.get("external_refs", [])]
-        if len(matches) > 1:
-            raise ValueError("The original request task identity is ambiguous.")
-        task = matches[0] if matches else tasks.create_task(
-            title=text.splitlines()[0][:180], description=text, role="planner",
-            execution_policy="read_only", acceptance_criteria=criteria,
-            external_refs=[reference],
-        )
-        if (task["description"] != text or task["acceptance_criteria"] != criteria or task["role"] != "planner"
-                or task.get("execution_policy") != "read_only" or task.get("dependencies")
-                or task.get("worker_id") or task.get("delegation") or task.get("web_search")
-                or task.get("write_domains")):
-            raise ValueError("The original request task changed before queue publication.")
-        proposal = project_task_proposal(task, proposal_id=identity, text=text,
-                                         source="project_request", source_message_ids=[request_id])
-        proposal.update(runtime_request=runtime, request_metadata=context, request_criteria=criteria)
-        def enqueue(current):
-            current.setdefault("queued_task_proposals", []).append(proposal)
-            return current
-        store._mutate(enqueue)
-        return proposal

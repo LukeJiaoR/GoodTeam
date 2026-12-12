@@ -4,8 +4,6 @@ version = "0.1.0"
 description = "Local-first control layer for AI software delivery"
 requires-python = ">=3.11"
 dependencies = [
-  "pyTelegramBotAPI>=4.0",
-  "openai>=2,<3",
   "httpx[socks]>=0.28,<1",
   "rank-bm25>=0.2.2",
   "PyYAML>=6.0.2,<7",
@@ -23,7 +21,6 @@ dev = [
   "pytest>=8.0.0",
   "ruff>=0.5.0"
 ]
-embeddings = ["fastembed>=0.3"]
 
 [project.scripts]
 goodteam = "goodteam_os.cli:main"

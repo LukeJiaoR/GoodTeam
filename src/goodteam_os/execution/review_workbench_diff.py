@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from goodteam_os.execution.models import LedgerEvent
-from goodteam_os.execution.pr_diff_contract import artifact_json_path
 
 
 _DIFF_GIT_RE = re.compile(r"^diff --git a/(.*?) b/(.*?)$")
@@ -15,7 +14,7 @@ _HUNK_RE = re.compile(r"^@@ -(?P<old>\d+)(?:,(?P<old_count>\d+))? \+(?P<new>\d+)
 
 
 def diff_surface(project_root: Path, execution_id: str, events: list[LedgerEvent]) -> dict[str, Any]:
-    path = artifact_json_path(project_root, execution_id)
+    path = project_root / ".goodteam" / "executions" / execution_id / "artifacts" / "pr-diff.json"
     if path.is_file():
         return _diff_from_artifact(project_root, path)
 
@@ -95,11 +94,6 @@ def _diff_summary(changed_files: Any) -> str:
     additions = sum(_int(file.get("additions")) for file in files)
     deletions = sum(_int(file.get("deletions")) for file in files)
     return f"{len(changed_files)} files changed (+{additions}/-{deletions})"
-
-
-def parse_unified_diff(patch: str) -> list[dict[str, Any]]:
-    files, malformed = _parse_unified_diff_result(patch)
-    return [] if malformed else files
 
 
 def _parse_unified_diff_result(patch: str) -> tuple[list[dict[str, Any]], bool]:

@@ -147,13 +147,13 @@ def _request(values: dict[str, Any]) -> dict[str, Any]:
     elif (request.get("method_loading_mode") not in ORDINARY_METHODS
           or request["method_workspace_mode"] != "dispatch_isolated"):
         raise SkillError("ordinary_method_workspace_unsupported", "Method workspace must retain the original isolated dispatcher.")
-    if request.get("web_search") is None:
+    legacy_search = request.get("web_search")
+    if legacy_search is None:
         request.pop("web_search", None)  # Preserve historical request digests.
-    else:
-        from goodteam_os.web_search import search_policy
-        if request.get("method_loading_mode") not in ORDINARY_PI_METHODS:
-            raise SkillError("ordinary_method_search_unsupported", "Search is not authorized for this strict method request.")
-        request["web_search"] = search_policy(request["web_search"])
+    elif (request.get("method_loading_mode") not in ORDINARY_PI_METHODS
+          or not isinstance(legacy_search, dict)
+          or set(legacy_search) != {"provider", "model", "max_requests", "timeout_seconds"}):
+        raise SkillError("ordinary_method_search_unsupported", "Invalid historical Web Search request evidence.")
     # Ordinary method-bearing batch jobs keep the same task/track attribution.
     # These fields are part of the immutable request, not runtime authority.
     for key in ("project_task_id", "track_id"):
@@ -343,7 +343,7 @@ def create_skill_worker_job(store, values: dict[str, Any], *, capture_provider=F
         raise SkillError("review_retry_identity", "A Reviewer retry cannot be its own original job.")
     with _request_lock(operator, job_id) as authority_fd:
         previous = locks.find_snapshot(command_key=job_id)
-        if capture_provider:
+        if capture_provider and (previous or request.get("web_search") is None):
             from goodteam_os.providers import ProviderStore
 
             reference = (previous["snapshot"]["job_input"]["request"].get("provider_connection")

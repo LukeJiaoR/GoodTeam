@@ -20,8 +20,7 @@ from goodteam_os.tasks import LocalTaskStore
 from goodteam_os.project_readiness import ProjectReadinessStore
 from goodteam_os.project_registry import ProjectRegistry
 from goodteam_os.team_control_plane import TeamControlPlaneStore
-from goodteam_os.execution import ExecutionLedger
-from goodteam_os.execution.idempotency import execution_id_from_task
+from goodteam_os.execution.ledger import ExecutionLedger
 from test_dispatch_isolation import repository
 
 
@@ -42,7 +41,7 @@ def postgres(monkeypatch, tmp_path):
 
 
 def test_legacy_import_preserves_authority_identity_and_rejects_overwrite(tmp_path, monkeypatch, postgres):
-    from test_execution_ledger import _task, _run, _event
+    from tests.review_workbench_helpers import seed_ledger
 
     source = repository(tmp_path / "source")
     session = TaskAssistantSessionStore(tmp_path, "DEMO")
@@ -63,9 +62,7 @@ def test_legacy_import_preserves_authority_identity_and_rejects_overwrite(tmp_pa
     registry = ProjectRegistry()
     registry.register_project(tmp_path / "projects" / "demo.local.yaml", root=source, key="DEMO")
     ledger = ExecutionLedger(source)
-    execution_id = execution_id_from_task(_task().task_id)
-    execution_paths = [ledger.create_task(_task()), ledger.create_run(_run(execution_id)),
-                       ledger.append_event(_event("original-event", execution_id))]
+    execution_id, execution_paths = seed_ledger(source)
 
     def extra_state():
         return (readiness.read("DEMO"), team.read(), team.read_events(), registry.list_registered_projects(),

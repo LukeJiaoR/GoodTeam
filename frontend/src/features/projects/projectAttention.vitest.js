@@ -13,7 +13,7 @@ function project(items = [preparation]) {
     attention: { schema_version: 'project_attention.v1', items, counts: { blocked: 0, needs_input: items.length, total: items.length } } };
 }
 function state() {
-  return { project_assistant: { project_key: 'A' },
+  return { project_assistant: { schema_version: 'project_assistant.v1', project_key: 'A' },
     team_workspace: { schema_version: 'team_workspace.v1',
       attention_request: { id: 'project-preparation:prep-1:commands', kind: 'project_preparation', step_id: 'commands' } } };
 }
@@ -36,7 +36,7 @@ test('attention links preserve the exact target and encode project identity', ()
 describe('exact current resource binding', () => {
   test('readiness requires the same execution and step; another step is not substituted', () => {
     const projects = [project([preparation])];
-    const data = state(); data.active_run = false;
+    const data = state();
     data.team_workspace.attention_request = { id: 'project-preparation:prep-1:commands', kind: 'project_preparation', step_id: 'commands' };
     const selection = { ...preparation };
     expect(resolve({ projects, selection, data })).toMatchObject({ status: 'current', target: 'preparation' });
@@ -45,7 +45,7 @@ describe('exact current resource binding', () => {
     projects[0].readiness.execution.id = 'prep-2';
     expect(resolve({ projects, selection, data })).toEqual({ status: 'changed' });
   });
-  test.each([null, { id: 'project-mode:1', kind: 'project_mode' }])('resolved preparation cannot remain current when Work moved to %s', attention => {
+  test.each([null, { id: 'task-start-resume', kind: 'task_start_resume' }])('resolved preparation cannot remain current when Work moved to %s', attention => {
     const data = state(); data.team_workspace.attention_request = attention;
     expect(resolve({ data, selection: preparation, projects: [project([preparation])] }))
       .toEqual({ status: attention ? 'changed' : 'unavailable' });
@@ -67,6 +67,10 @@ describe('exact current resource binding', () => {
     const projects = [project([proposal])];
     const data = state(); data.project_assistant.proposed_task = { id: 'draft-1', needs_clarification: true };
     expect(resolve({ projects, data, selection: proposal })).toMatchObject({ status: 'current', target: 'draft' });
+    data.team_workspace.mission = { project_key: 'A' };
+    data.project_assistant.project_key = 'B';
+    expect(resolve({ projects, data, selection: proposal })).toEqual({ status: 'unavailable' });
+    data.project_assistant.project_key = 'A';
     data.project_assistant = { ...data.project_assistant, proposed_task: { id: 'draft-2', needs_clarification: true } };
     expect(resolve({ projects, data, selection: proposal })).toEqual({ status: 'changed' });
     data.project_assistant.proposed_task = { ...data.project_assistant.proposed_task, id: 'draft-1', status: 'cancelled' };

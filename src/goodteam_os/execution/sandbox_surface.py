@@ -6,9 +6,9 @@ from typing import Any
 from goodteam_os._local_json import read_json_object
 from goodteam_os.execution.models import LedgerEvent
 from goodteam_os.execution.review_workbench_contract import json_ready
-from goodteam_os.execution.sandbox_policy import REDACTION_MARKER
 
 
+REDACTION_MARKER = "[REDACTED]"
 SANDBOX_SCHEMA_VERSION = "sandbox.v1"
 RUNTIME_SURFACE_KEYS = (
     "runtime_adapter",

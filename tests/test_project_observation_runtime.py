@@ -15,7 +15,6 @@ from native_observation_fixtures import NativeObservationFixture
 
 
 def test_native_reports_feed_existing_observer_and_budget_once_per_new_evidence(tmp_path, monkeypatch):
-    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
     fixture = NativeObservationFixture(tmp_path, monkeypatch)
     workers = WorkerJobStore(tmp_path)
     job = workers.create_job(run_id="attempt", role="implementation", adapter="codex", task="Implement task",

@@ -29,8 +29,8 @@ Workspace chat → Projects → Work / Team / Knowledge
 - Confirm a displayed Manager recommendation to queue and run it in one action.
 - Team exposes project-owned Roles and Worker configuration.
 - Knowledge exposes repository understanding and memory.
-- Settings exposes appearance and language controls in the workspace and project shell.
-- The dashboard can read historical server-action audits and execution evidence. The legacy launch and server-action POSTs are retired.
+- Settings exposes appearance, language, API connections and Agent defaults. Project Roles and Workers use the Team settings.
+- Historical server-action audits and Issue execution evidence remain readable. The [cleanup audit](audit/core-loop-cleanup-2026-12-11.md) indexes the retired entry points and migration behavior.
 
 ## Current control-plane model
 

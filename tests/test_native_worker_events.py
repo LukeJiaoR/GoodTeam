@@ -12,7 +12,6 @@ from goodteam_os.workers import WorkerJobStore
 
 
 def test_native_role_context_streams_before_completion_and_stop_owns_exact_job(tmp_path, monkeypatch):
-    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
     monkeypatch.setenv("GOODTEAM_WORKER_MAX_ATTEMPTS", "3")
     root = tmp_path / "disposable-project"
     root.mkdir()

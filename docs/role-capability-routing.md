@@ -1,5 +1,7 @@
 # Runtime source governs artifact routing
 
+> Historical record of fixed Workflow artifact routing. Current project batches resolve Roles and Workers through [Team runtime source](role-runtime-source.md).
+
 User outcome: explicitly chosen Runtime configuration determines whether the
 existing Workflow calls a Worker for an artifact, rather than accidentally using
 an internal template because of an unrelated fixed Role member.

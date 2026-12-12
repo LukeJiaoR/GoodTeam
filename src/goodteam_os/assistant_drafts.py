@@ -91,7 +91,7 @@ def edit_draft(store, request):
                         source_message_ids=[*proposal["source_message_ids"], message_id], pending_change=None)
         proposal.pop("needs_clarification", None)
         # A human edit is a new task, not the Manager-selected source task.
-        for field in ("project_task_id", "project_task_digest", "source_event_id"):
+        for field in ("project_task_id", "project_task_digest", "source_event_id", "web_search"):
             proposal.pop(field, None)
         proposal["source"] = "human_edited"
         session["proposed_task"] = proposal
@@ -117,7 +117,7 @@ def resolve_draft(store, request):
             proposal["source_message_ids"] = (([*proposal["source_message_ids"]] if choice == "append" else [])
                                               + change.get("source_message_ids", [change["message_id"]]))
             proposal.pop("needs_clarification", None)
-            for field in ("project_task_id", "project_task_digest", "source_event_id"):
+            for field in ("project_task_id", "project_task_digest", "source_event_id", "web_search"):
                 proposal.pop(field, None)
             proposal["source"] = "human_edited"
         proposal.update(revision=proposal["revision"] + 1, pending_change=None)
@@ -167,7 +167,7 @@ def _bind_draft_to_task(root, project_key, session, proposal):
                   acceptance_criteria=assignment.get("acceptance_criteria", []),
                   dependencies=assignment.get("dependencies", []),
                   external_refs=[reference])
-    for name in ("write_domains", "worker_id", "delegation", "web_search"):
+    for name in ("write_domains", "worker_id", "delegation"):
         if name in assignment:
             fields[name] = assignment[name]
     if fields.get("execution_policy") == "read_only" and fields.get("write_domains") == []:
@@ -191,7 +191,8 @@ def _bind_draft_to_task(root, project_key, session, proposal):
                     [] if name in {"dependencies", "acceptance_criteria", "write_domains"} else None)
            != value for name, value in fields.items() if name != "external_refs"):
         raise ValueError("The draft differs from its original task card.")
-    return {**proposal, "project_task_id": task["id"], "project_task_digest": task_evidence_digest(task)}
+    return {**proposal, "project_task_id": task["id"], "project_task_digest": task_evidence_digest(task),
+            **({"web_search": task["web_search"]} if task.get("web_search") is not None else {})}
 
 
 def start_selected_project_task(service, *, project_key, root, request):
@@ -272,7 +273,9 @@ def start_selected_project_task(service, *, project_key, root, request):
                         raise SkillError("team_unavailable", "The confirmed project Team is unavailable.")
                     if team["revision"] != expected_team_revision:
                         raise SkillConflict("team_revision_changed", "Team changed after confirmation; review it before starting.")
-            require_queued_project_task(root, project_key, proposal)
+            task = require_queued_project_task(root, project_key, proposal)
+            if task and task.get("web_search") is not None:
+                raise ValueError("Remove retired Web Search from the selected task in Work before confirming execution.")
             if request.get("action") == "confirm_task":
                 store.confirm_task(proposal_id, expected_revision=revision, selected_team_revision=expected_team_revision)
             else:

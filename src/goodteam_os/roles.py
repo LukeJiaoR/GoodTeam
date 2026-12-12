@@ -40,7 +40,3 @@ def stable_role_prompt(role_key: str, config_path: Path = DEFAULT_ROLE_CONFIG_PA
         "Concrete task instructions belong in task.md. Project evidence belongs in context.md.",
     ]
     return "\n".join(lines) + "\n"
-
-
-def context_file_specs(config_path: Path = DEFAULT_ROLE_CONFIG_PATH) -> dict[str, list[dict[str, str]]]:
-    return deepcopy(load_role_config(config_path).get("context_sources", {}))

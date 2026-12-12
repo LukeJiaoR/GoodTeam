@@ -181,21 +181,18 @@ source; their own `id` identifies the execution invocation.
 
 ## Migration from the legacy worker model
 
-The legacy project config stored team composition in YAML blocks
-(`worker_backend`, `workers`, `worker_type_settings` with
-`desired_instances`, `role_model_overrides`). These blocks are **no longer
-the canonical worker representation**; they survive only as a derived
-compatibility view that the control plane rewrites after each mutation so
-diagnostics and not-yet-migrated readers keep working.
+When no Team state exists, GoodTeam reads the project YAML's Worker backend,
+role settings, instance counts and model overrides. Once the migration commits,
+Team supplies live Manager and per-role Worker settings to dispatch and
+diagnostics. The YAML retains project identity, the project-wide backend default
+and input for older projects. Team changes write the state and audit ledger.
 
 Lazy migration (`ensure_team_state` → `build_team_state_from_legacy_config`):
 
-- Runs once per project at an explicit team touchpoint (Team surface, chat
-  turn, workflow start, control-plane command, settings bridge) — never on
-  rejected/failing requests.
-- Every catalog Role becomes an **enabled** TeamRole (all roles were
-  dispatchable before the control plane existed), so no capability silently
-  disappears.
+- Runs once per project at an explicit team touchpoint such as the Team
+  surface, a chat turn, batch confirmation, or a control-plane command.
+- Roles from the legacy baseline and roles that the project explicitly
+  configured become enabled TeamRoles.
 - `desired_instances = N` materializes N deterministically named workers
   (`<role>-a`, `<role>-b`, …) with the role's runtime copied onto each.
 - The orchestrator keeps a single logical owner record under `manager`.
@@ -207,13 +204,11 @@ composition policy is unchanged by this refactor.
 
 ## API surface
 
-- `GET /api/state` (project payload) and `GET /api/projects/<key>/team` —
-  current capability view plus recent ledger events.
+- `GET /api/state` (project payload) includes the current capability view.
+  `GET /api/projects/<key>/team` also includes recent ledger events.
 - `POST /api/projects/<key>/team/commands` — the canonical mutation entry
   point (`{commands: [...], reason, command_key?}`); returns the decision id,
   emitted events, and the refreshed view.
 - `GET /api/projects/<key>/team/events` — the append-only decision ledger.
-- `POST /api/project-config` — deprecated role-keyed settings bridge;
-  translates the legacy payload onto control-plane commands.
 - Task Assistant actions `confirm_team_decision` / `dismiss_team_decision`
   approve or dismiss a Manager-proposed team decision.

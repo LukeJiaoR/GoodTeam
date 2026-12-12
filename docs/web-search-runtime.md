@@ -1,5 +1,7 @@
 # Opt-in Pi Web Search (#701)
 
+> Historical design for the retired Pi hosted Web Search. Read the [cleanup audit](audit/core-loop-cleanup-2026-12-11.md) for queued tasks and historical Worker receipts.
+
 This increment attaches `goodteam_web_search` to the existing ordinary Pi RPC
 runtime. It is not another Worker engine or a Researcher-specific path. Protected
 Skill/Input/Correction runtimes stay excluded; their admission contracts must not

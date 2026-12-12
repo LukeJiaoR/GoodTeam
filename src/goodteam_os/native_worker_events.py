@@ -42,6 +42,30 @@ class NativeWorkerAborted(RuntimeError):
         self.stdout, self.stderr = stdout, stderr
 
 
+def codex_token_usage(stdout: str) -> dict[str, int] | None:
+    """Summarize only counters reported by complete turns in this invocation."""
+    totals = dict.fromkeys(("input_tokens", "cached_input_tokens", "output_tokens"), 0)
+    turns = 0
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "turn.completed":
+            continue
+        usage = event.get("usage")
+        if not isinstance(usage, dict) or any(type(usage.get(key)) is not int or usage[key] < 0 for key in totals):
+            continue
+        if usage["cached_input_tokens"] > usage["input_tokens"]:
+            continue
+        turns += 1
+        for key in totals:
+            totals[key] += usage[key]
+    if not turns:
+        return None
+    return {**totals, "total_tokens": totals["input_tokens"] + totals["output_tokens"], "turns": turns}
+
+
 def native_worker_capabilities(job_root: Path) -> dict:
     with _process_lock:
         owner = _processes.get(str(job_root.resolve()))

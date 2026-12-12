@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from goodteam_os._local_json import read_json_object
 from goodteam_os.skills.filesystem import directory, regular_file
 from goodteam_os.skills.models import SkillError
 from goodteam_os.skills.review_sources import _Git
@@ -21,8 +22,6 @@ def builder_source(project_root, snapshot, worker):
     from goodteam_os.workers import WorkerJobStore
     from .ledger import ExecutionLedger
     from .models import ExecutionRunStatus
-    from .orchestrator import _require_snapshot_run
-    from .sandbox import SandboxService
 
     if worker != snapshot.job_id:
         raise TaskInputError("validation_builder_mismatch")
@@ -33,10 +32,14 @@ def builder_source(project_root, snapshot, worker):
         run = ExecutionLedger(project_root).read_run(snapshot.execution_id)
         if run is None or run.status is not ExecutionRunStatus.SUCCEEDED:
             raise TaskInputError("validation_builder_incomplete")
-        _require_snapshot_run(snapshot, run, snapshot.execution_id)
+        if (run.execution_id != snapshot.execution_id or run.task_id != snapshot.task.task_id
+                or run.worker_job_id != snapshot.job_id or run.adapter != snapshot.to_dict()["adapter"]):
+            raise TaskInputError("task_input_job_mismatch")
         root = project_root / ".goodteam" / "sandboxes" / snapshot.execution_id / "worktree"
         branch = "refs/heads/sandbox/" + snapshot.execution_id
-        metadata = SandboxService(project_root).get_sandbox(snapshot.execution_id)
+        metadata = read_json_object(
+            project_root / ".goodteam" / "executions" / snapshot.execution_id / "sandbox.json"
+        ) or {}
         expected = {"execution_id": snapshot.execution_id, "mode": "worktree",
                     "status": "retained_for_pr", "worktree_path": str(root),
                     "workspace_path": str(root), "branch_name": branch.removeprefix("refs/heads/")}

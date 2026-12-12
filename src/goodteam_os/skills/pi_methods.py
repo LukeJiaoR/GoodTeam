@@ -196,19 +196,6 @@ class RoleMethodInput:
                 setup_tool=configured_setup_tool(self.workers.root / self.job_id, context, workspace=setup_workspace))
         return prompt
 
-    def search_authorized(self, job_root, job):
-        """Existing search allowance stays in the immutable task, not the method.
-
-        Called immediately before new query consumption. Method revocation stops
-        new work, while JobWebSearch still permits replay of already-paid evidence.
-        """
-        try:
-            self.validate(job_root, job)
-            self.provider.private_input(self.ref)
-            return self.request.get("web_search") is not None
-        except (SkillError, OSError):
-            return False
-
     def resource_channel(self, *, active, startup_policy=None):
         from .pi_resources import PiResourceChannel
         if (self.manager_tools or self.readonly_tools) and startup_policy is None:

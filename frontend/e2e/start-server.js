@@ -19,9 +19,6 @@ const child = spawn(process.env.GOODTEAM_E2E_PYTHON || '../.venv/bin/python', [
     GOODTEAM_STATE_DIR: path.join(root, 'operator-state'),
     GOODTEAM_PROJECTS_REGISTRY: path.join(isolatedHome, 'projects.json'),
     GOODTEAM_FRONTEND_DIST: path.resolve('dist'),
-    GOODTEAM_DISABLE_TG_NETWORK: '1',
-    GOODTEAM_TG_BOT_TOKEN: '',
-    GOODTEAM_TG_CHAT_ID: '',
     PYTHONPATH: path.resolve('../src'),
   },
 });

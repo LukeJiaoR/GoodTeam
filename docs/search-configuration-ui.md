@@ -1,5 +1,7 @@
 # Explicit queued-task Web Search configuration (#701)
 
+> Historical UI record. Work supports explicit removal of a retired search allowance from an eligible pending task.
+
 Work → Next project iteration shows search configuration on unconfirmed queued
 project tasks, including Manager conversation assignments and iteration picks.
 Search is disabled by default. Existing provider selection is pinned by revision;

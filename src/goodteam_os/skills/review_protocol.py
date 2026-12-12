@@ -10,7 +10,7 @@ from copy import deepcopy
 from importlib.resources import files
 from typing import Any
 
-from .models import SkillError, SkillSource, bounded_text, canonical_json, identifier
+from .models import SkillError, SkillSource, bounded_text, canonical_json
 
 REVIEW_PROTOCOL = "goodteam.code-review-protocol.v1"
 REVIEW_SUBJECT = "role:code_review"
@@ -67,19 +67,6 @@ def review_execution_fields(workers, context: object, *, role: str) -> dict[str,
     if role != "code_review" or not context or locked_review_contract(workers, context) is None:
         return {}
     return {"execution_policy": "read_only", "session_policy": "new", "worker_session_ref": ""}
-
-
-def review_artifact_task(*, approval: str, artifact_key: str, artifact_path: str, artifact_version: str) -> str:
-    """The target is mandatory protocol data; a profile's checklist is not."""
-    for value in (approval, artifact_key, artifact_path):
-        bounded_text(value, maximum=4096)
-    identifier(artifact_version, "sha256:")
-    target = {"approval": approval, "artifact_key": artifact_key,
-              "artifact_path": artifact_path, "artifact_version": artifact_version}
-    return ("Review the exact artifact identified below using the task's locked methods. "
-            "Preserve the supplied task requirements. Return advisory findings, evidence and summary; "
-            "do not modify files or decide the gate.\n\n"
-            + canonical_json(target))
 
 
 def review_prompt_base(request: dict[str, Any], contract: dict[str, Any]) -> str:

@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { TimelineItem } from './ConversationTimeline';
+import ProjectConversation from './ProjectConversation';
 import { translate } from '../../../i18n';
 
 describe('ConversationTimeline', () => {
@@ -24,20 +25,23 @@ describe('ConversationTimeline', () => {
     expect(container.querySelector('.team-manager-system-chip')).not.toBeNull();
   });
 
-  it('renders a collapsible system card with details and tags when structured metadata is present', () => {
+  it('preserves the blocked Worker receipt and PR evidence in an old system event', () => {
     const item = {
       id: 'event-2',
       actor: 'manager',
-      event: 'work_dispatched',
+      event: 'work_retry_blocked',
       created_at: '2026-11-10T01:05:00Z',
       details: {
-        phase: 'executing',
-        transition: 'worker_job_created',
+        phase: 'blocked',
+        transition: 'worker_retry_blocked',
         pr_number: 42,
+        gate: 'independent_review',
+        ci_state: 'failed',
+        attempt_count: 2,
         task_ids: ['TASK-1', 'TASK-2'],
       },
       refs: ['run-abc'],
-      content: 'Worker runner dispatched command: test --unit',
+      content: 'Worker command failed: test --unit',
     };
     const { container } = render(
       <ol>
@@ -47,11 +51,18 @@ describe('ConversationTimeline', () => {
 
     const card = container.querySelector('.team-system-card');
     expect(card).not.toBeNull();
+    expect(container.querySelector('.team-manager-system-chip')).toHaveAttribute('data-tone', 'warning');
+    fireEvent.click(card.querySelector('summary'));
     expect(container.querySelector('.team-system-tag')).toHaveTextContent('#42');
-    expect(container.querySelector('.team-system-card__params')).toHaveTextContent('executing');
-    expect(container.querySelector('.team-system-card__params')).toHaveTextContent('worker_job_created');
-    expect(container.querySelector('.team-system-card__params')).toHaveTextContent('run-abc');
-    expect(container.querySelector('.team-system-card__output')).toHaveTextContent('Worker runner dispatched command: test --unit');
+    const details = container.querySelector('.team-system-card__params');
+    expect(details).toBeVisible();
+    const fields = within(details);
+    expect(fields.getByText('Transition').nextElementSibling).toHaveTextContent('worker_retry_blocked');
+    expect(fields.getByText('Gate').nextElementSibling).toHaveTextContent('independent_review');
+    expect(fields.getByText('CI').nextElementSibling).toHaveTextContent('failed');
+    expect(fields.getByText('Attempts').nextElementSibling).toHaveTextContent('2');
+    expect(fields.getByText('Refs').nextElementSibling).toHaveTextContent('run-abc');
+    expect(screen.getByText(item.content)).toBeVisible();
   });
 
   it('renders user messages with markdown and correct metadata flow', () => {
@@ -72,30 +83,22 @@ describe('ConversationTimeline', () => {
     expect(container.querySelector('.conversation-message-time')).not.toBeNull();
   });
 
-  it('renders project understanding reply without repeating full inventory markdown', () => {
+  it('keeps a historical inventory and its coverage visible in the project conversation', () => {
     const rawInventory = 'Stack: React, Python\nEntry points: frontend/src/main.jsx, src/server.py\nCommands: npm run build\nRisks: Repository scan reached the bounded entry limit; deeper indexing is recommended.';
     const item = {
       id: 'understanding-1',
       actor: 'task_assistant',
-      event: 'project_understanding_ready',
+      event: 'project_understanding_incomplete',
       content: rawInventory,
       details: {
-        inventory_scan: { complete: true, files_seen: 200, directories_seen: 15 },
+        inventory_scan: { complete: false, files_seen: 200, directories_seen: 15, snapshot_omitted_files: 4 },
       },
       created_at: '2026-11-10T01:12:00Z',
     };
-    const { container } = render(
-      <ol>
-        <TimelineItem item={item} language="en" t={t} />
-      </ol>,
-    );
-
-    // Structured ProjectUnderstandingReply component is rendered
-    expect(container.querySelector('.project-understanding-reply')).not.toBeNull();
-    // Raw inventory text is NOT duplicated outside the component in a secondary MarkdownView
-    const rawMarkdownBlocks = container.querySelectorAll('.team-manager-event__bubble > .md-renderer');
-    expect(rawMarkdownBlocks.length).toBe(1); // Only the intro copy
-    expect(container.querySelector('.team-manager-event__note')).toBeNull();
+    render(<ProjectConversation projectKey="APP" timeline={[item]} language="en" t={t} />);
+    expect(screen.getAllByText(/Stack: React, Python.*Commands: npm run build.*bounded entry limit/)).toHaveLength(1);
+    expect(screen.getByText('Coverage incomplete: 200 files, 15 directories enumerated; 4 files omitted by snapshot safety limits.')).toBeVisible();
+    expect(screen.getByText(/It does not establish code semantics/)).toBeVisible();
   });
 
   it('keeps full system event summary and budget limits accessible in card', () => {

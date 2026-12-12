@@ -72,6 +72,7 @@ def configured_manager_provider(target):
 
 
 def _configured_manager_model(target: dict[str, object], *, codex_connection=_CURRENT_CONNECTION) -> str:
+    from goodteam_os.projects import model_profile_target
     from goodteam_os.team_control_plane import attached_team_state
 
     state = attached_team_state(target)
@@ -82,6 +83,7 @@ def _configured_manager_model(target: dict[str, object], *, codex_connection=_CU
         if model or runtime.get("provider") == "codebuddy":
             provider = str(runtime.get("provider", "") or "").strip()
             return f"{provider}:{model}" if provider else model
+    target = model_profile_target(target, "orchestrator")
     if configured_manager_provider(target) == "codebuddy":
         override = str(dict(target.get("role_model_overrides", {})).get("orchestrator", "") or "")
         return override if override.startswith("codebuddy:") else ""

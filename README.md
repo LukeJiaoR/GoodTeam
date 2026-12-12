@@ -239,7 +239,7 @@ git diff --check
 
 </details>
 
-For a merge candidate, follow [exact-SHA candidate validation](docs/candidate-validation.md): sync with current `main`, publish the committed candidate under `codex/candidate-*`, and wait for automatic validation plus the PR gate. A Draft PR or an older green SHA is not merge evidence. After merging, clean up the task branch and temporary worktrees according to the repository policy.
+GitHub-hosted candidate CI is paused under [repository policy](AGENTS.md#exact-sha-candidate-ci). Use the local verification above and record the evidence for the maintainer's merge decision. When candidate CI resumes, follow [exact-SHA candidate validation](docs/candidate-validation.md). After an authorized merge, follow the [branch and worktree cleanup rules](docs/development-branch-hygiene.md).
 
 ---
 

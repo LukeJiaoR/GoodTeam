@@ -1,167 +1,63 @@
-"""[INPUT]: ExecutionAPI 与离线 GitHub 响应。
-[OUTPUT]: 已完成的执行账本、PR 差异与角色记忆文件快照。
-[POS]: 为 CLI 和 HTTP 评审查询构造相同的证据来源。
-[PROTOCOL]: Update this header on change, then check AGENTS.md
-"""
+"""Seed the on-disk format produced by the retired Issue execution loop."""
 
-from __future__ import annotations
-
+from hashlib import sha256
+import json
 from pathlib import Path
 
-from goodteam_os.execution import GitHubBinding, GitHubIssueNotFound, GitHubIssueSnapshot
-from goodteam_os.execution.api import ExecutionAPI
+from goodteam_os.execution.models import ExecutionRun, ExecutionTask, GitHubBinding, LedgerEvent
 
 
-class FakeClock:
-    def __init__(self):
-        self.timestamps = [f"2026-07-06T02:{minute:02d}:00Z" for minute in range(30, 50)]
-        self.index = 0
-
-    def __call__(self) -> str:
-        if self.index >= len(self.timestamps):
-            return self.timestamps[-1]
-        value = self.timestamps[self.index]
-        self.index += 1
-        return value
+_REPO = "LukeJiaoR/GoodTeam"
+_EXECUTION = "exec_legacy"
+_TASK = "task_legacy"
+_TIME = "2026-07-06T03:00:00Z"
 
 
-class FakeGitHubClient:
-    def __init__(self):
-        self.issues = {("lukejiaor/goodteam", 216): snapshot()}
-        self.diff_payload: dict[str, object] | None = _diff_payload()
-
-    def fetch_issue(self, repo: str, issue_number: int) -> GitHubIssueSnapshot:
-        try:
-            return self.issues[(repo.strip().lower(), issue_number)]
-        except KeyError as exc:
-            raise GitHubIssueNotFound(repo, issue_number) from exc
-
-    def create_or_update_branch(self, **kwargs) -> dict[str, object]:
-        return dict(kwargs)
-
-    def commit_files(self, **kwargs) -> dict[str, object]:
-        return {**kwargs, "commit_sha": "commit-sha-216"}
-
-    def create_pr(self, **kwargs) -> GitHubBinding:
-        return GitHubBinding(
-            repo=str(kwargs["repo"]),
-            issue_number=int(kwargs["issue_number"] or 0),
-            pr_number=2160,
-            branch_name=str(kwargs["branch_name"]),
-            execution_id=str(kwargs["execution_id"]),
-        )
-
-    def fetch_checks(self, repo: str, ref: str) -> dict[str, object]:
-        return {
-            "check_runs": [
-                {"name": "unit", "status": "completed", "conclusion": "success"},
-                {"name": "lint", "status": "completed", "conclusion": "success"},
-            ]
-        }
-
-    def fetch_pr_reviews(self, repo: str, pr_number: int) -> list[dict[str, object]]:
-        return [
-            {
-                "id": 7001,
-                "state": "APPROVED",
-                "body": "Evidence-backed review is inspectable.",
-                "submitted_at": "2026-07-06T03:00:00Z",
-                "user": {"login": "reviewer-a"},
-            }
-        ]
-
-    def fetch_pr_comments(self, repo: str, pr_number: int) -> list[dict[str, object]]:
-        return [
-            {
-                "id": 8001,
-                "body": "Workbench can show the canonical manifest.",
-                "created_at": "2026-07-06T03:01:00Z",
-                "user": {"login": "reviewer-b"},
-            }
-        ]
-
-    def fetch_pr(self, repo: str, pr_number: int) -> dict[str, object]:
-        return {
-            "number": pr_number,
-            "merged": True,
-            "merged_at": "2026-07-06T03:10:00Z",
-            "merge_commit_sha": "merge-sha-216",
-            "merged_by": {"login": "LukeJiaoR"},
-        }
-
-    def fetch_pr_diff(self, repo: str, pr_number: int) -> dict[str, object] | None:
-        return self.diff_payload
-
-
-def snapshot() -> GitHubIssueSnapshot:
-    return GitHubIssueSnapshot(
-        repo="LukeJiaoR/GoodTeam",
-        issue_number=216,
-        title="P0-2: Review Workbench MVP",
-        body="Build an evidence-backed workbench for agent execution review.",
-        url="https://github.com/LukeJiaoR/GoodTeam/issues/216",
-        labels=["p0", "review"],
-    )
-
-
-def _diff_payload() -> dict[str, object]:
-    return {
-        "base_ref": "main",
-        "head_sha": "commit-sha-216",
-        "patch": "\n".join(
-            [
-                "diff --git a/src/goodteam_os/execution/api.py b/src/goodteam_os/execution/api.py",
-                "--- a/src/goodteam_os/execution/api.py",
-                "+++ b/src/goodteam_os/execution/api.py",
-                "@@ -1,3 +1,4 @@",
-                "+def persist_pr_diff():",
-                "+    return True",
-            ]
+def seed_ledger(root: Path) -> tuple[str, tuple[Path, ...]]:
+    record = root / ".goodteam" / "executions" / _EXECUTION
+    record.mkdir(parents=True)
+    task = ExecutionTask(_TASK, "github_issue", _REPO, 216, "Historical Issue", "", "Review stored records",
+                         "completed", _TIME, _TIME)
+    run = ExecutionRun(_EXECUTION, _TASK, "worker_legacy", "fake", "succeeded", "goodteam/archive", 2160, _TIME, _TIME)
+    events = [
+        ("pr_opened", "github", {"transition": "pr_opened", "repo": _REPO, "pr_number": 2160}),
+        ("status_changed", "github", {"transition": "ci_observed", "state": "success", "summary": {"state": "success"}}),
+        ("review_recorded", "github", {"transition": "review_recorded", "review_state": "APPROVED"}),
+        ("review_recorded", "system", {"transition": "review_decision_recorded", "decision": "approve",
+                                      "reviewer": "maintainer", "reason": "Reviewed the archived patch"}),
+        ("completed", "github", {"transition": "merge_completed", "repo": _REPO, "pr_number": 2160,
+                                  "merge_commit_sha": "archive-head", "merged_at": _TIME}),
+    ]
+    payloads = {
+        "task.json": task.to_json(),
+        "run.json": run.to_json(),
+        "events.jsonl": "".join(
+            LedgerEvent(f"{_EXECUTION}:{index:04d}", _EXECUTION, _TASK, event, actor, fields, _TIME).to_json() + "\n"
+            for index, (event, actor, fields) in enumerate(events, 1)
         ),
-        "changed_files": [
-            {
-                "path": "src/goodteam_os/execution/api.py",
-                "status": "modified",
-                "additions": 10,
-                "deletions": 2,
-                "patch_excerpt": "+def persist_pr_diff():",
-            },
-            {
-                "path": "tests/test_review_workbench_diff_artifact.py",
-                "status": "added",
-                "additions": 120,
-                "deletions": 0,
-                "patch_excerpt": "+def test_completed_pr_execution_can_persist_diff_artifact",
-            },
-        ],
     }
+    paths = tuple(record / name for name in payloads)
+    for path, data in zip(paths, payloads.values(), strict=True):
+        path.write_text(data, encoding="utf-8")
+    return _EXECUTION, paths
 
 
-def api(tmp_path: Path) -> ExecutionAPI:
-    return ExecutionAPI(tmp_path, github_client=FakeGitHubClient(), clock=FakeClock())
-
-
-def full_lifecycle(tmp_path: Path) -> tuple[ExecutionAPI, str]:
-    execution_api = api(tmp_path)
-    intake = execution_api.intake_github_issue(
-        repo="LukeJiaoR/GoodTeam",
-        issue_number=216,
-        adapter="fake",
-    )
-    execution_id = intake["execution_id"]
-    execution_api.run_execution(execution_id)
-    execution_api.create_or_reuse_pr(execution_id)
-    execution_api.observe_ci(execution_id)
-    execution_api.sync_reviews(execution_id)
-    execution_api.sync_merge(execution_id)
-    return execution_api, execution_id
-
-
-def memory_event_files(tmp_path: Path) -> dict[str, str]:
-    root = tmp_path / ".goodteam" / "memory"
-    if not root.is_dir():
-        return {}
-    return {
-        str(path.relative_to(root)): path.read_text(encoding="utf-8")
-        for path in sorted(root.rglob("events.jsonl"))
-    }
+def seed_review(root: Path) -> tuple[str, Path, Path]:
+    execution, paths = seed_ledger(root)
+    record = paths[0].parent
+    binding = GitHubBinding(_REPO, 216, 2160, "goodteam/archive", execution)
+    (record / "bindings.json").write_text(binding.to_json(), encoding="utf-8")
+    artifacts = record / "artifacts"
+    artifacts.mkdir()
+    patch = artifacts / "pr-diff.patch"
+    content = ("diff --git a/work.py b/work.py\n--- a/work.py\n+++ b/work.py\n"
+               "@@ -1 +1 @@\n-return False\n+return True\n")
+    patch.write_text(content, encoding="utf-8")
+    metadata = artifacts / "pr-diff.json"
+    metadata.write_text(json.dumps({
+        "schema_version": "execution_pr_diff.v1",
+        "patch_path": str(patch.relative_to(root)),
+        "patch_sha256": sha256(content.encode()).hexdigest(),
+        "changed_files": [{"path": "work.py", "status": "modified", "additions": 1, "deletions": 1}],
+    }), encoding="utf-8")
+    return execution, metadata, patch

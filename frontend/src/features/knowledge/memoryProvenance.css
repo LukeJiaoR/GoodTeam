@@ -13,8 +13,6 @@
 .memory-provenance summary { cursor: pointer; font-size: 13px; font-weight: 600; }
 .product-shell .knowledge-memory .memory-provenance section button { width: auto; display: inline; padding: .2rem 0; border: 0; color: var(--product-accent-strong); overflow-wrap: anywhere; }
 .memory-provenance button:focus-visible, .memory-provenance summary:focus-visible { outline: 2px solid var(--product-focus); outline-offset: 3px; }
-.memory-provenance__hit-source { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; color: var(--product-text-muted); font-size: 12px; }
-.memory-provenance__hit-source span { overflow-wrap: anywhere; }
 .memory-provenance__notice { color: var(--product-text-muted); font-size: 12px; line-height: 1.6; }
 @media (max-width: 600px) { .memory-provenance > header { flex-wrap: wrap; } .memory-provenance dl > div { grid-template-columns: 1fr; gap: .2rem; } }
 

@@ -76,7 +76,9 @@ def _not_started(project_root, row):
 
 def _terminal(project_root, row):
     try:
-        dispatch_job_terminal(Path(project_root), row)
+        # v1 occupancy records only the Worker identity. Recovery separately
+        # binds the same terminal evidence to its report and original task.
+        dispatch_job_terminal(Path(project_root), row, check_report_binding=False)
         return True
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -94,6 +96,9 @@ def _unmanaged_running(project_root, slots):
     if not root.exists():
         return 0
     for directory in published_job_paths(root):
+        # Retained slots already count these jobs while they update their metadata.
+        if directory.name in managed:
+            continue
         raw = read_bytes(directory / 'job.json')
         if raw is None:
             continue

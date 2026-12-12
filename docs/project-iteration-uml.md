@@ -17,10 +17,9 @@ flowchart TB
     HTTP -->|按原问题记录答复| Feedback["续跑会话中的问题与答复"]
     Feedback -.->|运行时判断的上下文| Manager
     HTTP --> Queue["Task Assistant 队列与批次"]
-    HTTP -->|估算或确认生成| Context["项目理解缓存"]
-    Sources["项目文档、浅层目录与代码签名"] -->|采集与核对来源| Context
     HTTP --> Knowledge["Knowledge 概况与记忆"]
-    Setup -.->|仓库就绪步骤的概况产物| Knowledge
+    Setup -->|仓库就绪步骤| Inventory["绑定仓库快照的清单和概况"]
+    Inventory -->|已登记概况产物| Knowledge
     Manager -->|按项目根目录身份只读查询| RepoView["根目录条目与 README 摘要"]
     Manager -->|任务提案| Queue
     Continuation["Goal 与项目续跑服务"] -->|已授权的任务| Queue
@@ -40,21 +39,21 @@ flowchart TB
 
 项目列表按注册表的移除记录过滤本地配置。首次启动时可以发现本地项目。已有注册表损坏时返回 HTTP 503，项目页显示具体原因并允许重试。恢复后仍隐藏已移除的项目。在导入窗口里新建文件夹只会创建目录，选好路径并点击「加载项目」才提交导入。[项目发现与设置](../src/goodteam_os/web.py) · [注册表](../src/goodteam_os/project_registry.py) · [导入流程](../frontend/src/features/projects/LoadProjectPanel.jsx)
 
-估算项目理解时会核对已有摘要和来源，读取本身不会重写缓存。确认生成时，用采集文档时读到的内容计算摘要，发布前再核对磁盘。新清单同时记录来源数量、理解正文和索引的摘要。来源清单被截断或文件内容发生变化后，下次估算会提示重新生成。[仓库采集](../src/goodteam_os/repository_context.py) · [项目理解缓存](../src/goodteam_os/context.py) · [新旧清单用例](../tests/test_context_freshness.py)
+现用仓库理解由项目 readiness 的仓库清单步骤生成。步骤用仓库身份、快照和尝试编号绑定本次产物。历史 `.goodteam/context` 文件留在原处。 [现用准备执行器](../src/goodteam_os/project_readiness_executor.py) · [仓库清单](../src/goodteam_os/repository_inventory.py)
 
 Knowledge 页优先展示当前项目就绪记录里的仓库概况。若记录只标明理解步骤已完成，页面再取该步骤的产物。切换项目会取消先前的概况请求。Manager 在会话中查询仓库现状时，从绑定的根目录读取可见条目和 README 摘要。[知识页](../frontend/src/features/knowledge/KnowledgePage.jsx) · [Manager 工具](../src/goodteam_os/manager_tools.py)
 
-项目创建和旧设置页共用角色配置写入逻辑。Manager 只有一个，可指定推理档位和附加提示词。普通 Worker 的实例数决定要建立多少个成员。Team 的一次读取对每种后端只探测一次，同一视图中的角色与成员共用该结果。再次读取时会重新探测。[项目配置](../src/goodteam_os/projects.py) · [Manager 创建与迁移用例](../tests/test_manager_runtime_config.py) · [角色可用性用例](../tests/test_role_runtime_source.py)
+项目创建使用初始角色配置，后续配置由同一个 Team 命令入口更新。Manager 只有一个，可指定推理档位和附加提示词。普通 Worker 的实例数决定要建立多少个成员。Team 的一次读取对每种后端只探测一次，同一视图中的角色与成员共用该结果。再次读取时会重新探测。[项目配置](../src/goodteam_os/projects.py) · [Manager 创建与迁移用例](../tests/test_manager_runtime_config.py) · [角色可用性用例](../tests/test_role_runtime_source.py)
 
 在 Team 编辑角色的自定义 Skill 时，编辑器等当前请求读到可用版本后才允许保存。请求携带打开草稿时的团队和绑定版本，显式刷新可更新这两个版本。需要捕获 Skill 的派工轨道会在任务启动时固定角色配置、Skill 版本和包摘要。Worker 快照引用这把任务锁，使用原方法重试时仍读取同一份配置。[角色编辑器](../frontend/src/features/team/RoleSkillsDialog.jsx) · [派工方法选择](../src/goodteam_os/dispatch_methods.py) · [任务锁与作业快照](../src/goodteam_os/skills/task_locks.py)
 
 禁用角色会把该角色下活跃的 Worker 转为停用。角色事件记录发起人，每个成员的停用事件记录 `actor=system`、`cause=cascade`，沿用原决策编号与来源。旧项目首次迁移时，初始化事件共享迁移时间，每条事件有自己的编号。Team 历史按决策编号分组，关闭窗口或切换项目会取消该次读取。[Team 命令与审计](../src/goodteam_os/team_control_plane.py)
 
-历史 Issue 执行按执行编号记录 CI、PR 和评审事件。文件存储和 PostgreSQL 均在同一把执行锁下查重、编号、追加。Review Workbench 读取 PR 差异时核对新记录里的 SHA-256，旧记录仍可读取。补丁丢失时，只有拿到与原摘要一致的内容才能恢复。项目迭代的派工和交付继续由上图中的 Task Assistant 批次记录。[执行账本](../src/goodteam_os/execution/ledger.py) · [补丁发布与恢复](../src/goodteam_os/execution/pr_diff.py) · [审核读取](../src/goodteam_os/execution/review_workbench_diff.py)
+历史 Issue 的 CI、PR 和评审事件按原执行编号从文件或 PostgreSQL 回放。Review Workbench 读取已保存的 PR 补丁，并核对原记录里已有的 SHA-256。缺失或摘要不符的补丁会显示为证据不可用。当前项目的派工与交付状态保存在 Task Assistant 批次。[只读执行 API](../src/goodteam_os/execution/api.py) · [执行账本](../src/goodteam_os/execution/ledger.py) · [补丁读取](../src/goodteam_os/execution/review_workbench_diff.py)
 
 工作台从项目快照读取 Worker 状态，按需加载更早的 Goal 记录。侧栏标签切换只更新页面显示。[工作台侧栏](../frontend/src/features/runs/workspace/TeamWorkspace.jsx) · [项目快照与历史查询](../frontend/src/features/runs/runApi.js)
 
-普通 Worker 在准备提示词、调用模型和写回记忆时，按原作业记录摘要与引用。Work 展示该作业的状态和所属批次的结果。历史失败模式可通过本地命令 `goodteam failure-patterns` 读取。[Worker 收据](../src/goodteam_os/memory_handoff.py) · [作业状态](../src/goodteam_os/team_workspace.py) · [历史失败报告](../src/goodteam_os/failure_patterns.py)
+普通 Worker 在准备提示词、调用模型和写回记忆时，按原作业记录摘要与引用。Work 展示该作业的状态和所属批次的结果。[Worker 收据](../src/goodteam_os/memory_handoff.py) · [作业状态](../src/goodteam_os/team_workspace.py)
 
 用户在 Work 问题板回答后，答复回执保存在提出问题的续跑会话里。问题板显示当前与历史问题，Manager 在批次运行期间就能读取本轮已核对的答复，后续工作仍使用原授权和预算。[问题与答复](../src/goodteam_os/project_human_feedback.py) · [运行时观察](../src/goodteam_os/project_running_observation.py)
 

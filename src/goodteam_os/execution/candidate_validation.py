@@ -1,8 +1,7 @@
-"""Explicit Operator CLI checks, durable host receipts and conservative outcome.
+"""Run admitted batch checks and read durable candidate receipts.
 
-The command writer is invoked only by explicit CLI/trusted composition. Exact
-Workbench forms may record human attestations, never execute commands. Labels
-are not authenticated independent identities or semantic acceptance proof.
+Trusted batch composition freezes the command. Historical records retain
+operator attestations separately from protected independent review evidence.
 """
 from __future__ import annotations
 
@@ -15,7 +14,7 @@ import shutil
 from goodteam_os.memory_storage import atomic_write, read_bytes, role_lock
 
 from .candidate_probe import probe_candidate
-from .candidate_process import MAX_REVIEW_OUTPUT_BYTES, MAX_SECONDS, now, run_explicit_command
+from .candidate_process import MAX_REVIEW_OUTPUT_BYTES, MAX_SECONDS, run_explicit_command
 from .task_snapshot import TaskInputError, canonical_bytes, digest, execution_key
 from .task_snapshot_store import store_for_project
 
@@ -108,35 +107,29 @@ class CandidateValidationService:
             raise TaskInputError("correction_sealed_candidate_mismatch")
         return authority.workspace(value)
 
-    def validate(self, execution_id, *, operation_id, head_sha, argv, criteria, seconds=30, correction_worker="", builder_worker=""):
-        """Called only by an explicit local CLI action or trusted composition.
+    def validate(self, execution_id, *, operation_id, head_sha, argv, criteria, seconds=30, correction_worker=""):
+        """Validate the candidate using the operator input frozen for this batch.
 
-        Commands and criterion mappings are operator input, never extracted from
-        source intent, Worker output or mutable project configuration.
+        Trusted composition supplies the command and criterion mapping.
         """
         key = _operation(operation_id)
         snapshot = self._snapshot(execution_id)
         contract = validation_contract(snapshot, argv=argv, criteria=criteria, seconds=seconds)
         command = contract["argv"]
+        if snapshot.task.source_type != "project_task_batch":
+            raise TaskInputError("historical_execution_is_read_only")
+        from goodteam_os.project_iteration_quality import batch_quality_binding
+
+        binding = batch_quality_binding(self.project_root, snapshot)
         request = {"schema_version": "candidate_validation_plan.v1", "snapshot": snapshot.reference,
                    "operation_id": operation_id, "head_sha": head_sha, "argv": command, "cwd": ".",
-                   "criteria": contract["criteria"], "seconds": seconds, "producer": "explicit_operator_cli"}
-        if snapshot.task.source_type == "project_task_batch":
-            from goodteam_os.project_iteration_quality import batch_quality_binding
-            binding = batch_quality_binding(self.project_root, snapshot)
-            request["batch_source"] = binding["receipt_id"]
-            review_paths = binding["configuration"].get("review_evidence_paths")
-            if review_paths:
-                request["review_evidence_paths"] = review_paths
-            request["producer"] = "confirmed_project_batch_quality"
+                   "criteria": contract["criteria"], "seconds": seconds,
+                   "producer": "confirmed_project_batch_quality", "batch_source": binding["receipt_id"]}
+        review_paths = binding["configuration"].get("review_evidence_paths")
+        if review_paths:
+            request["review_evidence_paths"] = review_paths
         if correction_worker:
             request["correction_worker"] = correction_worker
-        if builder_worker:
-            from .candidate_builder import builder_source
-            if correction_worker:
-                raise TaskInputError("validation_source_conflict")
-            request["builder_worker"] = builder_worker
-            request["builder_source"] = builder_source(self.project_root, snapshot, builder_worker)[1]
         root = self._root(execution_id)
         with role_lock(root, create=False) as present:
             if not present or self._snapshot(execution_id).data != snapshot.data:
@@ -268,34 +261,6 @@ class CandidateValidationService:
             from .automatic_review import AutomaticCandidateReviewService
             AutomaticCandidateReviewService(self.project_root).verify_receipt(snapshot, plan, result, machine)
         return machine if machine is not None else human
-
-    def attest_review(self, execution_id, *, receipt_id, head_sha, reviewer, decision, reason, origin="explicit_operator_cli"):
-        if (origin not in {"explicit_operator_cli", "explicit_operator_workbench"}
-                or decision not in {"approve", "request_changes", "reject"}
-                or not all(isinstance(s, str) and s.strip() and len(s.encode()) <= 4096 for s in (reviewer, reason))):
-            raise TaskInputError("validation_review_invalid")
-        snapshot = self._snapshot(execution_id)
-        root = self._root(execution_id)
-        with role_lock(root, create=False):
-            current = self._current(snapshot)
-            if current is None:
-                raise TaskInputError("validation_receipt_missing")
-            _plan, result, _effective = current
-            _review = _read(root / ("validation-review-" + result["operation_key"] + ".json"))
-            if result["receipt_id"] != receipt_id or result["candidate"]["head_sha"] != head_sha:
-                raise TaskInputError("validation_review_mismatch")
-            probe_candidate(self.source_root(snapshot, _plan["request"]), head_sha)
-            review = _bound({"schema_version": "candidate_review_attestation.v1", "validation_receipt_id": receipt_id,
-                             "candidate": result["candidate"], "reviewer": reviewer.strip(), "decision": decision,
-                             "reason": reason.strip(), "producer": origin,
-                             "reviewed_at": _review["reviewed_at"] if _review else now(),
-                             "independence": "not_authenticated", "semantic_verification": "unverified"})
-            path = root / ("validation-review-" + result["operation_key"] + ".json")
-            if _review is not None and _review != review:
-                raise TaskInputError("validation_operation_conflict")
-            if _review is None:
-                _write(path, review)
-            return review
 
     def evidence(self, execution_id):
         evidence, _source = self.evidence_with_source(execution_id)

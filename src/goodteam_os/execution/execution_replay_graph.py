@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from goodteam_os.execution.execution_replay_graph_nodes import build_replay_graph_nodes
@@ -15,7 +14,7 @@ from goodteam_os.execution.execution_replay_graph_utils import (
 def execution_replay_graph_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
     nodes, warnings = build_replay_graph_nodes(manifest)
     edges = _edges(nodes)
-    graph = {
+    return {
         "available": True,
         "schema_version": EXECUTION_REPLAY_GRAPH_SCHEMA_VERSION,
         "summary": {
@@ -33,7 +32,6 @@ def execution_replay_graph_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
         "raw_event_refs": _raw_event_refs(dict_items(manifest.get("ledger_events"))),
         "warnings": warnings,
     }
-    return _json_ready(graph)
 
 
 def _edges(nodes: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -101,7 +99,3 @@ def _raw_event_refs(events: list[dict[str, Any]]) -> list[dict[str, str]]:
 
 def _is_complete(manifest: dict[str, Any], warnings: list[dict[str, str]]) -> bool:
     return str(manifest.get("final_status", "")) == "completed" and not warnings
-
-
-def _json_ready(value: Any) -> Any:
-    return json.loads(json.dumps(value))

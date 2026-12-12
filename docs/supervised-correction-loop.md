@@ -1,5 +1,7 @@
 # Supervised correction rounds
 
+> Historical Issue-execution flow. Current project-batch correction uses the [existing batch quality path](project-batch-quality.md).
+
 The issue-execution Review Workbench connects exact candidate feedback to a
 bounded sequence of new candidates and actual local checks. Feedback can come
 from an optional human record or the independent Reviewer consumed by the

@@ -11,9 +11,6 @@ test('compact settings and knowledge retain project context, controls and readab
         base_url: 'https://example.invalid/v1', model: 'fixture-only', has_api_key: true },
     ] } });
   });
-  await page.route('**/api/providers/usage', route => route.fulfill({ json: {
-    totals: { invocations: 3, reported_invocations: 2, total_tokens: 210, input_tokens: 200, cached_input_tokens: 80, output_tokens: 10 }, by_model: [],
-  } }));
   const imported = await page.request.post('/api/projects/import', { data: { root: fixture.root } });
   expect(imported.status()).toBe(201);
   fixture.key = (await imported.json()).project.project_key;

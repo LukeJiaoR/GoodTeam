@@ -5,7 +5,7 @@
 
 AGENTS.md: 本目录的成员与职责边界。
 archive/: 历史文档。
-audit/: 审计记录。
+audit/: 审计记录，含核心循环清理的源码索引与兼容路径。
 dogfood/: 自用验证记录。
 ledger/: 账本设计文档。
 plans/: 项目计划。
@@ -78,7 +78,7 @@ model-scorecard.md: Model / agent scorecard — bug attribution for task routing
 multiple-investigation-feedback.md: Return multiple discovered investigations to the existing Manager loop。
 observation-recovery-human-board.md: Integrate existing observation recovery with Human board questions。
 operator-guide.md: 启动项目、派发任务及验证交付。
-personal-skill.md: 单机个人 Skill 的开关、尝试、数据格式和宿主适配约定。
+personal-skill.md: 已退役个人 Skill 的历史协议和数据格式。
 personal-skill-research.md: 递归自我改进的一手研究与个人学习方法的独立评测设计。
 operator-manager-intake.md: Operator intake convergence (candidate)。
 operator-plan-review.md: Operator plan-compliance gate。
@@ -86,7 +86,7 @@ ordinary-pi-method-input.md: Explicit ordinary Pi method input (#445)。
 pending-write-review-feedback.md: Read known write-batch results before delivery acceptance。
 per-role-method-capture.md: Preserve supported Role methods in an all-Pi mixed-Role batch。
 pi-method-dispatch.md: Ordinary Role methods through retained dispatch workspaces (#445)。
-pi-method-search.md: Ordinary Role methods and the existing Web Search tool (#445 / #701)。
+pi-method-search.md: 已退役的普通 Pi Worker 托管搜索设计（#445 / #701）。
 pi-skill-resource-channel.md: Pi method-resource channel (#445)。
 pi-terminal-protocol.md: Pi terminal protocol boundary (#700)。
 planner-shared-feedback.md: Planner through the existing discovery and feedback path。
@@ -104,7 +104,7 @@ project-environment.md: Project environment and ordinary tasks。
 project-live-human-feedback.md: Human answers reach Manager while sibling Workers continue。
 project-loop-investigation.md: Project Loop: investigation, feedback and retained question board (#686)。
 project-manager-conversation.md: Project Manager and task boundaries。
-project-memory-rag.md: Project memory retrieval with PostgreSQL。
+project-memory-rag.md: 已退役的 PostgreSQL 向量检索设计。
 project-observation-judgment.md: Budgeted running-observation advice contract。
 project-onboarding-runner.md: Project Onboarding Runner (Track 2A)。
 project-outcome-discovery.md: Discover a bounded follow-up from a delivered project outcome。
@@ -116,7 +116,7 @@ project-task-batches.md: 确认任务草稿、执行批次与读取结果。
 provenance-ledger.md: Provenance Ledger。
 readiness-executors.md: Project readiness executors。
 readonly-pi-role-methods.md: Read-only Researcher / Planner methods through the original Pi Runtime。
-readonly-pi-search.md: Authorized Web Search for read-only Researcher / Planner。
+readonly-pi-search.md: 已退役的只读 Pi Researcher / Planner 托管搜索设计。
 ready-work-human-context.md: Let Manager judge ready work alongside pending Human questions。
 repository-context-provider.md: Repository Context Provider。
 role-capability-discovery.md: Continuing Manager decisions use configured Role capability。
@@ -129,7 +129,7 @@ running-human-board.md: Running Manager judgment to the existing Human board。
 running-manager-observation.md: Running-period Manager advice consumer。
 runtime-catalog.md: Runtime catalog and reasoning selection。
 runtime-context-reliability.md: Runtime timeout and context freshness。
-search-configuration-ui.md: Explicit queued-task Web Search configuration (#701)。
+search-configuration-ui.md: 历史任务搜索设置界面（#701）。
 self-hosted-ci-runner.md: Former self-hosted CI runner。
 status.md: GoodTeam Current Status。
 supervised-correction-loop.md: Supervised correction rounds。
@@ -146,7 +146,7 @@ team-control-plane.md: Team Control Plane: Roles, Workers, and the Decision Ledg
 testing-strategy.md: Lean Testing Strategy。
 undelivered-feedback.md: Bounded discovery from failed/mixed batches without a delivered seed。
 ux-ui-review-2026-09-21.md: GoodTeam UX / UI 整体梳理与三批改进。
-web-search-runtime.md: Opt-in Pi Web Search (#701)。
+web-search-runtime.md: 已退役的 Pi 托管搜索运行说明（#701）。
 work-reading-continuity.md: Work conversation reading continuity。
 work-reading-position.md: Work reading position (#397)。
 worker-backends.md: Worker Backends Reference。

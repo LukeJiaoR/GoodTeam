@@ -6,6 +6,7 @@ import pytest
 from goodteam_os import worker_routing
 from goodteam_os.goal_continuation import authority_snapshot
 from goodteam_os.manager_execution import _parse_team_commands
+from goodteam_os.projects import load_project_target, model_profile_target
 from goodteam_os.team_control_plane import (
     TEAM_STATE_TARGET_KEY, TeamControlPlaneStore, TeamDispatchBlocked,
     build_team_capability_view, ensure_team_state, execute_team_commands,
@@ -31,12 +32,50 @@ def test_team_view_uses_one_probe_per_backend_and_refreshes_next_request(tmp_pat
     assert probes == ["fake", "fake"]
 
 
+def test_named_worker_with_blank_model_uses_current_team_default_and_preserves_authority(tmp_path):
+    from goodteam_os.project_iteration_execution import _runtime_tracks
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    config = tmp_path / "projects/demo.local.yaml"
+    config.parent.mkdir()
+    config.write_text(f"""key: DEMO
+repos:
+  root: {root}
+worker_backend:
+  mode: fake
+role_model_overrides:
+  implementation: fake:legacy-model
+worker_type_settings:
+  implementation:
+    desired_instances: 2
+""")
+    before = config.read_bytes()
+    ensure_team_state(tmp_path, "DEMO", config)
+    authorized = authority_snapshot(tmp_path, "DEMO", config, root)
+    execute_team_commands(tmp_path, "DEMO", [
+        {"kind": "change_worker_runtime", "worker_id": "implementation-a", "model": "current-model"},
+        {"kind": "change_worker_runtime", "worker_id": "implementation-b", "model": ""},
+    ], actor="user", surface="team_ui", config_path=config)
+
+    task = {"id": "work-1", "role": "implementation", "worker_id": "implementation-b",
+            "title": "Inspect model selection", "description": "Use the current Role default.",
+            "acceptance_criteria": ["Return the selected model."]}
+    track, = _runtime_tracks(tmp_path, config, "DEMO", root, [task], [{}], expected_authority=authorized)
+    assert (track["worker_id"], track["model"]) == ("implementation-b", "current-model")
+    assert config.read_bytes() == before
+    observed = authority_snapshot(tmp_path, "DEMO", config, root)
+    assert observed["config_sha256"] == authorized["config_sha256"]
+    assert observed["team_sha256"] != authorized["team_sha256"]
+
+
 def test_role_uses_explicit_runtime_source_without_inheriting_methods(tmp_path, monkeypatch):
     root = tmp_path / 'root'
     root.mkdir()
     config = tmp_path / 'projects/demo.local.yaml'
     config.parent.mkdir()
     config.write_text(f'key: DEMO\nrepos:\n  root: {root}\nworker_backend:\n  mode: fake\n')
+    original_config = config.read_bytes()
     team = ensure_team_state(tmp_path, 'DEMO', config)
     def command(*items):
         execute_team_commands(tmp_path, 'DEMO', list(items), actor='user', surface='team_ui', config_path=config)
@@ -109,8 +148,9 @@ def test_role_uses_explicit_runtime_source_without_inheriting_methods(tmp_path, 
     with pytest.raises(ValueError):
         validate_discovered_task(packet, {**proposal, 'new_task': {**proposal['new_task'], 'task_type': 'investigation'}})
     original = deepcopy(team['skill_bindings'])
+    role_models = {role: {'primary': 'fake:profile-model'} for role in ('planner', 'architect')}
     fields = worker_routing._worker_job_fields(
-        {TEAM_STATE_TARGET_KEY: team}, 'planner', None, model_fallback=lambda: 'WRONG_FALLBACK',
+        {TEAM_STATE_TARGET_KEY: team}, 'planner', role_models,
     )
     assert fields['model'] == 'fixture-runtime' and fields['desired_instances'] == 1
     assert fields['worker_id'] == 'research-a' and fields['additional_prompt'] == ''
@@ -122,7 +162,7 @@ def test_role_uses_explicit_runtime_source_without_inheriting_methods(tmp_path, 
     assert team['skill_bindings'] == original
     team = command({'kind': 'set_role_runtime_source', 'role': 'architect', 'worker_id': 'research-a'})
     second_fields = worker_routing._worker_job_fields(
-        {TEAM_STATE_TARGET_KEY: team}, 'architect', None, model_fallback=lambda: 'WRONG_FALLBACK',
+        {TEAM_STATE_TARGET_KEY: team}, 'architect', role_models,
     )
     second = workers.create_job(run_id='role-source', role='architect', task='Assess the architecture',
         context='Architect private context', execution_policy='read_only', **second_fields)
@@ -133,23 +173,22 @@ def test_role_uses_explicit_runtime_source_without_inheriting_methods(tmp_path, 
     assert (workers.root / second['id'] / 'context.md').read_text() == 'Architect private context'
     assert team['skill_bindings'] == original  # both Roles retain their own method subjects
     assert 'RESEARCH_PRIVATE_METHOD' not in second['additional_prompt']
-    # Artifact routing must inspect the explicitly selected backend, not a
-    # permanently rostered member (which is still fake for Architect here).
-    # This exercises only routing; no Codex/Pi process or model is started.
+    # The queued job fields carry the selected Runtime and Worker identity
+    # even though Architect's rostered member still uses the fake backend.
     routing = deepcopy(team)
     source = next(w for w in routing['workers'] if w['id'] == 'research-a')
     source['runtime']['provider'] = 'codex'
     with monkeypatch.context() as patch:
         patch.setattr('goodteam_os.team_control_plane.worker_backend_doctor',
                       lambda provider: {'ready': True})
-        assert worker_routing.resolve_role_adapter({TEAM_STATE_TARGET_KEY: routing}, 'architect') == 'codex'
+        routed = worker_routing._worker_job_fields({TEAM_STATE_TARGET_KEY: routing}, 'architect', role_models)
+    assert routed['adapter'] == 'codex' and routed['worker_id'] == 'research-a'
     def capability(current):
         return next(row for row in build_team_capability_view(current)['roles'] if row['role'] == 'planner')['capability']
     assert capability(team) == 'ready'
-    from goodteam_os.models import _parse_simple_yaml
-    projected = _parse_simple_yaml(config)
+    projected = model_profile_target(load_project_target(config), 'planner')
     assert projected['role_model_overrides']['planner'] == 'fake:fixture-runtime'
-    assert projected['worker_type_settings']['planner'].get('additional_prompt', '') == ''
+    assert config.read_bytes() == original_config
     missing_model = deepcopy(team)
     next(w for w in missing_model['workers'] if w['id'] == 'research-a')['runtime']['model'] = ''
     deleted = deepcopy(team)
@@ -159,7 +198,7 @@ def test_role_uses_explicit_runtime_source_without_inheriting_methods(tmp_path, 
     for unavailable in (missing_model, deleted, absent):
         assert capability(unavailable) == 'degraded'
         with pytest.raises(TeamDispatchBlocked, match='no fallback'):
-            resolve_worker_from_state(unavailable, 'planner')
+            worker_routing._worker_job_fields({TEAM_STATE_TARGET_KEY: unavailable}, 'planner', role_models)
     # Explicit legacy member assignment stays strict instead of silently
     # relabelling a named Researcher as Planner.
     with pytest.raises(TeamDispatchBlocked, match='does not provide'):
