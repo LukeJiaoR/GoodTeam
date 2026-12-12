@@ -111,12 +111,6 @@ def _check_cancelled(should_cancel: Callable[[], bool] | None) -> None:
         raise RepositoryAccessError("repository_inventory_cancelled", "Repository inventory was cancelled.")
 
 
-def compute_repository_inventory_digest(inventory: dict[str, object]) -> str:
-    value = dict(inventory)
-    value.pop("inventory_digest", None)
-    return _inventory_digest(value)
-
-
 def _scan_repository(
     repository: AnchoredRepository,
     *,

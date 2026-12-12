@@ -1,4 +1,4 @@
-"""Local lexical and injected semantic retrieval; no downloaded model or provider."""
+"""Local multilingual lexical retrieval and Worker pickup."""
 import json
 
 import pytest
@@ -27,7 +27,7 @@ def test_multilingual_query_reaches_browse_and_worker_retrieval(tmp_path, monkey
     append(store, "界面布局采用两列卡片")
     expected_id = store._event_id(expected)
 
-    relevant = store.retrieve_relevant_events("architect", query)
+    relevant = store.build_pickup_packet("architect", query=query)["relevant_events"]
     assert relevant and relevant[0]["id"] == expected_id
     assert relevant[0]["text"] == text
     browsed = build_memory_events(tmp_path, "DEMO", "architect", query=query)["events"]
@@ -42,30 +42,12 @@ def test_zero_term_corpus_and_punctuation_queries_do_not_crash(tmp_path, monkeyp
         monkeypatch.setattr(memory, "BM25Okapi", None)
     store = RoleMemoryStore(tmp_path)
     append(store, "！？...🧠")
-    assert store.retrieve_relevant_events("architect", query) == []
+    assert store.build_pickup_packet("architect", query=query)["relevant_events"] == []
     assert store.list_events("architect", query=query) == []
     assert memory._bm25_scores([], memory.tokenize(query)) == []
 
 
-def test_query_without_lexical_terms_keeps_explicit_semantic_retrieval(tmp_path):
-    calls = []
-
-    def embed(texts):
-        calls.append(list(texts))
-        return [[1.0, 0.0] for _ in texts]
-
-    store = RoleMemoryStore(tmp_path, embedder=embed)
-    expected = append(store, "数据库迁移前必须留存备份")
-    assert memory.tokenize("🧠") == []
-    assert store.retrieve_relevant_events("architect", "🧠")[0]["id"] == store._event_id(expected)
-    assert calls[-1] == ["🧠"]
-    calls.clear()
-    assert store.retrieve_relevant_events("architect", " \n\t") == []
-    assert calls == []
-
-
-def test_chinese_memory_is_in_next_worker_pickup_packet(tmp_path, monkeypatch):
-    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
+def test_chinese_memory_is_in_next_worker_pickup_packet(tmp_path):
     store = RoleMemoryStore(tmp_path)
     expected = append(store, "数据库迁移前必须验证备份")
     workers = WorkerJobStore(tmp_path)
@@ -74,7 +56,7 @@ def test_chinese_memory_is_in_next_worker_pickup_packet(tmp_path, monkeypatch):
     job_root = workers.root / job["id"]
     packet = json.loads((job_root / "role_pickup_packet.json").read_text())
     assert packet["relevant_events"][0]["id"] == store._event_id(expected)
-    assert "数据库迁移前必须验证备份" in workers._render_worker_pickup_context(job_root)
+    assert "数据库迁移前必须验证备份" in workers._worker_prompt(job_root, job)
 
 
 @pytest.mark.parametrize("fallback", [False, True])
@@ -85,7 +67,7 @@ def test_han_phrase_excludes_single_character_noise_before_top_k(tmp_path, monke
     append(store, "库房保管钥匙请联系张三经理并先做好登记核对资料记录")
     expected = append(store, "数据库迁移")
     expected_id = store._event_id(expected)
-    assert [event["id"] for event in store.retrieve_relevant_events("architect", "数据库迁移", top_k=1)] == [expected_id]
+    assert [event["id"] for event in store.build_pickup_packet("architect", query="数据库迁移", top_k=1)["relevant_events"]] == [expected_id]
     assert [event["id"] for event in store.list_events("architect", query="数据库迁移")] == [expected_id]
 
 
@@ -96,11 +78,11 @@ def test_han_phrase_coverage_precedes_negative_bm25_length_bias(tmp_path, monkey
     store = RoleMemoryStore(tmp_path)
     append(store, "数据归档操作请联系张三经理并先做好登记核对资料记录")
     expected = append(store, "数据库迁移")
-    result = store.retrieve_relevant_events("architect", "数据库迁移", top_k=1)
+    result = store.build_pickup_packet("architect", query="数据库迁移", top_k=1)["relevant_events"]
     assert result[0]["id"] == store._event_id(expected)
 
 
 def test_single_han_character_query_remains_searchable(tmp_path):
     store = RoleMemoryStore(tmp_path)
     expected = append(store, "数据库迁移")
-    assert store.retrieve_relevant_events("architect", "库")[0]["id"] == store._event_id(expected)
+    assert store.build_pickup_packet("architect", query="库")["relevant_events"][0]["id"] == store._event_id(expected)

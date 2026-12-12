@@ -1,81 +1,5 @@
 {
   "version": 1,
-  "context_sources": {
-    "docs": [
-      {
-        "path": "codex.md",
-        "purpose": "Shared long-term project memory"
-      },
-      {
-        "path": "README.md",
-        "purpose": "Project docs index"
-      },
-      {
-        "path": "docs/ai-collaboration.md",
-        "purpose": "AI collaboration and ownership rules"
-      },
-      {
-        "path": "docs/plane-handoff.md",
-        "purpose": "External tracker handoff rules"
-      },
-      {
-        "path": "docs/deployment-current.md",
-        "purpose": "Current deployment and smoke checks"
-      },
-      {
-        "path": "docs/backend-roadmap.md",
-        "purpose": "Backend roadmap"
-      },
-      {
-        "path": "docs/frontend-plane-sync.md",
-        "purpose": "Frontend task and handoff status"
-      },
-      {
-        "path": "docs/definition-of-done.md",
-        "purpose": "Completion and verification rules"
-      }
-    ],
-    "backend": [
-      {
-        "path": "README.md",
-        "purpose": "Backend overview"
-      },
-      {
-        "path": "docs/frontend-auth-contract.md",
-        "purpose": "Frontend-facing auth contract"
-      },
-      {
-        "path": "docs/api.md",
-        "purpose": "Backend API contract"
-      },
-      {
-        "path": "docs/frontend-api-changes.md",
-        "purpose": "Frontend-visible API changes"
-      },
-      {
-        "path": "docs/postgres-app-state-migration.md",
-        "purpose": "App state migration plan"
-      }
-    ],
-    "frontend": [
-      {
-        "path": "GEMINI.md",
-        "purpose": "Frontend agent conventions"
-      },
-      {
-        "path": "README.md",
-        "purpose": "Frontend overview"
-      },
-      {
-        "path": "docs/backend-auth-contract.md",
-        "purpose": "Frontend mirror of backend auth contract"
-      },
-      {
-        "path": "docs/frontend-plane-sync.md",
-        "purpose": "Frontend task and handoff status"
-      }
-    ]
-  },
   "roles": [
     {
       "name": "Task Assistant",
@@ -129,7 +53,7 @@
       "name": "Planner",
       "key": "planner",
       "artifact": "task_breakdown",
-      "description": "Splits approved design into small local tasks with optional external tracker sync.",
+      "description": "Splits approved design into small local tasks.",
       "next_action": "Wait for approved RFC and review report.",
       "stable_prompt": "You are the Planner role. Convert approved artifacts into small executable tasks with inputs, outputs, dependencies, acceptance criteria, and handoff notes."
     },

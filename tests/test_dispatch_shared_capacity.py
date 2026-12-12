@@ -8,7 +8,9 @@ import threading
 import time
 
 import pytest
+from goodteam_os import dispatch_capacity
 from goodteam_os.dispatch_capacity import available_dispatch_slots, run_with_project_capacity, DispatchCapacityUnknown
+from goodteam_os.memory_storage import MemoryStorageError
 
 
 def job(root, number, *, run='dispatch-A'):
@@ -85,6 +87,32 @@ def test_owner_crash_keeps_unknown_slot_until_original_terminal_evidence(tmp_pat
         run_with_project_capacity(tmp_path, value, lambda: pytest.fail('Unknown invocation must not relaunch'))
     save(tmp_path, value, 'completed')
     assert available_dispatch_slots(tmp_path) == 10
+
+
+def test_managed_peer_can_publish_metadata_while_another_worker_claims_capacity(tmp_path, monkeypatch):
+    peer = job(tmp_path, 'peer')
+    incoming = job(tmp_path, 'incoming')
+    legacy = job(tmp_path, 'legacy')
+    save(tmp_path, legacy, 'running')
+    peer_path = tmp_path / '.goodteam/workers/jobs' / peer['id'] / 'job.json'
+    read = dispatch_capacity.read_bytes
+
+    def read_during_peer_publish(path):
+        if path == peer_path:
+            raise MemoryStorageError('memory_storage_unreadable')
+        return read(path)
+
+    def run_peer():
+        save(tmp_path, peer, 'running')
+        with monkeypatch.context() as patch:
+            # The capacity scan can overlap the peer's atomic job replacement.
+            patch.setattr(dispatch_capacity, 'read_bytes', read_during_peer_publish)
+            assert run_with_project_capacity(tmp_path, incoming,
+                lambda: available_dispatch_slots(tmp_path)) == 7
+        save(tmp_path, peer, 'completed')
+
+    run_with_project_capacity(tmp_path, peer, run_peer)
+    assert available_dispatch_slots(tmp_path) == 9  # The unmanaged Worker still counts.
 
 
 def test_existing_dispatch_process_is_counted_without_new_resource_record(tmp_path, monkeypatch):

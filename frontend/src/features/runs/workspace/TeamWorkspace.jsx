@@ -164,7 +164,7 @@ function TeamWorkspace({
   toolbarHost = null,
   onConfigureRuntime,
   conversationDelivery = null,
-  projectAssistant,
+  projectAssistant: assistant,
   assistantBusy,
   assistantError,
   taskNavigation,
@@ -176,7 +176,6 @@ function TeamWorkspace({
   onQueueTask,
   onAssistantAction,
   onAnswerQuestion,
-  questionBoard,
   busy,
   data,
   error,
@@ -206,7 +205,7 @@ function TeamWorkspace({
   const workspace = data.team_workspace;
   const actors = (workspace.execution_actors || []).filter(actor => actor.role !== 'orchestrator');
   const mission = workspace.mission;
-  const assistant = projectAssistant || workspace;
+  const timeline = assistant.timeline || [];
   const attention = workspace.attention_request;
   const evidenceContext = `${projectKey}:${mission?.run_id || mission?.id || ''}:${attention?.target_id || ''}`;
   const evidenceOpen = evidenceVisibility?.context === evidenceContext && evidenceVisibility.open;
@@ -363,13 +362,12 @@ function TeamWorkspace({
           onConfigureRuntime={onConfigureRuntime}
           acceptedMessage={conversationDelivery && conversationDelivery.projectKey === projectKey && !conversationDelivery.intentId
             && (conversationDelivery.contextKey || '').startsWith('message:')
-            && (assistant.timeline || workspace.manager_timeline || []).some(item => item.actor === 'user' && (item.id === conversationDelivery.id || item.message_id === conversationDelivery.id))
+            && timeline.some(item => item.actor === 'user' && (item.id === conversationDelivery.id || item.message_id === conversationDelivery.id))
             ? conversationDelivery : null}
           assistantState={assistant}
           onAssistantAction={onAssistantAction}
           onAnswerQuestion={onAnswerQuestion}
-          questionBoard={questionBoard ?? data.task_assistant_session?.question_board}
-          attention={workspace.attention_request}
+          attention={attention}
           busy={busy}
           error={assistantError || error}
           assistantBusy={assistantBusy ?? busy}
@@ -380,7 +378,7 @@ function TeamWorkspace({
           onStart={onStart}
           projectKey={projectKey}
           sectionProps={sectionProps('manager')}
-          timeline={conversationTimeline(assistant.timeline || workspace.manager_timeline || [], conversationDelivery, {
+          timeline={conversationTimeline(timeline, conversationDelivery, {
             projectKey,
           })}
           t={t}

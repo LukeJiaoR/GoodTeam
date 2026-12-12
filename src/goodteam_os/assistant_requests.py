@@ -188,8 +188,8 @@ def _can_retry_native_turn(session, message_id):
         return False
     linked = {identifier for identifier, record in requests.items()
               if record.get("thread_id") == thread_id and record.get("turn_id") == turn_id}
-    # A preceding input may have mutated the project before another input was
-    # steered into the same turn. Personal Skill writes have no tool receipt.
+    # An earlier input in this turn may already have changed state. Stored turns
+    # from before Personal Skill retired can contain writes without tool receipts.
     if any(requests[identifier].get("personal_skill_ref") for identifier in linked):
         return False
     return not any(linked.intersection(receipt.get("logical_ids", []))

@@ -19,11 +19,12 @@ function PendingChange({ change, busy, resolve, t }) {
   </div>;
 }
 
-export default function TaskDraftControls({ draft, busy, resumeReady, readOnly, onAction, onConfirm, t }) {
+export default function TaskDraftControls({ draft, busy, resumeReady, readOnly, onAction, onConfirm, language, t }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(draft?.exact_request || '');
   if (!draft || draft.run_id || draft.status === 'cancelled') return null;
   const identity = { proposal_id: draft.id, expected_revision: draft.revision };
+  const retiredSearch = !draft.batch_run_id && draft.web_search != null;
   const resolve = (choice) => onAction?.({ action: 'resolve_draft', ...identity, choice });
   const save = async () => {
     const result = await onAction?.({ action: 'edit_task', ...identity, text, message_id: globalThis.crypto.randomUUID() });
@@ -45,9 +46,12 @@ export default function TaskDraftControls({ draft, busy, resumeReady, readOnly, 
           <Button disabled={Boolean(busy) || !text.trim()} onClick={save}><Save size={14} aria-hidden="true" />{t('assistant.saveDraft')}</Button>
           <Button variant="secondary" disabled={Boolean(busy)} onClick={() => setEditing(false)}><X size={14} aria-hidden="true" />{t('assistant.cancelEdit')}</Button>
         </> : <>
+          {retiredSearch ? <Button disabled={Boolean(busy || draft.pending_change)} onClick={() => onAction?.({
+            action: 'configure_queued_search', ...identity, confirmed: true, web_search: null,
+          })}>{String(language).startsWith('zh') ? '移除已停用的网页搜索' : 'Remove retired Web Search'}</Button> :
           <Button busy={busy === 'task-confirm'} disabled={Boolean(busy || (draft.confirmed && !resumeReady) || draft.pending_change || draft.needs_clarification)} onClick={() => onConfirm?.(draft.id, draft.revision)}>
             <Play size={14} aria-hidden="true" />{t(resumeReady ? 'assistant.resumeTask' : draft.confirmed ? 'work.taskAssistant.preparing' : 'work.taskAssistant.startTask')}
-          </Button>
+          </Button>}
           {!draft.confirmed ? <>
             <Button variant="secondary" disabled={Boolean(busy)} onClick={() => { setText(draft.exact_request); setEditing(true); }}><Pencil size={14} aria-hidden="true" />{t('assistant.editTask')}</Button>
             <Button variant="secondary" disabled={Boolean(busy)} onClick={() => resolve('withdraw')}><X size={14} aria-hidden="true" />{t('assistant.withdrawDraft')}</Button>

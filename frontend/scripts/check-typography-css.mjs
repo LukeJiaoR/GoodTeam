@@ -14,7 +14,6 @@ for (const file of cssFiles) {
   postcss.parse(fs.readFileSync(path.join(assets, file), 'utf8')).walkRules(rule => rules.push(rule));
 }
 const document = new JSDOM(`<div class="product-shell product-shell--workspace product-shell--studio product-shell--work">
-  <label class="review-editor"><textarea id="review"></textarea></label>
   <div class="assistant-draft-editor"><textarea id="draft"></textarea></div>
   <div class="work-workspace-shell"><div class="project-queued-task"><textarea id="queued"></textarea></div></div>
   <textarea id="plain"></textarea><input id="input"><select id="select"></select>
@@ -41,8 +40,8 @@ function assertTouchMedia(declaration) {
   assert.ok(alternatives.some(query => /^\(\s*(?:max-width\s*:\s*767px|width\s*<=\s*767px)\s*\)$/.test(query)),
     'Narrow viewport protection must remain independent of pointer capability');
 }
-const retainedMinimums = { review: '28rem', draft: '120px', queued: '5rem' };
-for (const id of ['review', 'draft', 'queued', 'plain']) {
+const retainedMinimums = { draft: '120px', queued: '5rem' };
+for (const id of ['draft', 'queued', 'plain']) {
   const element = document.getElementById(id);
   const minimums = declarations(element, 'min-height');
   assert.equal(minimums.some(({ node }) => node.important), false,
@@ -64,4 +63,4 @@ for (const id of ['input', 'select', 'button', 'navigation', 'checkbox-label']) 
   assert.ok(heightGuard, `${id}: controls must retain the 44px touch minimum`);
   assertTouchMedia(heightGuard.node);
 }
-console.log('Compiled CSS selector regression passed: larger Review/draft/queued editors retained; textarea font and control touch guards include narrow viewports and hybrid touch pointers. Not browser visual acceptance.');
+console.log('Compiled CSS selector regression passed: draft and queue editors keep their minimum size, and touch controls cover narrow viewports and hybrid touch pointers.');

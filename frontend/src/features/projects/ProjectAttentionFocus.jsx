@@ -49,10 +49,7 @@ export default function ProjectAttentionFocus({ selection, projectKey, data, fre
           ? node.dataset.proposalId === result.item.target_id
           : result.item.source === 'continuation'
             ? node.dataset.continuationId === result.item.target_id && node.dataset.noticeId === result.item.id
-          : result.item.source === 'readiness'
-            ? result.target === 'projectMode' ? node.dataset.attentionId === 'project-mode'
-              : `readiness:${node.dataset.attentionId?.slice('project-preparation:'.length)}` === result.item.id
-            : true,
+            : `readiness:${node.dataset.attentionId?.slice('project-preparation:'.length)}` === result.item.id,
       });
     } else {
       // Let the conversation composer finish its mount-time autofocus before

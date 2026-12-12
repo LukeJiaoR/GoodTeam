@@ -114,7 +114,7 @@ def test_mixed_terminal_results_reenter_manager_without_acceptance_or_retry(tmp_
     monkeypatch.setattr(planner, "_project_evidence", lambda *_, **__: {"status": "unavailable"})
     monkeypatch.setattr(discovery, "_head", lambda *_: head)
     monkeypatch.setattr(continuation, "_require_clean_checkout", lambda *_: None)
-    monkeypatch.setattr(memory, "runtime_role_memory_store", lambda *_: SimpleNamespace(build_pickup_packet=lambda *_, **__: {}))
+    monkeypatch.setattr(memory.RoleMemoryStore, "build_pickup_packet", lambda *_, **__: {})
     monkeypatch.setattr(team_control_plane, "team_view_for_config", lambda *_: {
         "roles": [{"role": "research", "state": "enabled", "capability": "ready", "workers": [{"dispatchable": True}]}]})
     monkeypatch.setattr(discovery, "_remember", lambda *_: None)

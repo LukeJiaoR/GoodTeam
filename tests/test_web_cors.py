@@ -1,5 +1,6 @@
 """CORS response-header policy, independent of POST execution authority."""
 
+import json
 import threading
 from http.client import HTTPConnection
 
@@ -58,8 +59,6 @@ def test_cors_configured_host_allowlist_is_unchanged(host, origin, allowed):
 
 
 def test_http_response_does_not_allow_omitted_default_port_on_nondefault_listener(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(web, "context_estimate_for_request", lambda workspace, body: calls.append(body) or {"ok": True})
     # Reserve the real listener before starting serve, so its configured port
     # matches the bound origin without an allocate/close/rebind race.
     server = web.ThreadingHTTPServer(("127.0.0.1", 0), web.BaseHTTPRequestHandler)
@@ -87,22 +86,24 @@ def test_http_response_does_not_allow_omitted_default_port_on_nondefault_listene
         assert serving.wait(timeout=5), "Real HTTP service did not start"
         assert server.server_port != 80
         origins = [None, "http://127.0.0.1", "http://127.0.0.1:80", f"http://127.0.0.1:{server.server_port}"]
-        for origin in origins:
+        for index, origin in enumerate(origins):
+            name = f"folder-{index}"
             connection = HTTPConnection(*server.server_address, timeout=5)
             try:
                 headers = {"Content-Type": "application/json"}
                 if origin is not None:
                     headers["Origin"] = origin
-                connection.request("POST", "/api/context-estimate", "{}", headers)
+                body = json.dumps({"parent": str(tmp_path), "name": name})
+                connection.request("POST", "/api/fs/mkdir", body, headers)
                 response = connection.getresponse()
                 assert response.status == 200  # CORS headers do not grant POST authority.
                 expected = origin if origin == origins[-1] else None
                 assert response.getheader("Access-Control-Allow-Origin") == expected
                 assert response.getheader("Vary") == ("Origin" if expected else None)
-                response.read()
+                assert json.loads(response.read()) == {"path": str(tmp_path / name)}
+                assert (tmp_path / name).is_dir()
             finally:
                 connection.close()
-        assert calls == [{}, {}, {}, {}]
     finally:
         if serving.is_set():
             server.shutdown()

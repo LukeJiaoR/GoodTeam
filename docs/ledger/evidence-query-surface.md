@@ -1,5 +1,7 @@
 # Canonical Evidence Query Surface
 
+> Historical design. Original ledger and manifest evidence is available through the [read-only Execution and Workbench entry points](../audit/core-loop-cleanup-2026-12-11.md#历史-execution-与回执).
+
 This document defines the first canonical read surface for execution evidence.
 It belongs to #217 and turns the append-only execution ledger into a stable
 manifest for audit, Review Workbench, and memory provenance consumers.

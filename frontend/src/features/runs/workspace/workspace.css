@@ -212,25 +212,6 @@
   text-align: center;
 }
 
-.work-workspace-shell .team-avatar {
-  display: inline-grid;
-  width: 2.2rem;
-  height: 2.2rem;
-  flex: 0 0 auto;
-  place-items: center;
-  color: var(--work-accent-strong);
-  background: var(--work-material);
-  border-radius: 12px;
-  box-shadow: var(--work-shadow-compact);
-  font-size: 0.78rem;
-  font-weight: 750;
-}
-
-.work-workspace-shell .team-avatar--manager {
-  color: var(--work-on-accent);
-  background: var(--work-accent);
-}
-
 .work-workspace-shell .team-manager-conversation {
   display: flex;
   min-height: 0;
@@ -366,23 +347,6 @@
   letter-spacing: -0.035em;
 }
 
-.work-workspace-shell .team-avatar {
-  width: 2rem;
-  height: 2rem;
-  flex-basis: 2rem;
-  border-radius: 50%;
-  font-size: 0.72rem;
-}
-
-.work-workspace-shell .team-avatar--manager {
-  width: 2.45rem;
-  height: 2.45rem;
-  flex-basis: 2.45rem;
-  color: var(--work-accent);
-  background: var(--work-material);
-  box-shadow: var(--work-shadow-soft);
-}
-
 .work-workspace-shell .team-manager-conversation {
   min-height: 0;
   flex: 1 1 auto;
@@ -515,14 +479,6 @@
 
 .work-workspace-shell .team-manager-event[data-actor="user"] {
   flex-direction: row-reverse;
-}
-
-.work-workspace-shell .team-manager-event .team-avatar {
-  width: 1.85rem;
-  height: 1.85rem;
-  flex-basis: 1.85rem;
-  margin-top: 0.12rem;
-  font-size: 0.64rem;
 }
 
 .work-workspace-shell .team-manager-event__bubble {
@@ -704,20 +660,6 @@
 .work-workspace-shell .team-pane__header {
   min-height: 5rem;
   padding: 1.25rem;
-}
-
-.work-workspace-shell .team-avatar {
-  background: var(--work-material);
-  border: 1px solid color-mix(in srgb, var(--work-highlight) 35%, transparent);
-  box-shadow: var(--work-shadow-compact);
-}
-
-.work-workspace-shell .team-avatar--manager {
-  color: var(--work-on-accent);
-  background: var(--work-accent);
-  border-color: transparent;
-  box-shadow: 3px 4px 10px color-mix(in srgb, var(--work-accent) 20%, transparent),
-    inset 1px 1px 1px color-mix(in srgb, var(--work-highlight) 24%, transparent);
 }
 
 .work-workspace-shell .team-manager-event__bubble {

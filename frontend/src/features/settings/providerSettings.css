@@ -18,11 +18,4 @@
 .provider-settings__delete { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .provider-settings__delete p { flex: 1 1 260px; }
 .studio-settings-section .provider-settings__error { color: var(--danger, #bc3434); }
-.provider-settings__usage { border-top: 1px solid var(--product-border); margin-top: 24px; padding-top: 20px; }
-.provider-settings__totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
-.provider-settings__totals dt { font-size: 12px; opacity: .75; }
-.provider-settings__totals dd { margin: 6px 0 0; font-size: 24px; font-variant-numeric: tabular-nums; }
-.provider-settings__table { overflow-x: auto; }
-.provider-settings__table table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.provider-settings__table th, .provider-settings__table td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--product-border); white-space: nowrap; }
-@media (max-width: 640px) { .provider-settings__fields { grid-template-columns: 1fr; } .provider-settings__totals { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .provider-settings__fields { grid-template-columns: 1fr; } }

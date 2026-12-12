@@ -4,10 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import { en } from '../../i18n/locales/en';
 import ProviderSettings from './ProviderSettings';
-import { fetchProviderModels, getProviders, getProviderUsage, testProviderProtocol, updateProvider } from './providerApi';
+import { fetchProviderModels, getProviders, testProviderProtocol, updateProvider } from './providerApi';
 
 vi.mock('./providerApi', () => ({
-  getProviders: vi.fn(), getProviderUsage: vi.fn(), updateProvider: vi.fn(), fetchProviderModels: vi.fn(), testProviderProtocol: vi.fn(),
+  getProviders: vi.fn(), updateProvider: vi.fn(), fetchProviderModels: vi.fn(), testProviderProtocol: vi.fn(),
 }));
 const t = (key, values = {}) => Object.entries(values).reduce(
   (text, [name, value]) => text.replaceAll(`{{${name}}}`, value), en[key] || key,
@@ -27,7 +27,6 @@ test('tests and saves a shared endpoint, assigns compatible agents independently
   const user = userEvent.setup();
   let state = { configured: true, revision: 0, providers: [], active: {}, agent_models: {}, agents, protocols };
   getProviders.mockImplementation(async () => state);
-  getProviderUsage.mockResolvedValue({ totals: { invocations: 3, reported_invocations: 2, total_tokens: 210 }, by_model: [] });
   fetchProviderModels.mockResolvedValue({ models: ['model-a', 'model-b'] });
   testProviderProtocol.mockResolvedValue({ verified: true });
   updateProvider.mockImplementation(async request => {
@@ -85,39 +84,4 @@ test('tests and saves a shared endpoint, assigns compatible agents independently
   expect(await screen.findByText('Address unavailable')).toBeVisible();
   expect(fetchProviderModels.mock.lastCall[0]).toMatchObject({ base_url: 'https://api.example.com/v2' });
   expect(fetchProviderModels.mock.lastCall[0]).not.toHaveProperty('api_key');
-  page.rerender(panel('usage'));
-  expect(await screen.findByText('210')).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Add provider' })).toBeNull();
-});
-
-test('selects an embedding model on a saved connection without switching the coding provider', async () => {
-  const user = userEvent.setup();
-  let state = { configured: true, revision: 3, active: { codex: 'coding' }, embeddings: null,
-    providers: [{ id: 'coding', name: 'Coding API', model: 'coding-model', protocols: ['responses'], base_url: 'https://coding.example/v1' },
-      { id: 'local', name: 'Local embeddings', model: '', protocols: ['anthropic', 'chat_completions'], base_url: 'http://localhost:11434/v1' }] };
-  getProviders.mockResolvedValue(state);
-  getProviderUsage.mockResolvedValue({ totals: { invocations: 0, reported_invocations: 0 }, by_model: [] });
-  fetchProviderModels.mockResolvedValue({ models: ['multilingual-embedding'] });
-  updateProvider.mockImplementation(async (request) => {
-    state = { ...state, revision: state.revision + 1, embeddings: request.provider_id
-      ? { provider_id: request.provider_id, model: request.model } : null };
-    return state;
-  });
-  render(panel('memory'));
-  let form = await screen.findByRole('form', { name: 'Project memory retrieval' });
-  await user.selectOptions(within(form).getByLabelText('Memory provider'), 'local');
-  await user.click(within(form).getByRole('button', { name: 'Fetch models' }));
-  expect(fetchProviderModels).toHaveBeenLastCalledWith({ id: 'local', test_protocol: 'chat_completions' });
-  await user.type(within(form).getByLabelText('Embedding model'), 'multilingual-embedding');
-  await user.click(within(form).getByRole('button', { name: 'Save memory retrieval' }));
-  await screen.findByText(en['providers.memorySaved']);
-  expect(updateProvider.mock.lastCall[0]).toEqual({ action: 'configure_embeddings', expected_revision: 3,
-    provider_id: 'local', model: 'multilingual-embedding' });
-  expect(state.active).toEqual({ codex: 'coding' });
-  form = screen.getByRole('form', { name: 'Project memory retrieval' });
-  await user.selectOptions(within(form).getByLabelText('Memory provider'), '');
-  await user.click(within(form).getByRole('button', { name: 'Save memory retrieval' }));
-  await screen.findByText(en['providers.memorySaved']);
-  expect(updateProvider.mock.lastCall[0].provider_id).toBe('');
-  expect(state.active).toEqual({ codex: 'coding' });
 });

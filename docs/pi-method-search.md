@@ -1,5 +1,7 @@
 # Ordinary Role methods and the existing Web Search tool (#445 / #701)
 
+> Historical implementation record for retired Pi hosted Web Search. Role methods and their original job bindings remain part of the current batch.
+
 Methods and tools are separate capabilities of the original Pi invocation. This
 increment removes the blanket prohibition on combining them only for a newly
 captured `ordinary_pi_methods.v1` standard Pi task. It does not add a search

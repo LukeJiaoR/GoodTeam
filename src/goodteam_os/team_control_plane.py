@@ -378,7 +378,6 @@ class TeamControlPlaneStore:
         self,
         *,
         legacy_target: dict[str, object] | None = None,
-        config_path: Path | None = None,
     ) -> dict[str, object] | None:
         """Load current state, lazily migrating legacy worker config once.
 
@@ -398,8 +397,6 @@ class TeamControlPlaneStore:
             self._write_state(state)
             events = migration_events(self.project_key, state, legacy_target)
             self._append_events(events)
-            if config_path is not None:
-                _sync_legacy_worker_config_view(config_path, state)
             return state
 
     def _write_state(self, state: dict[str, object], *, durable: bool = False) -> None:
@@ -533,7 +530,6 @@ class TeamControlPlaneStore:
         source_ref: dict[str, object] | None = None,
         decision_id: str | None = None,
         command_key: str = "",
-        config_path: Path | None = None,
         expected_revision: int | None = None,
     ) -> dict[str, object]:
         """Execute one authorized decision through one serialized Team truth."""
@@ -675,8 +671,6 @@ class TeamControlPlaneStore:
             else:
                 self._write_state(state)
                 self._append_events(events)
-            if events and config_path is not None:
-                _sync_legacy_worker_config_view(config_path, state)
             return {
                 "ok": True,
                 "changed": bool(events),
@@ -1429,6 +1423,29 @@ def _runtime_source(state, source_id, *, backend_doctor=None):
     return source
 
 
+def role_runtime_defaults(state, role, *, backend_doctor=None) -> tuple[str, str] | None:
+    """Read a Role's provider and model defaults for profiles and doctor."""
+    if role == MANAGER_ROLE:
+        runtime = manager_runtime(state["manager"]["runtime"])
+    else:
+        team_role = _roles(state).get(role, {})
+        source_id = team_role.get("runtime_source_worker_id")
+        if source_id:
+            if team_role.get("state", "enabled") != "enabled":
+                return None
+            worker = _runtime_source(state, source_id, backend_doctor=backend_doctor)
+        else:
+            worker = min(
+                active_workers_for_role(state, role),
+                key=lambda item: (str(item["created_at"]), str(item["id"])),
+                default=None,
+            )
+        if worker is None:
+            return None
+        runtime = worker["runtime"]
+    return str(runtime.get("provider", "") or "codex"), str(runtime.get("model", "") or "")
+
+
 def build_team_capability_view(
     state: dict[str, object],
     *,
@@ -1532,7 +1549,7 @@ def attached_team_state(target: object) -> dict[str, object] | None:
     return state if isinstance(state, dict) and state.get("schema_version") == TEAM_CONTROL_PLANE_SCHEMA_VERSION else None
 
 
-def attach_team_control_plane(target: dict[str, object], config_path: Path | None) -> None:
+def attach_team_control_plane(target: dict[str, object], config_path: Path, *, workspace: Path | None = None) -> None:
     """Attach existing canonical team state to a parsed project target.
 
     Called from ``load_project_target`` so every consumer (dispatch, manager,
@@ -1542,18 +1559,85 @@ def attach_team_control_plane(target: dict[str, object], config_path: Path | Non
     touchpoints (Team surface, chat turn, batch confirmation, control-plane
     command) via :meth:`TeamControlPlaneStore.load_or_migrate`.
     """
-    if config_path is None:
+    from goodteam_os.project_registry import ProjectRegistry, ProjectRegistryReadError
+    from goodteam_os.project_runtime import resolve_project_runtime_root
+
+    target.pop(TEAM_STATE_TARGET_KEY, None)
+    raw_key = str(target.get("key") or "").strip()
+    if not raw_key or Path(config_path).parent == Path("/dev/fd"):
         return
-    key = str(target.get("key", "") or "").strip()
-    if not key or Path(config_path).parent.name != "projects":
-        return
+    key = normalize_project_key(raw_key)
+    config = Path(config_path).expanduser().resolve()
+    local_workspace = config.parent.parent if config.parent.name == "projects" else config.parent
+    requested = Path(workspace).expanduser().resolve() if workspace is not None else None
+    repos = target.get("repos")
+    root = resolve_project_runtime_root(repos) if isinstance(repos, dict) else None
+    root = root.resolve() if root is not None else None
+
+    def read(location, *, is_local=False, registered=False):
+        store = TeamControlPlaneStore(location, key)
+        state = store.read()
+        if state is None:
+            return None
+        readiness_dir = state_documents.project_state_directory(location, key, "readiness") if database_configured() else store.state_dir
+        try:
+            readiness = state_documents.read_json(readiness_dir / "readiness.json")
+        except FileNotFoundError:
+            return state if registered or (is_local and _unambiguous_local_config(config, location, key)) else None
+        readiness_root = readiness.get("canonical_root") if isinstance(readiness, dict) else None
+        if (isinstance(readiness_root, str) and readiness_root and readiness.get("project_key") == key
+                and root is not None and Path(readiness_root).resolve() == root):
+            if registered or not is_local or _unambiguous_local_config(config, location, key):
+                return state
+        return None
+
+    if requested is None or requested == local_workspace:
+        state = read(local_workspace, is_local=True)
+        if state is not None:
+            target[TEAM_STATE_TARGET_KEY] = state
+            return
+
+    # The registry path and repository identity must agree before following
+    # a Team state location. A project key is only unique within a workspace.
     try:
-        workspace = Path(config_path).expanduser().resolve().parent.parent
-    except OSError:
-        return
-    state = TeamControlPlaneStore(workspace, key).read()
-    if state is not None:
-        target[TEAM_STATE_TARGET_KEY] = state
+        entry = ProjectRegistry().find_project(key)
+    except ProjectRegistryReadError:
+        entry = None
+    registered_root = entry.get("root") if entry else None
+    matches_registry = entry and Path(entry["config_path"]).expanduser().resolve() == config and (
+        not registered_root or (root is not None and Path(registered_root).expanduser().resolve() == root))
+    registered_workspace = None
+    if matches_registry and entry.get("state_path"):
+        state_dir = Path(entry["state_path"]).expanduser().resolve()
+        if state_dir.parts[-3:] == ("state", "projects", key):
+            registered_workspace = state_dir.parents[2]
+
+    location = requested or registered_workspace
+    if location is not None and matches_registry:
+        state = read(location, is_local=location == local_workspace, registered=location == registered_workspace)
+        if state is not None:
+            target[TEAM_STATE_TARGET_KEY] = state
+
+
+def _unambiguous_local_config(config: Path, workspace: Path, key: str) -> bool:
+    from goodteam_os.models import _parse_simple_yaml
+
+    canonical = workspace / "projects" / f"{key.lower()}.local.yaml"
+    if canonical.is_file():
+        return config == canonical.resolve()
+
+    # Standalone configs from before registration can still own a local Team.
+    for directory in {config.parent, workspace / "projects"}:
+        for candidate in directory.glob("*.y*ml"):
+            if candidate.resolve() == config or not candidate.is_file():
+                continue
+            try:
+                candidate_key = normalize_project_key(str(_parse_simple_yaml(candidate).get("key") or ""))
+            except (OSError, ValueError):
+                continue
+            if candidate_key == key:
+                return False
+    return True
 
 
 def ensure_team_state(workspace: Path, project_key: str, config_path: Path | None) -> dict[str, object] | None:
@@ -1563,10 +1647,10 @@ def ensure_team_state(workspace: Path, project_key: str, config_path: Path | Non
         return store.read()
     legacy_target = None
     if config_path is not None and Path(config_path).is_file():
-        from goodteam_os.projects import load_project_target
+        from goodteam_os.models import _parse_simple_yaml
 
-        legacy_target = load_project_target(config_path)
-    return store.load_or_migrate(legacy_target=legacy_target, config_path=config_path)
+        legacy_target = _parse_simple_yaml(Path(config_path))
+    return store.load_or_migrate(legacy_target=legacy_target)
 
 
 def active_workers_for_role(state: dict[str, object], role: str) -> list[dict[str, object]]:
@@ -1722,18 +1806,8 @@ def execute_team_commands(
         source_ref=source_ref,
         decision_id=decision_id,
         command_key=command_key,
-        config_path=config_path,
         expected_revision=expected_revision,
     )
-
-
-def load_team_view(workspace: Path, project_key: str) -> dict[str, object] | None:
-    """Load the normalized capability view without mutating anything."""
-    store = TeamControlPlaneStore(workspace, project_key)
-    state = store.read()
-    if state is None:
-        return None
-    return build_team_capability_view(state)
 
 
 def team_view_for_config(workspace: Path, project_key: str, config_path: Path | None) -> dict[str, object] | None:
@@ -1742,66 +1816,3 @@ def team_view_for_config(workspace: Path, project_key: str, config_path: Path | 
     if state is None:
         return None
     return build_team_capability_view(state)
-
-
-# ----------------------------------------------- legacy compatibility view
-
-
-def _sync_legacy_worker_config_view(config_path: Path, state: dict[str, object]) -> None:
-    """Rewrite the legacy YAML worker blocks as a derived compatibility view.
-
-    The control-plane state owns per-role settings. Keep the project's
-    default Worker backend separate from the Manager runtime.
-    """
-    from goodteam_os.projects import update_worker_backend_config
-
-    manager = dict(state["manager"])  # type: ignore[arg-type]
-    manager_config = manager_runtime(manager.get("runtime", {}))
-    workers: dict[str, str] = {}
-    role_models: dict[str, str] = {}
-    type_settings: dict[str, dict[str, object]] = {}
-    for role in ROLE_KEYS:
-        active = [
-            worker
-            for worker in _workers(state)
-            if str(worker["role"]) == role and worker["lifecycle"] in DISPATCHABLE_LIFECYCLES
-        ]
-        active.sort(key=lambda w: (str(w["created_at"]), str(w["id"])))
-        role_state = _roles(state).get(role, {})
-        source_id = role_state.get("runtime_source_worker_id")
-        if source_id:
-            source = _runtime_source(state, source_id)
-            if source is None or role_state.get("state", "enabled") != "enabled":
-                continue  # No stale same-Role projection for an unavailable explicit source.
-            active = [source]
-        if not active:
-            continue
-        runtime = dict(active[0]["runtime"])
-        if source_id:
-            runtime["additional_prompt"] = ""
-        provider = str(runtime.get("provider", "") or "codex")
-        workers[role] = provider
-        if runtime.get("model"):
-            role_models[role] = f"{provider}:{runtime['model']}"
-        type_settings[role] = {
-            "reasoning_depth": runtime.get("reasoning_depth", "default"),
-            "additional_prompt": runtime.get("additional_prompt", ""),
-            "desired_instances": len(active),
-        }
-    workers[MANAGER_ROLE] = str(manager_config["provider"])
-    if manager_config.get("model"):
-        role_models[MANAGER_ROLE] = f"{manager_config.get('provider', '')}:{manager_config['model']}"
-    type_settings[MANAGER_ROLE] = {
-        "reasoning_depth": manager_config.get("reasoning_depth", "default"),
-        "additional_prompt": manager_config.get("additional_prompt", ""),
-    }
-    try:
-        update_worker_backend_config(
-            Path(config_path),
-            workers=workers,
-            role_model_overrides=role_models,
-            worker_type_settings=type_settings,
-        )
-    except OSError:
-        # The derived view is best-effort compatibility output only.
-        return

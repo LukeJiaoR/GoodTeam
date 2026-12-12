@@ -30,6 +30,12 @@ export const test = base.extend({
 
 export { expect };
 
+export function expectNoWorkerJobs(projectRoot) {
+  const jobRoot = path.join(projectRoot, '.goodteam', 'workers', 'jobs');
+  const jobs = fs.existsSync(jobRoot) ? fs.readdirSync(jobRoot, { withFileTypes: true }) : [];
+  expect(jobs.filter(job => job.isDirectory()).map(job => job.name)).toEqual([]);
+}
+
 export async function importProject(page, fixture) {
   await page.goto('/projects');
   await page.getByRole('button', { name: 'Add project', exact: true }).first().click();

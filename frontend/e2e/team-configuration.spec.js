@@ -4,7 +4,7 @@
  * [POS]: 检查角色配置的写入范围。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { expect, importProject, test } from './fixtures.js';
+import { expect, expectNoWorkerJobs, importProject, test } from './fixtures.js';
 
 test('project and Role Codex permission settings survive reload without dispatching a job', async ({ page, fixture }) => {
   await importProject(page, fixture);
@@ -34,7 +34,7 @@ test('project and Role Codex permission settings survive reload without dispatch
   const snapshot = await state();
   expect(snapshot.team.worker_permissions).toEqual({ sandbox: 'workspace-write', approval: 'auto_review' });
   expect(snapshot.team.roles.find(role => role.role === 'qa').worker_permissions).toEqual({ mode: 'manager', values: { approval: 'never' } });
-  expect(snapshot.worker_jobs).toEqual([]);
+  expectNoWorkerJobs(fixture.root);
 });
 
 test('team settings opens the selected project and saves a worker without dispatching work', async ({ page, fixture }, testInfo) => {

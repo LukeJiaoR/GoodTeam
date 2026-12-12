@@ -90,7 +90,7 @@ def queue_assignment(service, *, store, root, message_id, sources, action, works
     action = {**action, "dependencies": dependencies}
     proposal = project_task_proposal(task, proposal_id=proposal_id, text=text, source="manager_conversation",
                                      source_message_ids=[item["message_id"] for item in sources])
-    proposal.update(source_event_id="reply:" + message_id, web_search=task.get("web_search"),
+    proposal.update(source_event_id="reply:" + message_id,
                     assignment={key: action[key] for key in ("role", "execution_policy", "write_domains",
                                 "acceptance_criteria", "delegation", "dependencies", "runtime_permissions") if key in action})
 

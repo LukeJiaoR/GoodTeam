@@ -86,13 +86,15 @@ export function resolveAttentionFocus({ selection, projectKey, projects, data, f
   const mission = workspace?.mission;
   if (!workspace || workspace.schema_version !== 'team_workspace.v1'
       || (mission?.project_key && mission.project_key !== projectKey)) return { status: 'unavailable' };
-  const stateProject = mission?.project_key || data.project_assistant?.project_key
+  const assistant = data.project_assistant;
+  const stateProject = mission?.project_key || assistant?.project_key
     || data.task_assistant_session?.project_key;
   if (stateProject !== projectKey) return { status: 'unavailable' };
   if (workspace.execution_actors !== undefined && !Array.isArray(workspace.execution_actors)) return { status: 'unavailable' };
   const attention = workspace.attention_request;
   if (item.source === 'assistant') {
-    const proposal = (data.project_assistant || workspace).proposed_task;
+    if (assistant?.project_key !== projectKey) return { status: 'unavailable' };
+    const proposal = assistant.proposed_task;
     if (proposal?.id !== item.target_id || proposal.status === 'cancelled'
         || !proposal.needs_clarification) return { status: 'changed' };
     return { status: 'current', item, target: 'draft' };
@@ -111,8 +113,6 @@ export function resolveAttentionFocus({ selection, projectKey, projects, data, f
       || item.id !== `readiness:${project.readiness.execution?.id || 'unstarted'}:${item.target_id}`) return { status: 'changed' };
   // A blocked preparation may have no editable surface. Keep its exact reason
   // in the focused notice; never focus a different pending step or proposal.
-  if (item.target_id === 'project_mode' && project.readiness.project_mode === 'unconfirmed'
-      && attention?.kind === 'project_mode') return { status: 'current', item, target: 'projectMode' };
   const target = attention?.kind === 'project_preparation' && attention.step_id === item.target_id
     && `readiness:${attention.id?.slice('project-preparation:'.length)}` === item.id
     ? 'preparation' : null;

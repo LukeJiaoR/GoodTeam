@@ -30,7 +30,6 @@ def test_read_only_cli_allows_web_reads_with_its_restricted_tools(tmp_path, adap
 
 
 def test_inflight_heartbeat_cannot_replace_terminal_status(tmp_path, monkeypatch):
-    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
     monkeypatch.setattr("goodteam_os.workers.WORKER_HEARTBEAT_INTERVAL_SECONDS", 0.01)
     workers = WorkerJobStore(tmp_path)
     job = workers.create_job(run_id="heartbeat", role="research", adapter="claude",
@@ -66,7 +65,6 @@ def test_inflight_heartbeat_cannot_replace_terminal_status(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("use_pty", [False, True], ids=["pipe", "pty"])
 def test_cli_timeout_stops_owned_tool_process_before_recording_failure(tmp_path, monkeypatch, use_pty):
-    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
     monkeypatch.setenv("GOODTEAM_WORKER_MAX_ATTEMPTS", "1")
     identities = tmp_path / "owned-processes.json"
     child_script = "import time; time.sleep(30)"
@@ -109,7 +107,6 @@ time.sleep(30)
 
 
 def test_configured_cli_deadline_is_captured_before_process_execution(tmp_path, monkeypatch):
-    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
     monkeypatch.setenv("GOODTEAM_WORKER_MAX_ATTEMPTS", "1")
     monkeypatch.delenv("GOODTEAM_CLI_WORKER_TIMEOUT_SECONDS", raising=False)
     script = "import sys,time; sys.stdin.read(); time.sleep(1.25); print('Synthetic bounded delivery')"
@@ -163,7 +160,6 @@ def test_terminal_provider_error_preserves_auth_and_status_semantics():
 def test_offline_cli_attempt_evidence(tmp_path, monkeypatch, host_timeout):
     monkeypatch.setenv("GOODTEAM_STATE_DIR", str(tmp_path / "operator"))
     monkeypatch.setenv("GOODTEAM_WORKER_MAX_ATTEMPTS", "2")
-    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
     monkeypatch.setattr("goodteam_os.workers._sleep", lambda _seconds: None)
     project = tmp_path / "project"
     project.mkdir()

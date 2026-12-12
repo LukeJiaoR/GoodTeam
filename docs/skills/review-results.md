@@ -1,5 +1,7 @@
 # Controlled Reviewer results (#445 / #446)
 
+> Historical design for the standalone Skill Review retry and cancel routes. Current batch review uses the [batch quality path](../project-batch-quality.md), which retains exact attempt and report checks.
+
 This continuation connects the existing Skill Worker preflight to a parent-owned
 result channel, durable report store, task-scoped read API, and current-task UI.
 It does **not** close #445/#446 or claim live custom-Skill acceptance.

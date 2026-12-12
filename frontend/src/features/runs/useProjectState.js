@@ -77,10 +77,9 @@ export default function useProjectState(projectKey, { api = runApi, poll = true 
 
   // A hidden tab still owns its polling lifecycle. A response can arrive while
   // it is hidden; visibility must not decide whether future polling exists.
-  const hasLiveWork = Boolean(data?.active_run || data?.project_assistant || data?.task_assistant_session)
-    || data?.team_workspace?.mission?.source === 'task_assistant';
+  const hasWorkState = Boolean(data?.project_assistant || data?.task_assistant_session);
   useEffect(() => {
-    if (!poll || !hasLiveWork) return undefined;
+    if (!poll || !hasWorkState) return undefined;
     const controller = new AbortController();
     const timer = globalThis.setInterval(() => {
       if (!globalThis.document?.hidden && !pendingRequest.current) {
@@ -91,7 +90,7 @@ export default function useProjectState(projectKey, { api = runApi, poll = true 
       globalThis.clearInterval(timer);
       controller.abort();
     };
-  }, [hasLiveWork, poll, refresh]);
+  }, [hasWorkState, poll, refresh]);
 
   useEffect(() => {
     if (!poll || !globalThis.document) return undefined;

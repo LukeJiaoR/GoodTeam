@@ -1,5 +1,7 @@
 # Current single-machine development scope audit
 
+> Point-in-time audit. The [current cleanup record](audit/core-loop-cleanup-2026-12-11.md) supersedes the hosted Search behavior below.
+
 Scope: user-defined #686 Manager/Worker/Context/Human loop; #445 methods,
 #696 Planner, #700 invocation supervision, #701 Search, #677 compact UI.
 Issue text re-read from GitHub for this audit; unchecked historic issue lists are

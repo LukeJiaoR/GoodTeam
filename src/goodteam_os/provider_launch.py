@@ -26,15 +26,17 @@ def codebuddy_connection(config, env, connection, model):
 
 
 def configure_cli(agent, connection, model, command, env, config):
-    base = native_base(connection["base_url"], connection["protocol"])
-    key = connection["api_key"]
     if agent == "codex":
         split = command.index("-")
-        env[PROVIDER_KEY_ENV] = key
+        env[PROVIDER_KEY_ENV] = connection["api_key"]
         return [*command[:split], *codex_connection_arguments(connection), *command[split:]]
     if agent == "codebuddy":
         codebuddy_connection(config, env, connection, model)
-    elif agent == "claude":
+        return command
+
+    base = native_base(connection["base_url"], connection["protocol"])
+    key = connection["api_key"]
+    if agent == "claude":
         for name in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN",
                      "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
                      "CLAUDE_CODE_USE_ANTHROPIC_AWS"):

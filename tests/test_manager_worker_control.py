@@ -137,3 +137,32 @@ def test_pi_enqueue_and_receipt_wait_are_separate_without_skipping_input_admissi
     result = store.session_control_result("job-a", "control-test-abcdefgh", "steer")
     assert result["control_state"] == "rpc_accepted" and result["accepted"] is True
     assert (job_root / "pi_control_queue.jsonl").read_bytes() == queue
+
+
+def test_retired_telegram_controls_keep_receipts_without_reaching_pi(tmp_path):
+    store = workers.WorkerJobStore(tmp_path)
+    job_root = store.root / "job-a"
+    job_root.mkdir(parents=True)
+    old_receipt = "control-old-receipt"
+    pending = "control-old-pending"
+    for control_id in (old_receipt, pending):
+        store._append_jsonl(job_root / "pi_control_queue.jsonl", {
+            "id": control_id, "action": "steer", "message": "Historical command", "source": "telegram",
+        })
+    audit_path = job_root / "pi_events.jsonl"
+    store._append_jsonl(audit_path, {
+        "event": "telegram_runtime_control", "control_id": old_receipt, "control_state": "rpc_accepted",
+    })
+    history = audit_path.read_bytes()
+    job = {"id": "job-a"}
+
+    store._process_pi_controls(job_root, job, runtime=object())
+    terminal = store._pi_control_ack_states(job_root)
+    assert terminal[old_receipt]["state"] == "rpc_accepted"
+    assert terminal[pending]["state"] == "failed"
+    assert terminal[pending]["error"] == "Telegram control retired"
+
+    acknowledgements = (job_root / "pi_control_acks.jsonl").read_bytes()
+    store._process_pi_controls(job_root, job, runtime=object())
+    assert (job_root / "pi_control_acks.jsonl").read_bytes() == acknowledgements
+    assert audit_path.read_bytes() == history

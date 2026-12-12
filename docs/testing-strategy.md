@@ -52,15 +52,15 @@ deployment require their own explicitly scoped authorization and evidence.
 | Bounded outcome discovery through the real planner interface | `tests/test_project_outcome_discovery.py` |
 | Real Worker dispatch and isolation | `tests/test_dispatch_isolation.py`, `test_dispatch_capacity.py` |
 | Goal authority and service scanning | `tests/test_goal_continuation.py`, `test_goal_continuation_http.py` |
-| Execution state and safe paths | `tests/test_execution_idempotency.py`, `test_execution_path_claims.py` |
-| CLI and HTTP review evidence | `tests/test_execution_review_surfaces.py` |
+| Dispatch isolation and identity | `tests/test_dispatch_isolation.py`, `test_execution_idempotency.py` |
+| Read-only historical evidence and retired routes | `tests/test_execution_review_surfaces.py`, `test_execution_ledger.py`, `test_legacy_launch_routes.py` |
 | Project memory | `tests/test_memory_core.py` |
 | Skill installation and provider connections | `tests/test_skill_library.py`, `test_providers.py` |
 | Frontend project and Work surfaces | `frontend/src/features/projects/ProjectsPage.search.test.jsx` and retained Work/Review tests |
 | Real browser business path | `frontend/e2e/business-loop.spec.js`, `project-manager.spec.js` |
 
 The browser loop confirms a queued task and a chat draft, then reads both
-batches’ isolated Worker results. Candidate CI exercises failed batch recovery before browser tests.
+batches’ isolated Worker results. Local backend checks exercise failed batch recovery and original confirmation reuse.
 
 Test helper modules and fixtures referenced by these representative cases
 remain available. The change classifier routes focused targets to files that

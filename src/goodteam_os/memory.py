@@ -24,8 +24,6 @@ except ImportError:  # pragma: no cover - exercised only without the optional wh
     BM25Okapi = None
 
 
-COSINE_FLOOR = 0.05  # keep weak/noisy matches out while retaining clear semantic hits
-
 _TOKEN_RE = re.compile(r"[^\W_]+")
 _HAN_RE = re.compile(r"([\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002fa1f]+)")
 
@@ -94,65 +92,9 @@ def _bm25_scores(corpus: list[list[str]], query_tokens: list[str]) -> list[float
     return [float(sum(1 for token in doc if token in wanted)) for doc in corpus]
 
 
-def default_embedder():
-    """Return a fastembed-backed callable, or None if the optional wheel is
-    absent (callers then fall back to BM25). Local/offline; never network-sends
-    memory text to a third party."""
-    try:  # Optional dependency; mirror BM25 import behavior.
-        from fastembed import TextEmbedding
-    except ImportError:  # pragma: no cover - exercised only when fastembed extra is absent
-        return None
-
-    model = TextEmbedding(model_name="BAAI/bge-small-en-v1.5")
-
-    def embed(texts):
-        return [list(map(float, vector)) for vector in model.embed(list(texts))]
-
-    embed.model_name = "bge-small-en-v1.5"
-    embed.dim = 384
-    return embed
-
-
-def read_project_text(path: Path) -> tuple[str, str]:
-    """Return the text and digest of the same bytes, preserving read_text's newline handling."""
-    data = path.read_bytes()
-    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"), hashlib.sha256(data).hexdigest()
-
-
-class ProjectMemoryStore:
+class RoleMemoryStore:
     def __init__(self, project_root: Path):
         self.project_root = project_root
-
-    def memory_path(self, project_key: str = "") -> Path:
-        return self.project_root / ".goodteam" / "memory" / "project-memory.md"
-
-    def read_project_memory(self, project_key: str) -> dict[str, str]:
-        path = self.memory_path(project_key)
-        if not path.is_file():
-            return {"path": str(path), "content": "", "summary": ""}
-        content, digest = read_project_text(path)
-        return {
-            "path": str(path),
-            "content": content,
-            "source_sha256": digest,
-            "summary": summarize_markdown(content),
-        }
-
-
-def runtime_role_memory_store(project_root: Path, *, local_embedder=None):
-    """Explicit machine pickup only; ordinary browsing stays local and read-only."""
-    from .memory_embeddings import configured_retriever
-
-    retriever = configured_retriever()
-    return RoleMemoryStore(project_root, retriever=retriever,
-        embedder=local_embedder() if retriever is None and local_embedder is not None else None)
-
-
-class RoleMemoryStore:
-    def __init__(self, project_root: Path, embedder=None, *, retriever=None):
-        self.project_root = project_root
-        self.embedder = embedder
-        self.retriever = retriever
 
     def role_root(self, role_key: str) -> Path:
         return self.project_root / ".goodteam" / "memory" / "roles" / slug(role_key)
@@ -167,9 +109,6 @@ class RoleMemoryStore:
 
     def index_path(self, role_key: str) -> Path:
         return self.role_root(role_key) / "index.json"
-
-    def embeddings_path(self, role_key: str) -> Path:
-        return self.role_root(role_key) / "embeddings.jsonl"
 
     @serialized_role
     def ensure_role_memory(
@@ -192,27 +131,6 @@ class RoleMemoryStore:
             )
         return paths
 
-    def _empty_role_memory(self, role_key: str) -> dict[str, object]:
-        return {
-            "role_key": role_key, "source_kind": "legacy_mixed", "machine_context": False,
-            "paths": {horizon: str(self.memory_path(role_key, horizon)) for horizon in MEMORY_HORIZONS},
-            "content": {horizon: "" for horizon in MEMORY_HORIZONS}, "summary": "",
-        }
-
-    def _empty_memory_index(self, role_key: str) -> dict[str, object]:
-        empty_hash = hashlib.sha256(b"").hexdigest()
-        return {
-            "role_key": role_key, "event_count": 0, "events_path": str(self.event_path(role_key)),
-            "integrity": {"event_count": 0, "events_sha256": empty_hash},
-            "projection_policy": "wal_generated_legacy_preserved",
-            "retrieval_policy": MEMORY_RETRIEVAL_POLICY,
-            "horizons": {horizon: {
-                "path": str(self.memory_path(role_key, horizon)), "source_kind": "wal_generated",
-                "event_ids": [], "sha256": empty_hash, "chars": 0, "summary": "",
-                "summary_sha256": empty_hash, "updated_at": "",
-            } for horizon in MEMORY_HORIZONS},
-        }
-
     def _empty_wal_snapshot(self, role_key: str, *, checkpoint=None):
         if checkpoint is not None and not _wal_prefix_matches(b"", *checkpoint):
             raise MemoryStorageError("memory_history_checkpoint_mismatch")
@@ -221,27 +139,8 @@ class RoleMemoryStore:
     def _empty_memory_sources(self, role_key: str):
         return self._empty_wal_snapshot(role_key), {horizon: b"" for horizon in MEMORY_HORIZONS}
 
-    def _empty_embedding_rows(self, role_key: str) -> list[dict]:
-        return []
-
     def _empty_legacy_source_matches(self, role_key: str, horizon: str, source: dict) -> bool:
         return source.get("sha256") == hashlib.sha256(b"").hexdigest()
-
-    @serialized_role(create=False, missing="_empty_role_memory")
-    def read_role_memory(self, role_key: str) -> dict[str, object]:
-        paths = {horizon: self.memory_path(role_key, horizon) for horizon in MEMORY_HORIZONS}
-        content = {
-            horizon: (read_bytes(path) or b"").decode("utf-8")
-            for horizon, path in paths.items()
-        }
-        combined = "\n\n".join(value for value in content.values() if value)
-        return {
-            "role_key": role_key,
-            "source_kind": "legacy_mixed", "machine_context": False,
-            "paths": {horizon: str(path) for horizon, path in paths.items()},
-            "content": content,
-            "summary": summarize_markdown(combined),
-        }
 
     @serialized_role
     def append_memory_event(
@@ -349,23 +248,6 @@ class RoleMemoryStore:
         self._write_json(self.index_path(role_key), index)
         return index
 
-    @serialized_role(create=False, missing="_empty_memory_index")
-    def read_memory_index(self, role_key: str) -> dict[str, object]:
-        # Validate before attempting repair: losing an index must not erase
-        # checkpoint evidence or make a truncated WAL authoritative.
-        self._wal_snapshot(role_key)
-        try:
-            raw = read_bytes(self.index_path(role_key))
-            index = json.loads(raw) if raw is not None else None
-        except (UnicodeError, ValueError):
-            index = None
-        if not isinstance(index, dict) or not self._projection_matches_wal(role_key, index):
-            return self.rebuild_role_memory(role_key)
-        return index
-
-    def event_texts(self, role_key: str) -> set[str]:
-        return {str(event.get("text", "")) for event in self._read_events(role_key)}
-
     def find_event(self, event_id: str) -> dict | None:
         memory_root = self.project_root / ".goodteam" / "memory" / "roles"
         if not memory_root.is_dir():
@@ -403,42 +285,6 @@ class RoleMemoryStore:
             }
         return None
 
-    def retrieve_relevant_events(
-        self,
-        role_key: str,
-        query: str,
-        *,
-        top_k: int = 5,
-        horizons: tuple[str, ...] | None = None,
-    ) -> list[dict[str, object]]:
-        """Return top-K events by lexical or explicitly configured semantic relevance.
-
-        Multi-character Han queries rank lexical term coverage before a bounded
-        BM25 tie-break; other lexical queries retain BM25 ranking. Scores are
-        retrieval ordering signals, not confidence or proof the memory was used.
-
-        Each result carries a stable ``mem:<id>`` handle so artifacts can cite
-        the exact event a fact came from (grounded citations, M8)."""
-        if not query.strip():
-            return []
-        query_tokens = tokenize(query)
-        events, digest, _ = self._wal_snapshot(role_key)
-        events = self._active_events(events)
-        events = self._normal_retrieval_events(events)
-        if horizons:
-            events = [event for event in events if event.get("horizon") in horizons]
-        if not events:
-            return []
-        ranked = self._rank_events(role_key, query, query_tokens=query_tokens, events=events)
-        if not self._wal_snapshot_matches(role_key, digest):
-            raise MemoryStorageError("memory_revision_changed_retry")
-        results: list[dict[str, object]] = []
-        for score, event in ranked:
-            results.append(self._retrieval_result(float(score), event))
-            if len(results) >= top_k:
-                break
-        return results
-
     def list_events(self, role_key, *, query="", limit=50, include_execution=False) -> list[dict]:
         limit_value = min(max(int(limit), 0), 200)
         if limit_value == 0:
@@ -454,7 +300,7 @@ class RoleMemoryStore:
         query_text = str(query).strip()
         if query_text:
             query_tokens = tokenize(query_text)
-            ranked = self._rank_events(str(role_key), query_text, query_tokens=query_tokens, events=events)
+            ranked = self._rank_events(query_tokens, events)
             selected = [event for _, event in ranked[:limit_value]]
         else:
             selected = sorted(events, key=lambda event: str(event.get("timestamp", "")), reverse=True)[:limit_value]
@@ -646,10 +492,8 @@ class RoleMemoryStore:
                            "generated_sources": generated_sources, "legacy_sources": legacy_sources},
         }
         if query.strip():
-            if self.retriever is not None:
-                packet["provenance"]["retrieval"] = self.retriever.reference
             try:
-                ranked = self._rank_events(role_key, query, query_tokens=tokenize(query), events=active) if active else []
+                ranked = self._rank_events(tokenize(query), active) if active else []
             except (OSError, UnicodeError, ValueError, TypeError):
                 ranked = []
                 packet["context_status"] = "partial"
@@ -886,24 +730,8 @@ Role: `{role_key}`
     def _browse_result(self, event: dict[str, object], *, active_ids: set[str]) -> dict[str, object]:
         return browse_result(event, active_ids=active_ids, identifier=self._event_id(event))
 
-    def _rank_events(
-        self,
-        role_key: str,
-        query: str,
-        *,
-        query_tokens: list[str],
-        events: list[dict[str, str]],
-    ) -> list[tuple[float, dict[str, str]]]:
-        if self.retriever is not None:
-            return self.retriever.rank(self.project_root, role_key, query, events,
-                identify=self._event_id, minimum_score=COSINE_FLOOR)
-        vectors = self._embed_events(role_key, events)
-        if vectors is not None:
-            query_vector = self.embedder([query])[0]
-            scored = [(self._cosine(query_vector, vector), event) for vector, event in zip(vectors, events)]
-            candidates = [(score, event) for score, event in scored if score >= COSINE_FLOOR]
-            return sorted(candidates, key=lambda pair: pair[0], reverse=True)
-
+    @staticmethod
+    def _rank_events(query_tokens: list[str], events: list[dict[str, str]]) -> list[tuple[float, dict[str, str]]]:
         han_phrase_query = any(len(token) > 1 and _HAN_RE.fullmatch(token) for token in query_tokens)
         if han_phrase_query:
             # A shared character such as 库 must not make 库房 relevant to
@@ -929,94 +757,8 @@ Role: `{role_key}`
             candidates.append((score, event))
         return sorted(candidates, key=lambda pair: pair[0], reverse=True)
 
-    def _embed_events(self, role_key: str, events: list[dict[str, str]]) -> list[list[float]] | None:
-        if self.embedder is None:
-            return None
-
-        model_name = str(getattr(self.embedder, "model_name", "embedder"))
-        embed_dim = getattr(self.embedder, "dim", None)
-        cache_path = self.embeddings_path(role_key)
-        cached: dict[str, list[float]] = {}
-        for row in self._embedding_rows(role_key):
-            if row.get("model") == model_name:
-                cached[str(row["id"])] = row["vector"]
-
-        event_ids = [self._event_id(event) for event in events]
-        missing_ids: list[str] = []
-        missing_texts: list[str] = []
-        for event_id, event in zip(event_ids, events):
-            if event_id in cached:
-                continue
-            missing_ids.append(event_id)
-            missing_texts.append(str(event.get("text", "")))
-
-        if missing_texts:
-            vectors = self.embedder(missing_texts)
-            if len(vectors) != len(missing_ids):
-                raise ValueError("Embedder returned a vector count that does not match inputs.")
-            additions = []
-            for event_id, vector in zip(missing_ids, vectors):
-                normalized = [float(value) for value in vector]
-                cached[event_id] = normalized
-                additions.append({"id": event_id, "model": model_name,
-                                  "dim": int(embed_dim) if embed_dim is not None else len(normalized),
-                                  "vector": normalized})
-            # Merge only after model work has completed, under the same role
-            # lock as all file publication. This cache never authorizes events.
-            with role_lock(self.role_root(role_key)):
-                rows = {(row["model"], row["id"]): row for row in self._embedding_rows(role_key)}
-                rows.update({(row["model"], row["id"]): row for row in additions})
-                raw = "".join(json.dumps(row) + "\n" for row in rows.values()).encode("utf-8")
-                atomic_write(cache_path, raw, maximum=MAX_WAL_BYTES)
-
-        return [cached[event_id] for event_id in event_ids]
-
-    @serialized_role(create=False, missing="_empty_embedding_rows")
-    def _embedding_rows(self, role_key: str) -> list[dict]:
-        raw = read_bytes(self.embeddings_path(role_key), maximum=MAX_WAL_BYTES) or b""
-        try:
-            rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
-            valid = []
-            for row in rows:
-                if (isinstance(row, dict) and isinstance(row.get("id"), str)
-                        and isinstance(row.get("model"), str) and isinstance(row.get("vector"), list)):
-                    valid.append({**row, "vector": [float(value) for value in row["vector"]]})
-            return valid
-        except (UnicodeError, ValueError, TypeError):
-            return []  # Derived cache only; valid WAL remains authoritative.
-
-    def _cosine(self, left: list[float], right: list[float]) -> float:
-        if not left or not right:
-            return 0.0
-        dot = sum(float(a) * float(b) for a, b in zip(left, right))
-        left_norm = sum(float(a) * float(a) for a in left) ** 0.5
-        right_norm = sum(float(b) * float(b) for b in right) ** 0.5
-        if left_norm == 0.0 or right_norm == 0.0:
-            return 0.0
-        return dot / (left_norm * right_norm)
-
     def _read_events(self, role_key: str) -> list[dict[str, str]]:
         return self._wal_snapshot(role_key)[0]
-
-    def _projection_matches_wal(self, role_key: str, index: dict[str, object]) -> bool:
-        events, digest, _ = self._wal_snapshot(role_key)
-        integrity = index.get("integrity")
-        if (not isinstance(integrity, dict) or integrity.get("event_count") != len(events)
-                or index.get("event_count") != len(events) or integrity.get("events_sha256") != digest
-                or index.get("projection_policy") != "wal_generated_legacy_preserved"
-                or index.get("retrieval_policy") != MEMORY_RETRIEVAL_POLICY):
-            return False
-        horizons = index.get("horizons")
-        if not isinstance(horizons, dict):
-            return False
-        for horizon in MEMORY_HORIZONS:
-            source = horizons.get(horizon)
-            raw = read_bytes(self.memory_path(role_key, horizon)) or b""
-            if (not isinstance(source, dict) or source.get("sha256") != hashlib.sha256(raw).hexdigest()
-                    or source.get("source_kind") != "wal_generated" or not isinstance(source.get("summary"), str)
-                    or source.get("summary_sha256") != hashlib.sha256(source["summary"].encode("utf-8")).hexdigest()):
-                return False
-        return True
 
     def _write_json(self, path: Path, payload: dict[str, object]) -> None:
         atomic_write(path, json.dumps(payload, indent=2).encode("utf-8"))

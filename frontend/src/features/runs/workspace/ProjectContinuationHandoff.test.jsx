@@ -44,7 +44,7 @@ it('offers a current bilingual Manager handoff through existing controls without
     counts: { blocked: 0, needs_input: 1, total: 1 } });
   expect(projection.items).toEqual([attention]);
   const selection = readAttentionSelection(new URL(attentionHref('APP', attention), 'https://local.test').searchParams);
-  const data = { task_assistant_session: session,
+  const data = { task_assistant_session: session, project_assistant: { schema_version: 'project_assistant.v1', project_key: 'APP' },
     team_workspace: { schema_version: 'team_workspace.v1', mission: null } };
   const resolve = () => resolveAttentionFocus({ selection, projectKey: 'APP', data,
     projects: [{ project: { project_key: 'APP' }, attention: projection }] });

@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { Link, MemoryRouter, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { Link, MemoryRouter, Outlet, Route, Routes, useNavigate, useOutletContext } from 'react-router-dom';
+import ProductLayout from '../../app/ProductLayout';
 import KnowledgePage from './KnowledgePage';
 import { knowledgeApi } from './knowledgeApi';
 
@@ -12,16 +13,21 @@ function pending() {
 
 function Layout() {
   const navigate = useNavigate();
+  const context = useOutletContext();
   return <><Link to="/projects/SECOND/knowledge?view=overview">Switch project</Link>
     <button onClick={() => navigate(-1)}>Browser back</button><button onClick={() => navigate(1)}>Browser forward</button>
-    <Outlet context={{ language: 'en', t: key => key }} /></>;
+    <Outlet context={{ ...context, language: 'en', t: key => key }} /></>;
 }
 
-function open() {
-  return render(<MemoryRouter initialEntries={['/projects/FIRST/knowledge?view=overview']}>
-    <Routes><Route element={<Layout />}><Route path="/projects/:projectKey/knowledge" element={<KnowledgePage />} /></Route></Routes>
+function open(entry = '/projects/FIRST/knowledge?view=overview') {
+  return render(<MemoryRouter initialEntries={[entry]}>
+    <Routes><Route element={<ProductLayout />}><Route element={<Layout />}>
+      <Route path="/projects/:projectKey/knowledge" element={<KnowledgePage />} />
+    </Route></Route></Routes>
   </MemoryRouter>);
 }
+
+const findProjectName = name => within(screen.getByRole('main')).findByText(name);
 
 const firstHome = {
   facts: { confirmed_commands: ['FIRST confirmed command'], constraints: ['FIRST confirmed constraint'] },
@@ -29,7 +35,14 @@ const firstHome = {
 };
 
 beforeEach(() => {
-  vi.spyOn(knowledgeApi, 'getKnowledgeState').mockImplementation(async project => ({ state: { artifacts: {} }, start_context: { project_name: `${project} project` } }));
+  const projects = ['FIRST', 'SECOND'].map(key => ({
+    project: { project_key: key, root: `/work/${key}`, display_name: `${key} project` },
+    readiness: { lifecycle: 'legacy' }, attention_count: 0, has_active_batch: false,
+  }));
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async path => {
+    if (path !== '/api/projects') throw new Error(`Unexpected request ${path}`);
+    return { ok: true, json: async () => ({ projects }) };
+  });
   vi.spyOn(knowledgeApi, 'getKnowledgeHome').mockResolvedValue(firstHome);
   vi.spyOn(knowledgeApi, 'getRepositoryUnderstanding').mockResolvedValue({});
 });
@@ -42,7 +55,7 @@ test('switching projects hides previous confirmed facts while the next home is p
   open();
   await screen.findByText('FIRST confirmed command');
   fireEvent.click(screen.getByRole('link', { name: 'Switch project' }));
-  await screen.findByText('SECOND project');
+  await findProjectName('SECOND project');
   expect(screen.queryByText('FIRST confirmed command')).not.toBeInTheDocument();
   expect(screen.queryByText('FIRST confirmed constraint')).not.toBeInTheDocument();
   expect(screen.queryByText('FIRST repository constraint')).not.toBeInTheDocument();
@@ -62,7 +75,7 @@ test('next project facts cannot be paired with the previous repository understan
   open();
   await screen.findByText('FIRST repository constraint');
   fireEvent.click(screen.getByRole('link', { name: 'Switch project' }));
-  await screen.findByText('SECOND project');
+  await findProjectName('SECOND project');
   await waitFor(() => expect(knowledgeApi.getRepositoryUnderstanding).toHaveBeenCalledWith('SECOND', expect.anything()));
   expect(screen.queryByText('FIRST repository constraint')).not.toBeInTheDocument();
   expect(screen.getByText('product.states.loading')).toBeVisible();
@@ -97,7 +110,7 @@ test('a previous-project error is hidden while the current project overview load
   open();
   await screen.findByText('FIRST overview failed');
   fireEvent.click(screen.getByRole('link', { name: 'Switch project' }));
-  await screen.findByText('SECOND project');
+  await findProjectName('SECOND project');
   expect(screen.queryByText('FIRST overview failed')).not.toBeInTheDocument();
   expect(screen.getByText('product.states.loading')).toBeVisible();
   await act(async () => second.resolve({ facts: { confirmed_commands: ['SECOND confirmed command'] }, readiness: {} }));
@@ -128,7 +141,7 @@ test('back and forward cannot revive a previous project snapshot or an interrupt
   fireEvent.click(screen.getByRole('link', { name: 'Switch project' }));
   await screen.findByText('SECOND confirmed command');
   fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
-  await screen.findByText('FIRST project');
+  await findProjectName('FIRST project');
   expect(screen.queryByText('SECOND confirmed command')).not.toBeInTheDocument();
   expect(screen.getByText('product.states.loading')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Browser forward' }));
@@ -148,10 +161,10 @@ test.each(['success', 'error'])('returning before the intervening project loads 
   await screen.findByText(kind === 'success' ? 'FIRST confirmed command' : 'Earlier FIRST failure');
   const oldSignal = knowledgeApi.getKnowledgeHome.mock.calls[0][1].signal;
   fireEvent.click(screen.getByRole('link', { name: 'Switch project' }));
-  await screen.findByText('SECOND project');
+  await findProjectName('SECOND project');
   expect(oldSignal.aborted).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
-  await screen.findByText('FIRST project');
+  await findProjectName('FIRST project');
   expect(screen.queryByText('FIRST confirmed command')).not.toBeInTheDocument();
   expect(screen.queryByText('FIRST repository constraint')).not.toBeInTheDocument();
   expect(screen.queryByText('Earlier FIRST failure')).not.toBeInTheDocument();
@@ -176,4 +189,27 @@ test('reads a serialized repository overview and groups historical command kinds
   await screen.findByText('Fixture stack');
   expect(screen.getByRole('heading', { name: 'Other' }).parentElement).toHaveTextContent('fixture migrate');
   expect(screen.getByRole('heading', { name: 'Check' }).parentElement).toHaveTextContent('fixture check');
+});
+
+test('a direct memory link reads during directory failure and rejects a same-ID source from another project', async () => {
+  const role = 'implementation';
+  const id = 'mem:shared-event';
+  globalThis.fetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ message: 'Directory unavailable' }) });
+  vi.spyOn(knowledgeApi, 'getMemory').mockResolvedValue({ roles: [{ role, event_count: 1 }] });
+  vi.spyOn(knowledgeApi, 'getMemoryEvents').mockResolvedValue({ events: [{ id, body: 'Local memory summary' }] });
+  const readEvent = vi.spyOn(knowledgeApi, 'getMemoryEvent').mockResolvedValue({
+    id, role, project_key: 'FIRST', text: 'Verified local memory',
+  });
+  open('/projects/FIRST/knowledge?view=memory&event=mem%3Ashared-event&event_project=SECOND&scope=SECOND');
+  const record = await screen.findByRole('button', { name: /Local memory summary/ });
+  expect(await findProjectName('FIRST')).toBeVisible();
+  expect(globalThis.fetch.mock.calls.map(([path]) => path)).toEqual(['/api/projects']);
+  expect(knowledgeApi.getKnowledgeHome).not.toHaveBeenCalled();
+  expect(record).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByText('knowledge.memory.sourceUnavailable')).toBeVisible();
+  expect(readEvent).not.toHaveBeenCalled();
+
+  fireEvent.click(record);
+  expect(await screen.findByText('Verified local memory')).toBeVisible();
+  expect(readEvent).toHaveBeenCalledExactlyOnceWith('FIRST', id, expect.anything());
 });

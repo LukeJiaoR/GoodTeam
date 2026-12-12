@@ -21,9 +21,6 @@ _DOC_PATHS = {
 
 _TIER2_BACKEND_TARGETS = {
     "src/goodteam_os/cli.py": ("tests/test_cli_doctor.py", "tests/test_init.py"),
-    "src/goodteam_os/context.py": ("tests/test_repository_inventory.py",),
-    "src/goodteam_os/cross_project_memory.py": ("tests/test_memory_core.py",),
-    "src/goodteam_os/failure_patterns.py": ("tests/test_full_smoke_preflight.py",),
     "src/goodteam_os/frontend_assets.py": ("tests/test_web_cors.py",),
     "src/goodteam_os/memory.py": ("tests/test_memory_core.py",),
     "src/goodteam_os/projects.py": ("tests/test_project_readiness_web.py",),
@@ -36,49 +33,36 @@ _TIER2_BACKEND_TARGETS = {
 }
 
 _TIER3_BACKEND_FILES = {
-    "src/goodteam_os/debate.py",
     "src/goodteam_os/dispatch.py",
     "src/goodteam_os/repository_context.py",
     "src/goodteam_os/models.py",
-    "src/goodteam_os/operator.py",
     "src/goodteam_os/operator_github.py",
-    "src/goodteam_os/operator_queue.py",
+    "src/goodteam_os/operator_manager_intake.py",
     "src/goodteam_os/service.py",
     "src/goodteam_os/session_runtimes.py",
-    "src/goodteam_os/staging.py",
     "src/goodteam_os/project_batch_lock.py",
     "src/goodteam_os/supervisor.py",
     "src/goodteam_os/workers.py",
 }
 
 _TIER4_BACKEND_FILES = {
-    "src/goodteam_os/full_smoke.py",
     "src/goodteam_os/native_picker.py",
     "src/goodteam_os/pi_rpc.py",
     "src/goodteam_os/project_import.py",
     "src/goodteam_os/project_readiness.py",
     "src/goodteam_os/project_readiness_executor.py",
-    "src/goodteam_os/smoke.py",
     "src/goodteam_os/web.py",
 }
 
 _TIER3_TEST_PREFIXES = (
-    "tests/test_agent_sandbox",
     "tests/test_api",
-    "tests/test_debate",
     "tests/test_execution",
-    "tests/test_fix_approval",
-    "tests/test_graph",
-    "tests/test_land_provenance",
     "tests/test_models",
-    "tests/test_multi_reviewer",
     "tests/test_operator",
-    "tests/test_pre_review",
     "tests/test_review",
     "tests/test_reviewer",
     "tests/test_service",
     "tests/test_session",
-    "tests/test_staging",
     "tests/test_state",
     "tests/test_supervisor",
     "tests/test_web",
@@ -87,12 +71,9 @@ _TIER3_TEST_PREFIXES = (
 )
 
 _TIER4_TEST_PREFIXES = (
-    "tests/test_full_smoke",
     "tests/test_native_picker",
     "tests/test_project_import",
     "tests/test_project_readiness",
-    "tests/test_smoke",
-    "tests/test_telegram",
 )
 
 
@@ -140,7 +121,7 @@ def _is_root_markdown(path: str) -> bool:
     return len(pure_path.parts) == 1 and pure_path.suffix.lower() == ".md"
 
 
-def _decision_for_test(path: str) -> Plan:
+def _decision_for_test(path: str, *, removed: bool) -> Plan:
     if path.startswith("tests/test_ci_"):
         return _plan(3, "full", "full", path, "CI authority contract")
     if path.startswith(_TIER4_TEST_PREFIXES):
@@ -148,6 +129,8 @@ def _decision_for_test(path: str) -> Plan:
     if path.startswith(_TIER3_TEST_PREFIXES):
         return _plan(3, "full", "none", path, "control-plane contract")
     if _SAFE_TEST_PATH.fullmatch(path):
+        if removed:
+            return _plan(3, "full", "none", path, "removed test path")
         return _plan(
             1,
             "focused",
@@ -203,7 +186,7 @@ def _decision_for_frontend(path: str) -> Plan:
     raise AssertionError(f"not a frontend path: {path}")
 
 
-def _decision_for_path(path: str) -> Plan:
+def _decision_for_path(path: str, *, removed: bool) -> Plan:
     if path.startswith(("docs/", "openwiki/")) or path in _DOC_PATHS or _is_root_markdown(path):
         return _plan(0, "none", "none", path, "non-executable documentation")
 
@@ -220,12 +203,12 @@ def _decision_for_path(path: str) -> Plan:
         return _plan(3, "full", "none", path, "project configuration contract")
 
     if path.startswith("tests/"):
-        return _decision_for_test(path)
+        return _decision_for_test(path, removed=removed)
 
     if path.startswith("frontend/"):
         return _decision_for_frontend(path)
 
-    if path.startswith(("src/goodteam_os/execution/", "src/goodteam_os/nodes/")):
+    if path.startswith("src/goodteam_os/execution/"):
         return _plan(3, "full", "none", path, "control-plane core")
 
     if path in _TIER4_BACKEND_FILES:
@@ -251,7 +234,14 @@ def classify_changes(changes: Sequence[Change]) -> Plan:
     if not changes:
         return Plan(3, "full", "full", reasons=("empty changed-file set; fail closed",))
 
-    decisions = [_decision_for_path(path) for change in changes for path in change.paths]
+    decisions = [
+        _decision_for_path(
+            path,
+            removed=change.status == "D" or (change.status.startswith("R") and index == 0),
+        )
+        for change in changes
+        for index, path in enumerate(change.paths)
+    ]
     return Plan(
         tier=max(decision.tier for decision in decisions),
         backend=max((decision.backend for decision in decisions), key=_MODE_RANK.__getitem__),
@@ -295,10 +285,6 @@ def changes_between(base: str, head: str) -> tuple[Change, ...]:
     return parse_name_status(result.stdout)
 
 
-def full_plan(reason: str = "manual full verification") -> Plan:
-    return Plan(3, "full", "full", reasons=(reason,))
-
-
 def write_github_outputs(path: Path, plan: Plan) -> None:
     values = {
         "tier": str(plan.tier),
@@ -334,10 +320,8 @@ def append_summary(path: Path, plan: Plan) -> None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Classify GoodTeam CI changes")
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--full", action="store_true")
-    source.add_argument("--base")
-    parser.add_argument("--head")
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--head", required=True)
     parser.add_argument("--github-output", type=Path)
     parser.add_argument("--summary", type=Path)
     return parser
@@ -346,20 +330,15 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    if args.full:
-        plan = full_plan()
-    else:
-        if not args.head:
-            parser.error("--head is required with --base")
-        try:
-            plan = classify_changes(changes_between(args.base, args.head))
-        except (OSError, subprocess.CalledProcessError, UnicodeError, ValueError) as error:
-            plan = Plan(
-                3,
-                "full",
-                "full",
-                reasons=(f"git diff failed; fail closed ({type(error).__name__})",),
-            )
+    try:
+        plan = classify_changes(changes_between(args.base, args.head))
+    except (OSError, subprocess.CalledProcessError, UnicodeError, ValueError) as error:
+        plan = Plan(
+            3,
+            "full",
+            "full",
+            reasons=(f"git diff failed; fail closed ({type(error).__name__})",),
+        )
 
     print(json.dumps(plan.as_dict(), sort_keys=True))
     if args.github_output:

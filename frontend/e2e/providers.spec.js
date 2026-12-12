@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import http from 'node:http';
 import process from 'node:process';
 
-test('shared API protocols, Agent models and memory persist across Settings categories', async ({ page, request }) => {
+test('shared API protocols and Agent models persist across Settings categories', async ({ page, request }) => {
   test.skip(!process.env.GOODTEAM_DATABASE_URL, 'Requires disposable PostgreSQL');
   const modelRequests = [];
   const provider = http.createServer((req, res) => {
@@ -77,21 +77,6 @@ test('shared API protocols, Agent models and memory persist across Settings cate
     expect(badOrigin.status()).toBe(403);
     const badType = await request.post('/api/providers', { data: '{}', headers: { 'Content-Type': 'text/plain' } });
     expect(badType.status()).toBe(415);
-    await nav.getByRole('link', { name: 'Memory retrieval' }).click();
-    const memory = page.getByRole('form', { name: 'Project memory retrieval' });
-    await memory.getByLabel('Memory provider').selectOption(publicState.active.codex);
-    await memory.getByLabel('Embedding model').fill('fixture-embedding');
-    await memory.getByRole('button', { name: 'Save memory retrieval' }).click();
-    await expect(page.getByText('Memory retrieval saved. New pickups use these settings; existing task inputs remain captured.')).toBeVisible();
-    await page.reload();
-    await expect(memory.getByLabel('Embedding model')).toHaveValue('fixture-embedding');
-    const withMemory = await (await request.get('/api/providers')).json();
-    expect(withMemory.active).toEqual(publicState.active);
-    expect(withMemory.providers).toEqual(publicState.providers);
-    expect(withMemory.embeddings).toMatchObject({ provider_id: publicState.active.codex, model: 'fixture-embedding' });
-    expect(JSON.stringify(withMemory)).not.toContain('browser-fixture-key');
-    await nav.getByRole('link', { name: 'API providers' }).click();
-    await card.getByRole('button', { name: 'Edit provider' }).click();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole('button', { name: 'Save provider' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -37,9 +37,7 @@ correction runs use their separately admitted connections.
 
 **Settings → Team and execution** opens the current project's role, Worker and
 Manager controls. From workspace Settings, select a project to open its team.
-**General** contains appearance, language and motion. **Memory retrieval** selects
-an embeddings service independently. **Usage** shows the token counts ordinary
-Codex jobs report.
+**General** contains appearance, language and motion.
 
 ## Execution and compatibility
 
@@ -60,8 +58,6 @@ calls, streaming and reasoning. [LiteLLM client compatibility](https://docs.lite
 - Provider settings, selected connections and API Keys are PG JSONB documents in
   the existing `state_documents` table. The operator-state path ending in
   `providers/connections.json` is a document identity, not a local credential file.
-- Usage observations use `provider_usage` in the same database/schema and pool.
-  They are scoped to the operator-state identity, matching the provider settings.
 - Writes use the existing PG lock/transaction and backend-binding mechanism.
   There is no new JSON/SQLite fallback. Without PG, this feature is unavailable;
   previous local Codex behavior remains available on an unmigrated installation.
@@ -78,20 +74,24 @@ calls, streaming and reasoning. [LiteLLM client compatibility](https://docs.lite
   JSON content type. Model requests have a timeout/response limit and reject
   redirects rather than forwarding credentials to another endpoint.
 
-## Usage semantics
+## Per-attempt Codex token usage
 
-Ordinary Codex execution uses `--json` and retains its existing final-message
-file. Each actual invocation records its `turn.completed` usage in PG, including
-retries and completed turns before a failure/timeout. Input, cached input and
-output are shown by provider/model. Total = input + output; cached input is a
-subset of input. Missing usage is unknown, with reported/total invocation counts.
-A telemetry persistence failure is recorded in the job result and cannot turn a
-completed model call into a retry.
+Ordinary Codex jobs using `--json` and final-message file capture record
+`token_usage` in their local job or attempt status. The counters sum valid
+`turn.completed` events in that invocation, including completed turns before a
+failure or timeout. `total_tokens` is input plus output, and cached input is
+already included in input. `null` means the invocation supplied no valid usage
+counters. The figures describe model-reported tokens for the observed attempt.
 
-The feature does not import historical Codex sessions, collect separately
-admitted review-runtime streams, infer charges or enforce a token/spending cap.
+The former Settings **Usage** and **Memory retrieval** panels were retired.
+Earlier PostgreSQL usage observations and embedding settings are historical
+records. See [Memory Model](memory-model.md) for current project retrieval and
+[token parsing](../src/goodteam_os/native_worker_events.py) for the local fields.
 
-## Verification
+## Historical verification
+
+The results below record the provider implementation and its earlier retrieval
+and aggregate usage surfaces at the tested revisions.
 
 The PostgreSQL provider tests cover native protocol matching, per-Agent models,
 key isolation, Manager selection and two consecutive project iterations.

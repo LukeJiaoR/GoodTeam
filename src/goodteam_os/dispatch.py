@@ -549,13 +549,12 @@ def _create_track_job(
         fields["required_skill_ids"] = tuple(required)
     if track.get("web_search") is not None:
         from goodteam_os.session_runtimes import SESSION_BACKENDS
-        from goodteam_os.web_search import search_policy
 
         if (method_context and method_loading_mode not in ORDINARY_PI_METHODS
                 or track.get("adapter") not in SESSION_BACKENDS
                 or track.get("execution_policy", "standard") != ("read_only" if method_loading_mode == "readonly_pi_methods.v1" else "standard")):
-            raise ValueError("Task Web Search requires an explicitly authorized supported Pi Worker.")
-        fields["web_search"] = search_policy(track["web_search"])
+            raise ValueError("Historical Web Search input belongs to its original Pi Worker.")
+        fields["web_search"] = track["web_search"]
     fields.update({key: track[key] for key in ("original_failed_job_id", "retry_attempt", "retry_of_idempotency_key", "provider_connection") if key in track})
     from goodteam_os.skills.review_protocol import review_execution_fields
 
@@ -593,7 +592,7 @@ def _run_dispatched_job(
     def execute():
         return _run_dispatched_job_unbounded(project_root, job, verify_commands,
             codex_review_admission=codex_review_admission, dispatch_context=dispatch_context)
-    if dispatch_context and dispatch_context.get("mode") == "dispatch_isolated":
+    if job.get("web_search") is None and dispatch_context and dispatch_context.get("mode") == "dispatch_isolated":
         from goodteam_os.dispatch_capacity import run_with_project_capacity
         return run_with_project_capacity(project_root, job, execute,
             check_start=(lambda: capacity_check_start(job)) if capacity_check_start is not None else None)
@@ -605,10 +604,14 @@ def _run_dispatched_job_unbounded(
     codex_review_admission: CodexReviewAdmission | None = None,
     dispatch_context: dict[str, object] | None = None,
 ) -> dict[str, object]:
+    from goodteam_os.dispatch_workspace import WEB_SEARCH_RETIRED
+
     store = WorkerJobStore(project_root, **_review_runtime_kwargs(codex_review_admission))
     try:
         saved_status = project_root / ".goodteam" / "workers" / "jobs" / str(job["id"]) / "status.json"
-        if dispatch_context and saved_status.exists():
+        if job.get("web_search") is not None:
+            status = store.run_job(str(job["id"]), sandbox_context=dispatch_context)
+        elif dispatch_context and saved_status.exists():
             status = store._read_json(saved_status)
             if status.get("status") == "running":
                 raise ValueError("dispatch_worker_running: the original attempt must be stopped or reconciled first.")
@@ -662,6 +665,9 @@ def _run_dispatched_job_unbounded(
         isolated = prepare_dispatch_workspace(project_root, str(dispatch_context["execution_id"]), None)
         captured = isolated.collect(str(job["id"]))
         result_key = isolated.result_identity_field
+        if status.get("failure_class") == WEB_SEARCH_RETIRED:
+            return {**_job_report(project_root=project_root, job=job, status=status,
+                                  verify={"passed": False, "skipped": True, "reason": WEB_SEARCH_RETIRED}), **captured}
         receipt = saved_status.with_name("dispatch-verify.json")
         saved = read_bytes(receipt)
         if saved is not None:

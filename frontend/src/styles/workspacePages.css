@@ -163,14 +163,7 @@
 .product-shell.product-shell--workspace .knowledge-memory-workspace > ol > li > button:hover { background: var(--product-surface-muted); }
 .product-shell.product-shell--workspace .knowledge-memory-workspace > ol > li > button.is-active { background: color-mix(in srgb, var(--product-accent) 7%, var(--product-surface)); box-shadow: inset 2px 0 0 var(--product-accent); }
 .product-shell.product-shell--workspace .knowledge-memory-workspace > ol > li > button > span { color: var(--product-text-muted); }
-.product-shell.product-shell--workspace :is(.knowledge-memory-inspector, .knowledge-cross-memory) { margin-top: 1.25rem; padding: 1.25rem; border-radius: var(--product-radius); box-shadow: none; }
-.product-shell.product-shell--workspace .knowledge-cross-memory { background: var(--product-surface-muted); }
-.product-shell.product-shell--workspace .knowledge-cross-memory h2 { font-size: 0.95rem; font-weight: 600; }
-.product-shell.product-shell--workspace .knowledge-cross-memory > p { color: var(--product-text-muted); font-size: 0.82rem; }
-.product-shell.product-shell--workspace .knowledge-cross-memory fieldset { gap: 0.65rem 1rem; padding: 0.85rem; border-radius: var(--product-radius); background: var(--product-surface); }
-.product-shell.product-shell--workspace .knowledge-cross-memory > label input { width: 100%; min-height: 2.75rem; padding: 0.65rem 0.75rem; color: var(--product-text); background: var(--product-surface); border: 1px solid var(--product-border); border-radius: var(--product-radius); font: inherit; }
-.product-shell.product-shell--workspace .knowledge-cross-memory > button { justify-self: start; }
-.product-shell.product-shell--workspace .knowledge-cross-memory > ol > li { padding: 1rem 0; }
+.product-shell.product-shell--workspace .knowledge-memory-inspector { margin-top: 1.25rem; padding: 1.25rem; border-radius: var(--product-radius); box-shadow: none; }
 
 /* Review keeps the artifact dominant and decision evidence adjacent. */
 
@@ -214,6 +207,6 @@
   .product-shell.product-shell--workspace .knowledge-confirmed-grid { grid-template-columns: minmax(0, 1fr); }
   .product-shell.product-shell--workspace .knowledge-confirmed-grid > section { border-left: 0; border-top: 1px solid var(--product-border); }
   .product-shell.product-shell--workspace .knowledge-confirmed-grid > section:first-child { border-top: 0; }
-  .product-shell.product-shell--workspace :is(.knowledge-memory-workspace, .knowledge-memory-inspector, .knowledge-cross-memory) { padding: 1rem; }
+  .product-shell.product-shell--workspace :is(.knowledge-memory-workspace, .knowledge-memory-inspector) { padding: 1rem; }
   .product-shell.product-shell--workspace .team-dialog__fields { padding: 1.1rem; }
 }

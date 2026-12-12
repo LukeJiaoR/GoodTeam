@@ -5,22 +5,19 @@
 
 AGENTS.md: 本目录的成员与职责边界。
 fixtures/: 测试数据与子进程夹具。
-conftest.py: 隔离项目注册表与 Telegram 网络的共享夹具。
-execution_fixture.py: Minimal execution fixtures shared by the retained sandbox smoke checks.
+conftest.py: 隔离项目注册表与用户状态的共享夹具。
 http_transport_helpers.py: HTTP transport objects for handler-unit fixtures using in-memory bodies.
 native_observation_fixtures.py: A native receipt fixture at the Manager transport seam; no provider execution.
 pi_worker_fixtures.py: Shared offline native Pi Worker fixtures, independent of retired Manager tests.
-test_personal_skill.py: 验证独立用户证据、项目边界、纠正和脱离 GoodTeam 的存档读取。
 review_workbench_helpers.py: 为 CLI 和 HTTP 评审查询准备执行账本与记忆快照。
 test_assistant_recovery_api.py: 验证 assistant recovery api 的行为。
 test_backlog_board.py: Real grant/ledger/question/answer/queue path; Manager and capability are fixtures.
 test_backlog_wait_receipt.py: Committed waiting decisions reconcile their own lost acknowledgement only.
 test_builtin_role_methods.py: 覆盖角色基线与可选工具，并验证 Pi 从任务快照读取方法、参考资料和工具脚本。
-test_ci_change_classifier.py: One smoke check for focused CI classifier paths after test consolidation.
+test_ci_change_classifier.py: 已有定向测试目标、删除和重命名的候选分类。
 test_cli_doctor.py: 验证 CLI 检查与 CodeBuddy ACP 模型目录。
 test_codex_app_server.py: Protocol subprocess evidence; these tests do not invoke a model provider.
 test_codex_local_engine.py: 验证 codex local engine 的行为。
-test_context_freshness.py: 核对项目理解缓存的来源内容、完整清单、索引与既有记录兼容性。
 test_conversation_attachments.py: 验证 conversation attachments 的行为。
 test_database_subprocess.py: 验证数据库配置隔离与连接池退出清理。
 test_delivery_backlog_judgment.py: Real grant/ledger/question/answer/queue path; Manager and capability are fixtures.
@@ -28,16 +25,13 @@ test_delivery_feedback_drain.py: 验证交付事件和批次状态一起保存�
 test_discovery_context_refresh.py: Real discovery/grant/ledger path; original Git verifier and Manager are fixtures.
 test_dispatch_capacity.py: Ten is a real direct-dispatch concurrency bound, not a planning limit.
 test_dispatch_isolation.py: 共享派工池通过 Git worktree 验证隔离、确认重放与失败证据。
-test_dispatch_shared_capacity.py: 验证共享容量、Worker 原子发布和进程退出后的执行槽保留。
+test_dispatch_shared_capacity.py: 验证共享容量、并发发布 Worker 记录和进程退出后的执行槽保留。
 test_execution_authority.py: Semantic authority checks use isolated storage and no provider execution.
-test_execution_cli.py: 验证 execution cli 的行为。
+test_execution_cli.py: 验证退役命令拒绝和历史执行查询命令。
 test_execution_idempotency.py: 验证 execution idempotency 的行为。
-test_execution_ledger.py: 验证账本回放，以及文件和 PostgreSQL 下并发 CI 回调的去重与编号。
-test_execution_path_claims.py: 验证 execution path claims 的行为。
-test_execution_review_surfaces.py: 验证证据查询、记忆归档回放、PR 补丁中断恢复及旧记录回读。
-test_execution_sandbox_integration.py: 验证 execution sandbox integration 的行为。
+test_execution_ledger.py: 验证历史执行账本的回放和只读兼容。
+test_execution_review_surfaces.py: 验证历史任务、PR 补丁摘要和人工决定的只读回放。
 test_feedback_recovery_handoff.py: Explicit recovery rejoins released feedback ownership; execution is a fixture.
-test_full_smoke_preflight.py: 验证 full smoke preflight 的行为。
 test_goal_assessment_native.py: 验证 goal assessment native 的行为。
 test_goal_continuation.py: 验证 Goal 权限与真实批次证据。
 test_goal_continuation_http.py: Real HTTP/background service/run/Worker evidence, with synthetic local models.
@@ -55,14 +49,13 @@ test_manager_dialogue.py: Offline continuation adapter with an in-memory checkpo
 test_manager_execution.py: Manager conversation uses native threads and plain replies, never WorkerJobs.
 test_manager_goal_intake.py: Saving later work never admits it into an already active Goal.
 test_manager_input_priority.py: Durable admission and native recovery do not block project conversation.
-test_manager_runtime_config.py: 验证 Manager 配置的创建、迁移、默认启动和推理档位。
+test_manager_runtime_config.py: 验证 Team 命令写入 Manager 配置和 Worker 名册，以及旧配置迁移和运行档位。
 test_manager_runtime_observation.py: Read real local session files; no provider execution or paid Manager call.
 test_manager_skill_context.py: Native Manager input reuses pinned Role/Skill records without a Worker job.
 test_manager_tools.py: 验证委派校验先于操作登记，保留完整验收标准、原队列身份和项目控制额度。
 test_manager_worker_control.py: Original chat routes exact explicit controls; Runtime responses are fixtures.
 test_memory_core.py: Legacy content compatibility with explicit pickup-policy invalidation.
-test_memory_embeddings.py: 验证 pgvector 记忆检索和项目迭代发现。
-test_memory_multilingual.py: Local lexical and injected semantic retrieval; no downloaded model or provider.
+test_memory_multilingual.py: Local lexical retrieval for English and Chinese project memory.
 test_memory_view_contract.py: The Memory UI consumes this actual public API projection fixture.
 test_mixed_method_dispatch.py: Mixed Runtime capture uses original jobs and per-track immutable methods.
 test_models.py: 验证 models 的行为。
@@ -73,7 +66,6 @@ test_pending_write_review_feedback.py: Real local grant/ledger/board route with 
 test_pi_authorized_write.py: Bounded atomic input writes; only local offline subprocesses are allowed.
 test_pi_method_dispatch.py: Actual dispatch/Skill binding/Git workspace/Pi subprocess; no paid provider.
 test_pi_method_execution.py: Original job -> locked methods -> existing Pi RPC, using a free fake process.
-test_pi_method_search.py: One original ordinary method invocation, two existing tools, no network spend.
 test_pi_rpc.py: 验证 pi rpc 的行为。
 test_pi_skill_resources.py: Actual locked broker and Pi extension contract; no Pi/model/HTTP acceptance.
 test_pi_terminal_contract.py: Official RPC contract, exercised with free local subprocess fixtures.
@@ -98,15 +90,14 @@ test_project_observation_judgment.py: Offline judgment contract; no live Manager
 test_project_observation_runtime.py: Native observation integration with local event files and a simulated Manager.
 test_project_outcome_discovery.py: 验证交付驱动续跑、批次回执绑定和新 Work 反馈对候选判断的影响。
 test_project_question_board.py: One lifecycle through real file stores/locks, with explicit Manager packets.
-test_project_readiness_web.py: 验证跨目录重开原项目、项目列表的移除状态、就绪 API 与模式确认的回滚重试。
+test_project_readiness_web.py: 验证项目软移除和跨目录恢复、就绪 API 与模式确认的回滚重试。
 test_project_clone.py: 用临时 Git 仓库和真实本地连接验证克隆、目标冲突、停止与修订恢复。
 test_project_running_observation.py: Observation input contract, not autonomous model/provider acceptance.
 test_project_worker_follow_up.py: Manager decision -> durable original Pi queue; no external model requests.
 test_providers.py: 隔离 PostgreSQL 中的共用 Provider，以及原派工的 QA Skill 和重试凭据。
-test_queued_web_search.py: Explicit queue search authority reaches the original Worker, no paid transport.
+test_queued_web_search.py: 历史未确认任务撤销已退役的搜索配置，已确认任务按原凭据回放。
 test_readonly_pi_dispatch.py: Read-only Role dispatch producer, exact methods and unchanged old contracts.
 test_readonly_pi_runtime.py: New production dispatch producer + broker + Runtime with explicit workspace/listener doubles. Not real Git baseline, installed Pi SDK, or model acceptance.
-test_readonly_pi_search.py: Captured read-only Role + authorized Search through original offline Runtime.
 test_repository_access.py: 验证 repository access 的行为。
 test_repository_ancestor_identity.py: Ancestor churn is unrelated content, but replacement is still an error.
 test_repository_inventory.py: 验证 repository inventory 的行为。
@@ -124,7 +115,6 @@ test_task_assistant_session.py: 验证 task assistant session 的行为。
 test_task_delegation.py: Persisted assignment -> runtime track -> job evidence, without a live provider.
 test_tasks.py: 验证 tasks 的行为。
 test_web_cors.py: CORS response-header policy, independent of POST execution authority.
-test_web_search.py: 验证 web search 的行为。
 test_worker_invocation_context.py: Real job persistence/readback with fixture states, not live-model acceptance.
 test_worker_output_context.py: Offline original Runtime entry -> existing Manager observation contract.
 test_workspace_entry.py: 首屏会话来源、真实目录回执与附件作用域。

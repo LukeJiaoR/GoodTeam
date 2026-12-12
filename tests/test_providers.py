@@ -14,9 +14,9 @@ from uuid import uuid4
 
 import pytest
 
+from goodteam_os import state_documents
 from goodteam_os.database import database
 from goodteam_os.providers import ProviderError, ProviderStore
-from goodteam_os.provider_usage import usage_summary
 from goodteam_os.workers import WorkerJobStore
 
 
@@ -47,11 +47,17 @@ def test_pg_connections_restart_revision_and_secret_boundary(provider_store, tmp
     with pytest.raises(ProviderError, match="Pi requires an API key"):
         store.update({"action": "activate", "id": keyless["id"], "agent": "pi",
                       "expected_revision": store.view()["revision"]})
+    legacy = store.read()
+    legacy["revision"] += 1
+    retired_setting = {"provider_id": keyless["id"], "model": "legacy-vector-model", "revision": legacy["revision"]}
+    state_documents.write_json(store.path, {**legacy, "embeddings": retired_setting}, storage_root=store.root)
+    save(store, id=keyless["id"], protocol="anthropic")
     store.update({"action": "delete", "id": keyless["id"], "expected_revision": store.view()["revision"]})
     saved = save(store, api_key="synthetic-provider-secret")
     activate(store, saved["id"])
     original = store.capture()
     assert saved["has_api_key"] and "api_key" not in saved
+    assert "embeddings" not in store.view()
     assert "synthetic-provider-secret" not in json.dumps(store.view())
     assert not store.path.exists()  # This path is only the existing PG document identity.
     restarted = subprocess.run([sys.executable, "-c",
@@ -61,6 +67,7 @@ def test_pg_connections_restart_revision_and_secret_boundary(provider_store, tmp
     with database().connection() as conn:
         row = conn.execute("SELECT payload FROM state_documents WHERE path=%s", (str(store.path),)).fetchone()
         assert row["payload"]["providers"][0]["api_key"] == "synthetic-provider-secret"
+        assert row["payload"]["embeddings"] == retired_setting
     stale = store.view()["revision"]
     save(store, id=saved["id"], name="Updated")
     assert store.active()["api_key"] == "synthetic-provider-secret"
@@ -138,7 +145,7 @@ def test_model_fetch_only_reuses_saved_key_at_original_address_and_rejects_redir
         server.server_close()
 
 
-def test_codex_connection_is_pinned_and_usage_counts_actual_attempts(provider_store, tmp_path, monkeypatch):
+def test_codex_connection_is_pinned_across_attempts_and_resolves_rotated_secret(provider_store, tmp_path, monkeypatch):
     store = provider_store
     first = save(store, name="First", api_key="fixture-secret")
     activate(store, first["id"])
@@ -185,7 +192,6 @@ if count == 1:
     monkeypatch.setenv("PATH", str(binary.parent) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("PROVIDER_TEST_COUNTER", str(tmp_path / "counter"))
     monkeypatch.setenv("GOODTEAM_WORKER_MAX_ATTEMPTS", "2")
-    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
     monkeypatch.setattr("goodteam_os.workers._sleep", lambda _seconds: None)
     workers = WorkerJobStore(tmp_path / "project")
 
@@ -199,24 +205,20 @@ if count == 1:
     status = workers.run_job(job["id"])
     assert status["status"] == "completed" and status["attempts"] == 2
     assert status["model"] == "test-model" and status["provider_connection"]["id"] == first["id"]
-    assert status["token_usage"]["total_tokens"] == 105 and status["usage_recorded"]
+    assert status["token_usage"]["total_tokens"] == 105
     for file in (workers.root / job["id"]).rglob("*"):
         if file.is_file() and not file.is_symlink():
             assert b"fixture-secret" not in file.read_bytes()
     activate(store, first["id"])
     unknown = workers.run_job(new_job()["id"])
-    assert unknown["token_usage"] is None and unknown["usage_recorded"]
-    totals = usage_summary()["totals"]
-    assert totals == {"invocations": 3, "reported_invocations": 2, "input_tokens": 200,
-                      "cached_input_tokens": 80, "output_tokens": 10, "total_tokens": 210}
-    assert usage_summary()["totals"] == totals
+    assert unknown["status"] == "completed" and unknown["token_usage"] is None
     queued = new_job()
     save(store, id=first["id"], name="First", api_key="rotated")
     monkeypatch.setenv("GOODTEAM_TEST_EXPECTED_KEY", "rotated")
     status = workers.run_job(queued["id"])
     assert status["status"] == "completed"
     assert status["provider_connection"]["revision"] == queued["provider_connection"]["revision"] + 1
-    assert usage_summary()["totals"]["invocations"] == totals["invocations"] + 1
+    assert (tmp_path / "counter").read_text() == "4"
 
 
 def test_provider_bound_pg_project_can_pick_execute_learn_and_pick_again(provider_store, tmp_path, monkeypatch):
@@ -319,7 +321,6 @@ thinking = ''', 1)
     monkeypatch.setenv("PATH", str(bin_root) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("GOODTEAM_PI_PATH", str(pi))
     monkeypatch.setenv("GOODTEAM_PI_SESSION_DIR", str(tmp_path / "sessions"))
-    monkeypatch.setattr("goodteam_os.workers.default_embedder", lambda: None)
 
     def witness(channel):
         policy = channel.startup_policy

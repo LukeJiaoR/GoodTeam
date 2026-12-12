@@ -46,6 +46,59 @@ def test_cli_doctor_requires_project_config():
     assert "--project-config" in completed.stderr
 
 
+def test_doctor_reads_team_from_the_exact_config_and_workspace(tmp_path, monkeypatch, capsys):
+    from goodteam_os.cli import main
+    from goodteam_os.project_import import _readiness_write
+    from goodteam_os.project_registry import ProjectRegistry
+    from goodteam_os.team_control_plane import execute_team_commands
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    workspace = tmp_path / "team-workspace"
+    config_dir = tmp_path / "external-config"
+    config_dir.mkdir()
+    config = config_dir / "legacy.yaml"
+    other = tmp_path / "other-workspace"
+    other_config = other / "projects/demo.local.yaml"
+    other_config.parent.mkdir(parents=True)
+    other_root = tmp_path / "other-repo"
+    other_root.mkdir()
+    config.write_text(f"key: DEMO\nrepos:\n  root: {root}\nworker_backend:\n  mode: fake\n"
+                      "workers:\n  implementation: fake\n")
+    other_config.write_text(f"key: DEMO\nrepos:\n  root: {other_root}\nworker_backend:\n  mode: fake\n")
+    before = config.read_bytes()
+    registry = ProjectRegistry()
+    registry.register_project(config, key="DEMO", root=root, state_path=workspace / "state/projects/DEMO")
+    monkeypatch.setattr("goodteam_os.projects.worker_backend_doctor", lambda mode: {"mode": mode, "ready": True})
+    for location, project_config, provider in ((workspace, config, "noop"), (other, other_config, "human")):
+        execute_team_commands(location, "DEMO", [
+            {"kind": "change_worker_runtime", "worker_id": "implementation-a", "provider": provider},
+        ], actor="user", surface="team_ui", config_path=project_config)
+    for location, project_root in ((workspace, root), (other, other_root)):
+        with _readiness_write(location, project_root, "DEMO") as store:
+            store.initialize("DEMO", project_root)
+
+    def route(path, location=None):
+        arguments = ["doctor", "--project-config", str(path)]
+        if location is not None:
+            arguments += ["--workspace", str(location)]
+        assert main(arguments) == 0
+        result = json.loads(capsys.readouterr().out)
+        assert result["worker_backend_preflight"]["mode"] == "fake"
+        return result["role_worker_backends"]["implementation"]
+
+    assert route(config) == route(config, workspace) == "noop"
+    assert route(config, other) == "fake"
+    assert route(other_config) == "human"
+
+    monkeypatch.setenv("GOODTEAM_PROJECTS_REGISTRY", str(config_dir / "legacy-registry.json"))
+    ProjectRegistry().register_project(config, key="DEMO", root=root)
+    assert route(config) == "fake"
+    assert route(config, workspace) == "noop"
+    assert route(config, other) == "fake"
+    assert config.read_bytes() == before
+
+
 def test_codebuddy_model_discovery_uses_a_disposable_native_session(tmp_path, monkeypatch):
     cli = tmp_path / "codebuddy"
     cli.write_text(f"#!{sys.executable}\n" + dedent("""\

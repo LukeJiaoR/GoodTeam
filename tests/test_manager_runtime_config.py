@@ -1,5 +1,5 @@
 """[INPUT]: 团队存储、Manager 运行配置和独立项目目录。
-[OUTPUT]: 验证配置创建、迁移、默认启动和推理档位。
+[OUTPUT]: 验证 Team 配置、迁移、默认启动和推理档位。
 [POS]: 通过团队配置验证 Manager 启动边界。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -8,57 +8,74 @@ from pathlib import Path
 
 import pytest
 
-from goodteam_os.manager_execution import _manager_settings
-from goodteam_os.models import _parse_simple_yaml
+from goodteam_os.manager_execution import _configured_manager_model, _manager_settings
 from goodteam_os.projects import load_project_target
 from goodteam_os.team_control_plane import (
     TeamControlPlaneError, TeamControlPlaneStore, build_team_capability_view,
-    build_team_state_from_legacy_config, resolve_worker_from_state,
+    build_team_state_from_legacy_config, ensure_team_state, resolve_worker_from_state,
 )
-from goodteam_os.web import _create_project_config_from_request, normalize_worker_type_settings
-from goodteam_os.worker_routing import worker_type_settings_for_role
+from goodteam_os.web import handle_project_api_post
 
 
-def test_create_project_keeps_manager_settings_and_worker_count(tmp_path):
+def test_team_commands_persist_manager_settings_and_worker_count(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
+    workspace = tmp_path / "workspace"
+    status, imported = handle_project_api_post(
+        workspace, "/api/projects/import", {"root": str(repo), "project_key": "DEMO"},
+    )
+    assert status == 201
+    config = Path(imported["project"]["config_path"])
+    original_config = config.read_bytes()
+
     manager = {"reasoning_depth": "high", "additional_prompt": '优先审查 "变化"。\n保留上下文。'}
-    result = _create_project_config_from_request(tmp_path, {
-        "project_name": "Demo", "project_key": "DEMO", "docs_path": str(repo), "init_git": False,
-        "worker_type_settings": {"orchestrator": manager, "research": {"desired_instances": 2}},
-        "delivery_contract_required": "false",
+    status, result = handle_project_api_post(workspace, "/api/projects/DEMO/team/commands", {
+        "commands": [
+            {"kind": "change_manager_runtime", **manager},
+            {"kind": "initialize_worker", "role": "research", "runtime": {"provider": "fake"}},
+        ],
     })
-    assert result["delivery_contract"]["required"] is False
-    persisted = _parse_simple_yaml(Path(result["project_config"]))["worker_type_settings"]
-    assert persisted["orchestrator"] == manager
-    assert normalize_worker_type_settings(persisted) == result["worker_type_settings"]
-    assert result["worker_type_settings"]["research"]["desired_instances"] == 2
+    assert status == 200 and result["changed"]
+    team = result["team"]
+    assert {field: team["manager"]["runtime"][field] for field in manager} == manager
+    research = next(item for item in team["roles"] if item["role"] == "research")
+    assert [worker["id"] for worker in research["workers"] if worker["lifecycle"] == "active"] == [
+        "research-a", "research-b",
+    ]
+    assert config.read_bytes() == original_config
+    assert _manager_settings(load_project_target(config)) == manager
+    persisted = TeamControlPlaneStore(workspace, "DEMO").read()
+    assert resolve_worker_from_state(persisted, "research")["desired_instances"] == 2
 
 
 def test_real_manager_runtime_migrates_without_replacing_worker_backends(tmp_path, monkeypatch):
-    target = {"worker_backend": {"mode": "pi"}, "workers": {"orchestrator": "pi", "implementation": "claude"},
-              "role_model_overrides": {"orchestrator": "pi:chosen-model"},
-              "worker_type_settings": {"orchestrator": {"reasoning_depth": "high", "additional_prompt": "Keep context.",
-                                                        "desired_instances": 7}}}
     store = TeamControlPlaneStore(tmp_path, "DEMO")
     config = tmp_path / "demo.yaml"
-    config.write_text("key: DEMO\nworker_backend:\n  mode: pi\n")
-    store.load_or_migrate(legacy_target=target, config_path=config)
-    state = store.read()
+    config.write_text("""key: DEMO
+worker_backend:
+  mode: pi
+workers:
+  orchestrator: pi
+  implementation: claude
+role_model_overrides:
+  orchestrator: pi:chosen-model
+worker_type_settings:
+  orchestrator:
+    reasoning_depth: high
+    additional_prompt: Keep context.
+    desired_instances: 7
+""")
+    original_config = config.read_bytes()
+    target = load_project_target(config)
+    state = ensure_team_state(tmp_path, "DEMO", config)
+    assert config.read_bytes() == original_config
     runtime = state["manager"]["runtime"]
     assert runtime == dict(provider="codex", model="chosen-model", reasoning_depth="high", additional_prompt="Keep context.")
     assert next(item for item in state["workers"] if item["role"] == "implementation")["runtime"]["provider"] == "claude"
     manager = resolve_worker_from_state(state, "orchestrator")
     assert manager["adapter"] == "codex" and manager["runtime_kind"] == "app_server"
     assert "desired_instances" not in manager
-    assert normalize_worker_type_settings(target["worker_type_settings"])["orchestrator"] == {
-        "reasoning_depth": "high", "additional_prompt": "Keep context."}
-    assert normalize_worker_type_settings({"orchestrator": {"desired_instances": "obsolete"}}) == {}
-    assert normalize_worker_type_settings({"research": {"desired_instances": 2}})["research"]["desired_instances"] == 2
-    with pytest.raises(ValueError, match="desired_instances"):
-        normalize_worker_type_settings({"research": {"desired_instances": 0}})
     for runtime_target in (target, {**target, "team_control_plane": state}):
-        assert "desired_instances" not in worker_type_settings_for_role(runtime_target, "orchestrator")
         assert "desired_instances" not in _manager_settings(runtime_target)
     assert build_team_capability_view(state)["manager"]["runtime_kind"] == "app_server"
     assert build_team_state_from_legacy_config("FIXTURE", {"worker_backend": {"mode": "fake"}})["manager"]["runtime"]["provider"] == "fake"
@@ -78,14 +95,23 @@ def test_real_manager_runtime_migrates_without_replacing_worker_backends(tmp_pat
                             actor="user", surface="team_ui")
     assert changed["changed"] and changed["team"]["manager"]["runtime"]["model"] == "another-model"
     assert changed["team"]["manager"]["runtime"]["reasoning_depth"] == "xhigh"
+    assert _configured_manager_model(load_project_target(config), codex_connection=None) == "codex:another-model"
+
+    models = tmp_path / "model-profiles.yaml"
+    models.write_text("profiles:\n  balanced:\n    orchestrator:\n      primary: codex:profile-default\n")
+    monkeypatch.setenv("GOODTEAM_MODEL_CONFIG", str(models))
+    store.execute([{"kind": "change_manager_runtime", "model": ""}], actor="user", surface="team_ui")
+    assert _configured_manager_model(load_project_target(config), codex_connection=None) == "codex:profile-default"
+
     switched = store.execute([{"kind": "change_manager_runtime", "provider": "codebuddy"}],
-                             actor="user", surface="team_ui", config_path=config)
+                             actor="user", surface="team_ui")
     assert switched["team"]["manager"]["runtime_kind"] == "acp"
     assert switched["team"]["manager"]["runtime"]["model"] == ""
     assert switched["team"]["manager"]["runtime"]["reasoning_depth"] == "default"
     assert switched["team"]["manager"]["providers"] == ["codex", "codebuddy"]
     assert load_project_target(config)["worker_backend"]["mode"] == "pi"
     assert resolve_worker_from_state(store.read(), "implementation")["adapter"] == "claude"
+    assert config.read_bytes() == original_config
 
 
 

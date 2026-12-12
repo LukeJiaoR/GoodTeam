@@ -8,9 +8,6 @@ from __future__ import annotations
 from goodteam_os.assistant_workspace import is_assistant_activity
 from goodteam_os.skills.pi_methods import ORDINARY_METHODS
 from goodteam_os.skills.worker_requests import public_skill_job_fields
-from goodteam_os.conversation_projection import (
-    assistant_timeline as _task_assistant_timeline,
-)
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -49,39 +46,19 @@ _EXECUTION_STATE_PRIORITY = {
     "completed": 6,
     "stopped": 7,
 }
-def empty_team_workspace() -> dict[str, Any]:
-    return {
-        "schema_version": TEAM_WORKSPACE_SCHEMA_VERSION,
-        "mission": None,
-        "manager_timeline": [],
-        "attention_request": None,
-        "execution_actors": [],
-        "outcome_tasks": [],
-        "capabilities": [],
-    }
 
 
 def build_team_workspace(
     session: Mapping[str, object] | None, *, project_root: Path | None = None,
     project_key: str = "", worker_jobs: Sequence[Mapping[str, object]] = (),
 ) -> dict[str, Any]:
-    if session is None:
-        return empty_team_workspace()
-    timeline = _task_assistant_timeline(session)
-    mission, actors = _task_assistant_execution(session, project_root, project_key, worker_jobs)
+    session = session or {}
+    mission, actors = _task_assistant_execution(session, project_root, project_key, worker_jobs) if session else (None, [])
     return {
         "schema_version": TEAM_WORKSPACE_SCHEMA_VERSION,
         "mission": mission,
-        "manager_timeline": timeline,
         "attention_request": session.get("attention_request"),
         "execution_actors": actors,
-        "outcome_tasks": [],
-        "capabilities": [],
-        "suggestions": list(session.get("suggestions", []) or []),
-        "proposed_task": session.get("proposed_task"),
-        "assistant_requests": session.get("assistant_requests", {}),
-        "runtime": session.get("runtime"),
-        "pending_team_decision": session.get("pending_team_decision"),
     }
 
 

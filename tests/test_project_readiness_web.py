@@ -13,12 +13,31 @@ from goodteam_os.project_readiness import ProjectReadinessStore
 def test_import_reopens_the_registered_directory_across_project_catalogs(tmp_path):
     root = tmp_path / "inventory"
     root.mkdir()
-    first = web.handle_project_api_post(tmp_path / "first", "/api/projects/import",
-                                        {"root": str(root), "project_key": "STOCKROOM"})[1]
-    status, reopened = web.handle_project_api_post(tmp_path / "second", "/api/projects/import", {"root": str(root)})
+    workspace = tmp_path / "first"
+    status, first = web.handle_project_api_post(
+        workspace, "/api/projects/import", {"root": str(root), "project_key": "STOCKROOM"},
+    )
+    assert status == 201
+    config_path = Path(first["project"]["config_path"])
+    readiness_path = workspace / "state" / "projects" / "STOCKROOM" / "readiness.json"
+    original_config = config_path.read_bytes()
+    original_readiness = readiness_path.read_bytes()
+
+    assert web.handle_project_api_post(
+        workspace, "/api/projects/STOCKROOM/remove", {"root": str(root.resolve())},
+    ) == (200, {"removed": True, "project_key": "STOCKROOM"})
+    assert web.handle_project_api_get(workspace, "/api/projects") == (200, {"projects": []})
+    assert config_path.read_bytes() == original_config
+    assert readiness_path.read_bytes() == original_readiness
+
+    second = tmp_path / "second"
+    status, reopened = web.handle_project_api_post(second, "/api/projects/import", {"root": str(root)})
     assert status == 200
     assert reopened["project"] == first["project"]
     assert reopened["home_url"] == first["home_url"] == "/projects/STOCKROOM/work"
+    list_status, projects = web.handle_project_api_get(second, "/api/projects")
+    assert list_status == 200
+    assert [entry["project"]["project_key"] for entry in projects["projects"]] == ["STOCKROOM"]
     assert list(root.iterdir()) == []
 
 

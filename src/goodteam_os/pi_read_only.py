@@ -22,16 +22,14 @@ class PiReadOnlyTools:
         'get_last_assistant_text', 'get_available_models', 'get_commands',
         'prompt', 'steer', 'follow_up', 'abort', 'clear_queue', 'get_entries', 'set_thinking_level'})
 
-    def __init__(self, *, methods: bool, authorized_search: bool = False, legacy: bool = False):
-        if methods is not True or type(authorized_search) is not bool:
-            raise PiReadOnlyPolicyError('Read-only methods require bound Skills and an explicit search capability choice.')
+    def __init__(self, *, methods: bool, legacy: bool = False):
+        if methods is not True:
+            raise PiReadOnlyPolicyError('Read-only methods require bound Skills.')
         tools = [*self.read_tools, 'goodteam_skill_resource']
         if legacy:
             self.version = self.legacy_version
         else:
             tools.append('goodteam_read_url')
-        if authorized_search:
-            tools.append('goodteam_web_search')
         self.tools = tuple(sorted(tools))
         self._lock = threading.Lock()
         self.begin_start()

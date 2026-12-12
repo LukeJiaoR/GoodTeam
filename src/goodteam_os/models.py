@@ -77,9 +77,8 @@ def resolve_project_model_profile(
             if str(values.get("primary", "")).startswith("codex:"):
                 values["primary"] = "codex:" + connection["model"]
     project_overrides = _project_role_overrides(project_target.get("role_model_overrides", {}))
-    updated = apply_role_overrides(profile, project_overrides)
-    updated = apply_role_overrides(updated, role_overrides or [])
-    return profile_name, updated
+    overrides = [*project_overrides, *(role_overrides or [])]
+    return profile_name, apply_role_overrides(profile, overrides)
 
 
 def _project_role_overrides(value: object) -> list[str]:

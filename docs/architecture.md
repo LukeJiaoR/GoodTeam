@@ -7,6 +7,8 @@ Workers. Knowledge shows repository understanding and project memory.
 
 The [project iteration UML](project-iteration-uml.md) traces record ownership,
 delivery and recovery from a confirmed task to the next Manager selection.
+The [cleanup audit](audit/core-loop-cleanup-2026-12-11.md) maps the retired entry
+points and the read-only path for their historical records.
 
 ```mermaid
 flowchart LR

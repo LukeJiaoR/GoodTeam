@@ -165,10 +165,6 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 30
-    env:
-      GOODTEAM_DISABLE_TG_NETWORK: "1"
-      GOODTEAM_TG_BOT_TOKEN: ""
-      GOODTEAM_TG_CHAT_ID: ""
     steps:
       - uses: actions/checkout@v6
         with:
@@ -228,10 +224,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    env:
-      GOODTEAM_DISABLE_TG_NETWORK: "1"
-      GOODTEAM_TG_BOT_TOKEN: ""
-      GOODTEAM_TG_CHAT_ID: ""
     steps:
       - uses: actions/checkout@v6
         with:

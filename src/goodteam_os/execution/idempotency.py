@@ -30,19 +30,6 @@ def execution_id_from_task(
     return f"exec_{_digest(f'execution|{normalized_task_id}|{seed}')}"
 
 
-def branch_name_from_execution_id(execution_id: str) -> str:
-    normalized_execution_id = _normalize_non_empty(execution_id, "execution_id")
-    return f"goodteam/{normalized_execution_id}"
-
-
-def idempotency_key_for_operation(repo: str, issue_number: int, operation: str) -> str:
-    normalized_repo = _normalize_repo(repo)
-    normalized_issue_number = _validate_issue_number(issue_number)
-    normalized_operation = _normalize_non_empty(operation, "operation").lower()
-    seed = f"idempotency|{normalized_repo}|{normalized_issue_number}|{normalized_operation}"
-    return f"idem_{_digest(seed)}"
-
-
 def _digest(seed: str) -> str:
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:_DIGEST_LENGTH]
 

@@ -20,9 +20,9 @@ it('keeps current and historical questions visible and records an answer without
   const historicalAnswer = { ...answered, id: 'historical-answer', continuation_id: 'earlier',
     question: '上一阶段的受众是谁？', current: false };
   const onAnswer = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce({ session: {} });
-  render(<ProjectConversation projectKey="APP" questionBoard={{ schema_version: 'project_question_board.v1',
-    items: [question, answered, resolved, notNeeded, historical, historicalAnswer] }}
-    onAnswerQuestion={onAnswer} executionRunning mission={{ read_only: true, run_id: 'historical-run' }}
+  render(<ProjectConversation projectKey="APP" iterationSession={{ question_board: { schema_version: 'project_question_board.v1',
+    items: [question, answered, resolved, notNeeded, historical, historicalAnswer] } }}
+    onAnswerQuestion={onAnswer} mission={{ read_only: true, run_id: 'historical-run' }}
     assistantState={{}} timeline={[]} language="zh-CN" t={(key, params) => translate('zh-CN', key, params)} />);
 
   const waiting = screen.getByRole('region', { name: '待回答' });

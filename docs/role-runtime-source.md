@@ -33,10 +33,7 @@ Role/prompt separation, replayable stored configuration and fail-closed gates,
 not real Skill delivery, optional-resource reads or complete project autonomy.
 #445's ordinary Skill Runtime consumer and admission remain incomplete.
 
-The canonical capability view uses the same source eligibility check as dispatch:
-missing, deleted, inactive, model-less or unsupported sources are degraded, never
-ready. Derived legacy YAML reflects eligible selected source settings without its
-prompt; unavailable selections omit that Role's derived settings instead of
-reporting an old same-Role member. Legacy YAML cannot encode the full source or
-failure contract and is not an execution authority; canonical Team resolution
-must still gate every actual task.
+The capability view and dispatch use the same source eligibility check. A
+missing, deleted, inactive, model-less or unsupported source marks the Role as
+degraded and blocks its dispatch. Diagnostics read the selected source from
+Team. Projects without Team state still read their original YAML settings.

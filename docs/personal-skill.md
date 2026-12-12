@@ -1,5 +1,7 @@
 # 个人 Skill
 
+> Historical design for the retired Personal Skill. The current Manager uses project memory and role-bound Skills. Existing Personal Skill data remains available on disk for manual inspection.
+
 本实验让单机 GoodTeam 的 Manager 在连续的项目决策中，逐步理解同一个用户如何取舍。它沿用原有派工队列，使用当前已启动的前台模型轮次。开关默认关闭。用户可以在工作区或项目的 **设置 → 个人 Skill** 打开同一份资料。可直接访问 `/settings?section=personalSkill`。
 
 ## 用户能做什么

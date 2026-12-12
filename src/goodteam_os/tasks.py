@@ -31,14 +31,7 @@ def _locked(operation):
 
 
 TASK_STATUSES = {"todo", "in_progress", "blocked", "review", "done", "canceled"}
-TASK_BOARD_COLUMNS = ["backlog", "doing", "blocked", "done"]
-TASK_BOARD_STATUS_MAP = {
-    "todo": "backlog",
-    "review": "backlog",
-    "in_progress": "doing",
-    "blocked": "blocked",
-    "done": "done",
-}
+
 
 def task_evidence_digest(task: dict[str, Any]) -> str:
     """Exact project task identity, independently of unrelated backlog edits."""
@@ -52,7 +45,7 @@ TASK_INTENT_FIELDS = ("id", "title", "description", "role", "dependencies", "acc
 
 
 def project_task_intent(task: dict[str, Any]) -> dict[str, Any]:
-    """Bind an explicit Worker target while keeping historical intents unchanged."""
+    """Bind an explicit Worker target while keeping historical intent fields unchanged."""
     return {**{key: task.get(key) for key in TASK_INTENT_FIELDS},
             **({"runtime_permissions": task["runtime_permissions"]} if "runtime_permissions" in task else {}),
             **({"worker_id": task["worker_id"]} if "worker_id" in task else {}),
@@ -95,12 +88,8 @@ class LocalTaskStore:
         web_search: dict[str, Any] | None = None,
         runtime_permissions: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        from goodteam_os.web_search import search_policy
-
-        web_search = search_policy(web_search)
-        if web_search is not None and not (execution_policy == "workspace_write"
-                or execution_policy == "read_only" and role in {"research", "planner"}):
-            raise ValueError("Task Web Search requires an explicitly authorized supported Worker task.")
+        if web_search is not None:
+            raise ValueError("Task Web Search has been retired.")
         if delegation is not None:
             from goodteam_os.task_delegation import validate_delegation
 
@@ -135,7 +124,6 @@ class LocalTaskStore:
             "id": task_id,
             "title": title,
             "description": description,
-            **({"web_search": web_search} if web_search is not None else {}),
             **({"delegation": delegation} if delegation is not None else {}),
             "role": role,
             **({"worker_id": worker_id} if worker_id is not None else {}),
@@ -159,6 +147,8 @@ class LocalTaskStore:
 
     @_locked
     def update_task(self, task_id: str, **updates: Any) -> dict[str, Any]:
+        if "web_search" in updates:
+            raise ValueError("Task Web Search has been retired. Remove the old allowance in Work.")
         if "delegation" in updates:
             from goodteam_os.task_delegation import validate_delegation
 
@@ -190,17 +180,6 @@ class LocalTaskStore:
             if "status" in updates and updates["status"] not in TASK_STATUSES:
                 raise ValueError(f"Unknown task status: {updates['status']}")
             updated = {**task, **updates, "updated_at": self._now()}
-            if "web_search" in updated:
-                from goodteam_os.web_search import search_policy
-
-                policy = search_policy(updated["web_search"])
-                if policy is None:
-                    updated.pop("web_search", None)
-                else:
-                    if not (updated.get("execution_policy", "workspace_write") == "workspace_write"
-                            or updated.get("execution_policy") == "read_only" and updated.get("role") in {"research", "planner"}):
-                        raise ValueError("Task Web Search requires an explicitly authorized supported Worker task.")
-                    updated["web_search"] = policy
             tasks[index] = updated
             ledger["tasks"] = tasks
             self._write(ledger)
@@ -387,51 +366,3 @@ class LocalTaskStore:
 
     def _now(self) -> str:
         return datetime.now(UTC).isoformat()
-
-
-def build_task_board(tasks: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    board: dict[str, list[dict[str, Any]]] = {column: [] for column in TASK_BOARD_COLUMNS}
-    for task in tasks:
-        column = TASK_BOARD_STATUS_MAP.get(str(task.get("status", "")))
-        if task.get("goal_id") and task.get("status") == "review" and task.get("observed_execution_status") == "awaiting_approval":
-            # This work has already started and is waiting on its existing Gate.
-            column = "doing"
-        if column is None:
-            continue
-        board[column].append(task)
-    return board
-
-
-def serialize_task_board(board: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
-    columns = {
-        column: [_serialize_task(task) for task in board.get(column, [])]
-        for column in TASK_BOARD_COLUMNS
-    }
-    return {
-        "columns": columns,
-        "counts": {column: len(items) for column, items in columns.items()},
-    }
-
-
-def _serialize_task(task: dict[str, Any]) -> dict[str, Any]:
-    payload = {
-        "id": str(task.get("id", "")),
-        "title": str(task.get("title", "")),
-        "description": str(task.get("description", "")),
-        "role": str(task.get("role", "")),
-        "status": str(task.get("status", "")),
-        "priority": str(task.get("priority", "")),
-        "dependencies": list(task.get("dependencies", [])),
-        "acceptance_criteria": list(task.get("acceptance_criteria", [])),
-        "artifact_refs": list(task.get("artifact_refs", [])),
-        "external_refs": list(task.get("external_refs", [])),
-        "created_at": str(task.get("created_at", "")),
-        "updated_at": str(task.get("updated_at", "")),
-    }
-    if task.get("goal_id"):
-        for field in ("goal_id", "goal_revision", "work_id", "rationale", "accepted_criteria",
-                      "review_gaps", "assessment_checks", "source_evidence_refs", "continuation_stopped",
-                      "observed_execution_status", "observed_approval"):
-            if field in task:
-                payload[field] = task[field]
-    return payload

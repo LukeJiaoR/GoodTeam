@@ -391,15 +391,6 @@ class CorrectionLoopService:
         state["rounds"].append(entry)
         self._save(snapshot, state)
 
-    def stop(self, execution_id, *, loop_id):
-        snapshot = self.validation._snapshot(execution_id)
-        with role_lock(self.validation._root(execution_id), create=False):
-            state = self._load(snapshot)
-            if state is None or state["loop_id"] != loop_id:
-                raise TaskInputError("correction_identity_mismatch")
-            self._halt(snapshot, state, "correction_stopped_by_operator")
-            return self._project(snapshot, state)
-
     def _project(self, snapshot, state, *, observe=True):
         history = self._history(snapshot, state)
         phase, reason = self._phase(snapshot, state, history, observe=observe)

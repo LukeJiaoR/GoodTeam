@@ -2,8 +2,8 @@
 
 GoodTeam dispatches bounded work to worker backends. A backend may be a real
 agent CLI, a deterministic fake worker, a human placeholder, or a no-op path.
-The workflow ledger remains authoritative; workers produce artifacts and evidence
-but do not own approval decisions.
+The original task cards and confirmed batch own execution and delivery state.
+Workers produce artifacts and evidence for that batch.
 
 For project-level backend configuration, read
 [`config-reference.md`](config-reference.md).
@@ -20,7 +20,7 @@ sequenceDiagram
     participant Target as Target repo
     participant Evidence as Artifacts/provenance
 
-    Operator->>GT: Dispatch scoped role task
+    Operator->>GT: Confirm scoped task revision
     GT->>Store: Create queued job
     GT->>Backend: Send role, task, constraints, context
     Backend->>Store: Mark running and heartbeat
@@ -257,21 +257,24 @@ goodteam-os worker-session abort --project-root /path/to/project --job-id job-..
 
 Pi itself does not provide a filesystem, process, or network permission boundary.
 GoodTeam therefore continues to choose the runtime cwd, enforce its existing
-worktree/sandbox policy, record claimed paths, and own task/execution, retry,
-artifact, PR, CI, review, and approval state. This slice intentionally does not
-wire Telegram steering or implement the complete operator loop; the session API
-is designed so those adapters can bind to an explicit job later.
+worktree/sandbox policy, record claimed paths, and bind job and session evidence
+to the confirmed batch.
+
+GoodTeam-hosted Pi Web Search is retired. For an unconfirmed queue item carrying
+an old search allowance, choose **Remove retired Web Search** in Work and
+confirm the new task revision. A retained job with the old search allowance is
+blocked from start or resume. Its original receipts remain available for
+[batch recovery](project-batch-recovery.md).
 
 ## Result Semantics
 
 A worker result should be treated as evidence, not as approval.
 
-Sequential Workflow delivery refreshes each role's context immediately before
-creating its job. Implementation and QA therefore receive run-scoped operator
-messages recorded while an earlier role was running. These messages remain
-advisory: they do not change confirmed scope, approval decisions or evidence
-requirements. A job's materialized input is not rewritten after creation, and
-this is not live steering of an active CLI session.
+GoodTeam captures the confirmed task's scope and runtime for each job. The
+Manager can consider later messages and completed Worker evidence when deciding
+what to verify or propose next. Existing jobs keep their materialized input.
+See [project task batches](project-task-batches.md) for input binding and
+[continuation](project-continuation.md) for follow-up decisions.
 
 Result files can answer:
 
@@ -350,6 +353,9 @@ refer to the retained bytes. The final job status links to this history and keep
 the existing `recovered` disposition and previous failure class after recovery;
 the successful attempt's own status has no inherited failure class.
 
+Ordinary Codex attempts can retain `token_usage` from valid `turn.completed`
+events in their status. See [per-attempt token usage](codex-providers.md#per-attempt-codex-token-usage).
+
 Worker report excerpts and displayed Worker-result metadata are sanitized before
 entering handoff/QA artifacts or their project `docs` mirrors. Recognized
 Authorization records are removed as complete values, including scheme tokens,
@@ -360,12 +366,11 @@ report evidence. Metadata values are sanitized separately so later file/artifact
 entries remain visible. This is bounded artifact redaction, not a general secret
 scanner; it does not rewrite original Worker logs or previously stored artifacts.
 
-Ordinary Codex runs can opt into `GOODTEAM_CODEX_SANDBOX_MODE=workspace-write`
-(`read-only` is also supported). This removes the legacy bypass flag and passes
-the requested sandbox plus `approval_policy="never"` to Codex. The status records
-the requested command policy; this is not proof of OS confinement or acceptance
-of the separately admitted native correction route. Unset preserves the legacy
-command. Never treat a legacy run as #567 native correction acceptance.
+Ordinary Codex jobs capture their permissions from the project's Team settings,
+applicable Role override and confirmed task scope. Work shows the resolved
+settings and any native approval observations for the attempt. Protected
+correction uses its own task-bound policy. See [project task
+batches](project-task-batches.md) and [candidate quality](project-batch-quality.md).
 
 ## Safety Boundaries
 
@@ -379,7 +384,7 @@ Watch for:
 - deletion of untracked artifacts,
 - self-review presented as final approval.
 
-High-risk worker output should go through the review and approval guide before
+High-risk worker output should go through the project batch checks and review before
 landing.
 
 ## Human Backend
@@ -421,5 +426,5 @@ Worker result will be reviewed by an independent gate.
 
 - [`config-reference.md`](config-reference.md)
 - [`operator-guide.md`](operator-guide.md)
-- [`review-and-approval-guide.md`](review-and-approval-guide.md)
+- [`project-batch-quality.md`](project-batch-quality.md)
 - [`testing-strategy.md`](testing-strategy.md)

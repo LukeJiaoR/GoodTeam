@@ -71,7 +71,6 @@ export default function ProjectConversation({
   assistantState,
   onAssistantAction,
   onAnswerQuestion,
-  questionBoard,
   attention, acceptedMessage,
   busy,
   assistantBusy = busy,
@@ -142,7 +141,7 @@ export default function ProjectConversation({
           </button> : null}
         </div>
       </header>
-      <ProjectQuestionBoard board={questionBoard ?? iterationSession?.question_board}
+      <ProjectQuestionBoard board={iterationSession?.question_board}
         onAnswerQuestion={onAnswerQuestion} t={t} />
       <ConversationReadingFrame key={scope} scope={scope} timeline={timeline || []} attentionKey={attentionKey}
         deliveryKey={deliveryKey} assistantFocusKey={`${assistantState?.pending_team_decision?.id || ''}:${requestStatus || ''}`}
@@ -180,14 +179,11 @@ export default function ProjectConversation({
             </ol>
             <div className="project-conversation-attention" tabIndex={-1} role="region" aria-label={t('assistant.project.viewPending')}>
             <AssistantControls
-              showRuntime={false}
               runtime={assistantState?.runtime}
               requests={assistantState?.assistant_requests}
               pending={assistantState?.pending_team_decision}
               busy={assistantBusy}
-              readOnly={false}
               onAction={onAssistantAction}
-              projectKey={projectKey}
               t={t}
             />
             <TaskDraftControls
@@ -198,6 +194,7 @@ export default function ProjectConversation({
               readOnly={mission?.read_only}
               onAction={onAssistantAction}
               onConfirm={onConfirmTask}
+              language={language}
               t={t}
             />
             {attention?.kind === 'project_preparation' ? (

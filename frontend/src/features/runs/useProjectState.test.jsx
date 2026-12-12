@@ -69,8 +69,8 @@ test('does not retain the previous project data when the new project load fails'
 test('accepts a slow state poll instead of superseding it with overlapping polls', async () => {
   vi.useFakeTimers();
   const pending = deferred();
-  const first = { active_run: true, state: { run_id: 'first-run' } };
-  const second = { active_run: true, state: { run_id: 'replacement-run' } };
+  const first = { project_assistant: {}, team_workspace: { mission: { run_id: 'first-run' } } };
+  const second = { project_assistant: {}, team_workspace: { mission: { run_id: 'replacement-run' } } };
   const api = { getProjectState: vi.fn().mockResolvedValue(first) };
   const { result, unmount } = renderHook(() => useProjectState('DEMO', { api }));
   try {
@@ -94,8 +94,8 @@ test('keeps a manual refresh current when an older poll settles', async () => {
   vi.useFakeTimers();
   const oldPoll = deferred();
   const manual = deferred();
-  const first = { active_run: true, state: { run_id: 'first-run' } };
-  const replacement = { active_run: true, state: { run_id: 'replacement-run' } };
+  const first = { project_assistant: {}, team_workspace: { mission: { run_id: 'first-run' } } };
+  const replacement = { project_assistant: {}, team_workspace: { mission: { run_id: 'replacement-run' } } };
   const api = { getProjectState: vi.fn().mockResolvedValue(first) };
   const { result, unmount } = renderHook(() => useProjectState('DEMO', { api }));
   try {

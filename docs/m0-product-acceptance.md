@@ -125,21 +125,27 @@ Fake-Worker fixtures, documentation changes, a smoke report and this checklist
 must not be counted as five real tasks. A task rescued by internal-state editing
 cannot be PASS. Keep failures and unknown measurements visible.
 
-### Reading the full-smoke report
+### Two-iteration verification
 
-`scripts/full-acceptance-smoke.sh` reports harness outcomes, not this M0 gate.
-A successful dry run returns exit zero with status `planned`: it only prepares
-the execution plan. Non-positive cycle counts and empty suite selections are
-rejected, and missing or inconsistent suite/cycle results cannot pass.
+Exercise a bounded project continuation through two distinct deliveries.
+Record the original task, batch, candidate and landed Git identities for each
+delivery. Verify that the Manager receives the first delivery receipt when it
+selects the second task. For outcome discovery, also verify that the follow-up
+falls within the original objective and authorized write domains.
 
-The report labels fake/noop execution as `simulated`; its coverage matrix marks
-successful simulated runs separately and leaves unselected or unexecuted suites
-as `NOT RUN`. Selecting a real backend is recorded as `real-worker-requested`,
-not proof of a useful real task or verified provider identity. All modes leave
-M0 real-task acceptance `not_assessed` until the actual protocol above is met.
-Configured target locations do not establish process confinement. Suggested
-dashboard URLs and an empty screenshot index do not mean a server or browser
-was started or checked.
+Run the deterministic project-level checks from the repository root with the
+development dependencies installed. They run local Worker subprocesses and
+Git operations in temporary repositories with offline model responses.
+
+```sh
+env -u GOODTEAM_DATABASE_URL -u GOODTEAM_TEST_DATABASE_URL -u GOODTEAM_DATABASE_SCHEMA \
+  PYTHONPATH=src .venv/bin/python -m pytest -q \
+  tests/test_project_iteration_continuation.py tests/test_project_outcome_discovery.py
+```
+
+Record these results as local integration evidence. Use the [live smoke
+playbook](live-smoke-playbook.md) to exercise the running product and the
+scorecard above to record explicitly authorized real-task acceptance.
 
 ## Completion and escalation
 

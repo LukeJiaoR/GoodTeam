@@ -1,6 +1,8 @@
 # Memory Model
 
-GoodTeam stores run history in local files.
+GoodTeam keeps project and Role memory under the repository's `.goodteam/memory/`
+directory. The Role event log records what was learned, its source, and any
+later correction. Manager and Worker pickups use those project-scoped records.
 
 ## Layers
 
@@ -29,7 +31,25 @@ Filtered view of log per role.
 ## Notes
 Data is local and can be replayed.
 
-## Cross-project search coverage
+## Project memory retrieval
+
+In **Knowledge → Memory**, select a Role and search the open project. The
+browser queries `GET /api/memory/events` with the current project, Role and
+optional query. Manager and Worker pickups rank eligible, active events from
+their project and Role. Both paths use lexical term matching and BM25, with a
+term-overlap fallback when BM25 is unavailable. For multi-character Han queries,
+matching phrase terms rank before the BM25 tie-break. Results link to stable
+`mem:<id>` events.
+
+New pickups use lexical retrieval. Frozen packets retain their captured source
+metadata, including older embedding provenance where present. See [retrieval
+implementation](../src/goodteam_os/memory.py) and the [historical PostgreSQL
+retrieval record](project-memory-rag.md).
+
+## Historical cross-project search coverage
+
+Cross-project search and `GET /api/memory/cross` have been retired. The former
+coverage contract is retained here to interpret old responses and screenshots.
 
 `GET /api/memory/cross` searches only the explicit project scope for the selected
 role and query. Its existing `results` list is accompanied by `coverage`:
@@ -59,13 +79,13 @@ context and not evidence that a Worker consumed the returned events.
 Python callers using `cross_project_memory.retrieve` retain the list result;
 callers needing source completeness use `retrieve_report`.
 
-## Current context acceptance coverage
+## Historical context acceptance coverage
 
 Baseline: `26253d10a1a5e9b72679a3bb1e889d00e587471d` (2026-10-12).
 The bounded follow-up is tracked in [#524](https://github.com/LukeJiaoR/GoodTeam/issues/524),
 under regression/claim calibration [#419](https://github.com/LukeJiaoR/GoodTeam/issues/419).
 
-| Layer | Current evidence | Boundary |
+| Layer | Observed evidence | Boundary |
 | --- | --- | --- |
 | Read-only input fidelity | [#522](https://github.com/LukeJiaoR/GoodTeam/pull/522) keeps exact-run captured delivery standards in Manager input after 41 discussion turns and a fresh service process. [#523](https://github.com/LukeJiaoR/GoodTeam/pull/523) carries saved custom workflow standards into first-PRD and UI/implementation/QA job inputs after restart. | Captured original input, legacy/workflow records and saved change feedback retain different source labels. Input presence does not prove model comprehension. |
 | Correction invalidation and recovery | Four fresh Python processes exercised WAL capture, a two-step supersedes chain, old/new Worker input restoration and damaged-WAL reads. Frozen input drops invalidated events, retains still-active events and never adds later facts. New input/retrieval/citations use the final active facts. | Frozen packet bytes and historical events remain intact. Corrupt WAL produces unavailable input without cached facts or read-time repair. Fixtures are synthetic; no provider runs. |

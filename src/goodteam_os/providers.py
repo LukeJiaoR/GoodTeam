@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from goodteam_os.provider_protocols import (
-    AGENT_NAMES, AGENT_PROTOCOLS, MODEL_ID, OPENAI_PROTOCOLS, PROTOCOLS, ProviderError, canonical_agent,
+    AGENT_NAMES, AGENT_PROTOCOLS, MODEL_ID, PROTOCOLS, ProviderError, canonical_agent,
     fetch_models, matching_protocol, native_base, native_protocol, probe_protocol, supported_protocols,
 )
 
@@ -107,12 +107,6 @@ class ProviderStore:
             assert isinstance(data.get("agent_models", {}), dict)
             for agent, model in data.get("agent_models", {}).items():
                 assert agent in data["active"] and isinstance(model, str) and (not model or MODEL_ID.fullmatch(model))
-            embedding = data.get("embeddings")
-            if embedding is not None:
-                assert set(embedding) == {"provider_id", "model", "revision"}
-                assert embedding["provider_id"] in ids
-                assert type(embedding["revision"]) is int and embedding["revision"] > 0
-                assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", embedding["model"])
             return data
         except (AssertionError, KeyError, ValueError, TypeError):
             raise ProviderError("provider_store_invalid", "GoodTeam provider settings are unreadable.", 500) from None
@@ -131,7 +125,7 @@ class ProviderStore:
     def _view(data, *, configured):
         return {"configured": configured, "storage": "postgresql",
                 "revision": data["revision"], "active": data["active"],
-                "embeddings": data.get("embeddings"), "agent_models": data.get("agent_models", {}),
+                "agent_models": data.get("agent_models", {}),
                 "protocols": list(PROTOCOLS),
                 "providers": [public_connection(p) for p in data["providers"]],
                 "agents": [{"id": agent, "name": AGENT_NAMES[agent], "protocols": list(protocols),
@@ -148,14 +142,6 @@ class ProviderStore:
 
     def active(self, agent="codex"):
         return self.active_connections().get(canonical_agent(agent))
-
-    def embedding_connection(self):
-        data = self.read()
-        setting = data.get("embeddings")
-        if setting is None:
-            return None
-        provider = next(p for p in data["providers"] if p["id"] == setting["provider_id"])
-        return {**provider, "model": setting["model"], "embedding_revision": setting["revision"]}
 
     def update(self, request):
         if not database_configured():
@@ -176,8 +162,6 @@ class ProviderStore:
                 for agent, active_id in data["active"].items():
                     if active_id == identifier:
                         native_protocol(agent, item)
-                if identifier and identifier == (data.get("embeddings") or {}).get("provider_id") and not any(p in OPENAI_PROTOCOLS for p in item["protocols"]):
-                    raise ProviderError("provider_in_use", "Choose another embedding provider before changing its protocols.", 409)
                 data["providers"] = [item if p["id"] == identifier else p for p in data["providers"]]
                 if previous is None:
                     if len(data["providers"]) >= 100:
@@ -203,27 +187,9 @@ class ProviderStore:
                         models.pop(agent, None)
                     data["active"][agent] = identifier
             elif action == "delete" and previous:
-                if identifier in data["active"].values() or identifier == (data.get("embeddings") or {}).get("provider_id"):
+                if identifier in data["active"].values():
                     raise ProviderError("provider_in_use", "Switch the active provider before deleting it.", 409)
                 data["providers"] = [p for p in data["providers"] if p["id"] != identifier]
-            elif action == "configure_embeddings":
-                provider_id = request.get("provider_id", "")
-                if not isinstance(provider_id, str):
-                    raise ProviderError("invalid_provider", "Choose a saved embedding provider.")
-                if provider_id:
-                    selected = next((p for p in data["providers"] if p["id"] == provider_id), None)
-                    if selected is None:
-                        raise ProviderError("provider_not_found", "Choose a saved embedding provider.", 404)
-                    if not any(p in OPENAI_PROTOCOLS for p in supported_protocols(selected)):
-                        raise ProviderError("unsupported_provider_protocol", "Memory retrieval requires an OpenAI-compatible embeddings endpoint.")
-                    model = _text(request.get("model", ""), "Embedding model", 200)
-                    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", model) is None:
-                        raise ProviderError("invalid_provider_model", "Enter a model identifier without spaces.")
-                    from goodteam_os.memory_embeddings import ensure_index
-                    ensure_index(conn)
-                    data["embeddings"] = {"provider_id": provider_id, "model": model, "revision": data["revision"] + 1}
-                else:
-                    data["embeddings"] = None
             else:
                 raise ProviderError("invalid_provider_action", "Unknown provider action.")
             data["revision"] += 1
@@ -279,13 +245,12 @@ class ProviderStore:
 
 def codex_connection_arguments(connection):
     alias = "goodteam_api"
-    options = {"model_provider": alias,
-               f"model_providers.{alias}": {"name": connection["name"], "base_url": connection["base_url"],
-                   "wire_api": "responses", "requires_openai_auth": False,
-                   **({"env_key": PROVIDER_KEY_ENV} if connection["api_key"] else {})}}
     # One inline table replaces the entire provider definition, so inherited
     # headers/auth cannot leak into the selected endpoint. Secrets are env-only.
-    provider = options.pop(f"model_providers.{alias}")
+    provider = {"name": connection["name"], "base_url": connection["base_url"],
+                "wire_api": "responses", "requires_openai_auth": False}
+    if connection["api_key"]:
+        provider["env_key"] = PROVIDER_KEY_ENV
     encoded = "{ " + ", ".join(f"{k} = {json.dumps(v)}" for k, v in provider.items()) + " }"
     return ["-c", f'model_provider={json.dumps(alias)}', "-c", f"model_providers.{alias}={encoded}"]
 

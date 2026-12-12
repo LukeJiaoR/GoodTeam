@@ -51,7 +51,8 @@ A historical document can explain *why* a decision was made, but it must not sil
 ### Product and architecture
 
 - [`explainer.md`](explainer.md): concise visual introduction for new readers, contributors, and design partners.
-- [`architecture.md`](architecture.md): current system context, Task Assistant interaction layer, batch and Worker boundaries, confirmation and delivery evidence, memory/provenance, and current-vs-active-design boundary.
+- [`architecture.md`](architecture.md): project intake, Task Assistant, Worker dispatch and delivery evidence.
+- [Core-loop cleanup audit](audit/core-loop-cleanup-2026-12-11.md): retired entry points, historical reads and the retained project iteration path.
 
 ### Operator manuals
 

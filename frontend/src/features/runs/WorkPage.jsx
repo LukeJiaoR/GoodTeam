@@ -45,7 +45,8 @@ export default function WorkPage() {
   const projectedWorkspace = data?.team_workspace?.schema_version === 'team_workspace.v1'
     ? data.team_workspace
     : null;
-  const visibleTaskTitle = projectedWorkspace?.proposed_task?.exact_request || projectedWorkspace?.mission?.title || '';
+  const projectAssistant = data?.project_assistant;
+  const visibleTaskTitle = projectAssistant?.proposed_task?.exact_request || projectedWorkspace?.mission?.title || '';
   const projectName = data?.start_context?.project_name || projectKey;
 
   const mutate = async (name, operation) => {
@@ -57,7 +58,7 @@ export default function WorkPage() {
       return result;
     } catch (caught) {
       setMutationError(caught);
-      if (['message', 'retry_message', 'check_runtime', 'confirm_team_decision', 'dismiss_team_decision', 'edit_task', 'resolve_draft', 'confirm_project_mode', 'task-confirm'].includes(name)) {
+      if (name === 'task-confirm') {
         await refresh().catch(() => {});
       }
       throw caught;
@@ -68,7 +69,6 @@ export default function WorkPage() {
 
   const conversation = useProjectConversation({ projectKey, refresh });
 
-  const sendTaskAssistantMessage = conversation.send;
   const handleAssistantAction = async (request) => {
     const result = await conversation.act(request);
     if (result !== false && request.action === 'select_queued_task') {
@@ -85,7 +85,9 @@ export default function WorkPage() {
     runApi.taskAssistantAction(projectKey, { action: 'continue_preparation', step_id: stepId, values })
   )).catch(() => {});
 
-  const surfaceReady = Boolean(projectedWorkspace);
+  const surfaceReady = Boolean(projectedWorkspace && projectAssistant?.schema_version === 'project_assistant.v1'
+    && projectAssistant.project_key === projectKey
+    && (!projectedWorkspace.mission?.project_key || projectedWorkspace.mission.project_key === projectKey));
   const retryContext = () => { void refresh(); };
   const continuation = data?.task_assistant_session?.project_continuation;
   const stopContinuation = (interactionsPaused || !surfaceReady) && continuation?.status === 'active' ? (
@@ -109,7 +111,7 @@ export default function WorkPage() {
   </main>;
 
   const taskNavigation = <TaskNavigation
-    query={workQuery || ''} assistant={data.project_assistant} busy={conversation.busy}
+    query={workQuery || ''} assistant={projectAssistant} busy={conversation.busy}
     onAction={handleAssistantAction} t={t} onClose={() => {
       setTaskManagementProject('');
       closeProjectNavigation?.();
@@ -117,15 +119,14 @@ export default function WorkPage() {
     }}
   />;
   const conversationProps = {
-    projectAssistant: data.project_assistant || { ...data.team_workspace, timeline: data.team_workspace?.manager_timeline || [] },
+    projectAssistant,
     conversationDelivery: conversation.delivery,
     assistantBusy: conversation.busy,
     assistantError: conversation.error,
-    onStart: sendTaskAssistantMessage,
+    onStart: conversation.send,
     onQueueTask: conversation.queue,
     onAssistantAction: handleAssistantAction,
     onAnswerQuestion: conversation.answer,
-    questionBoard: data?.task_assistant_session?.question_board,
     taskManagementOpen,
     onManageTasks: () => { setTaskManagementProject(projectKey); openProjectNavigation?.(); },
     taskNavigation: projectNavigationHost ? null : taskNavigation,
@@ -138,6 +139,7 @@ export default function WorkPage() {
         projectName={projectName}
         title={visibleTaskTitle}
         workspace={projectedWorkspace}
+        projectAssistant={projectAssistant}
         freshness={status}
         onRefresh={retryContext}
         reducedMotion={reducedMotion}

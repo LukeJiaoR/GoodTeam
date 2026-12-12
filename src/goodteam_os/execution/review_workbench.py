@@ -1,52 +1,40 @@
 from __future__ import annotations
 
-import argparse
-import json
 from pathlib import Path
 from typing import Any
 
-from goodteam_os.execution.evidence import ExecutionEvidenceService
+from goodteam_os.execution.evidence_manifest import build_evidence_manifest
 from goodteam_os.execution.ledger import ExecutionLedger
-from goodteam_os.execution.models import ExecutionActor, LedgerEventType
 from goodteam_os.execution.review_workbench_contract import (
-    ALLOWED_REVIEW_DECISIONS,
-    Clock,
-    REVIEW_DECISION_TRANSITION,
     REVIEW_WORKBENCH_SCHEMA_VERSION,
     json_ready,
-    stable_hash,
-    utc_now,
 )
 from goodteam_os.execution.review_workbench_diff import diff_surface
 from goodteam_os.execution.review_workbench_rationale_mapping import (
     map_changed_files_to_rationale,
 )
-from goodteam_os.execution.review_workbench_renderer import render_review_workbench
 from goodteam_os.execution.review_workbench_report import retained_report
 from goodteam_os.execution.review_workbench_surfaces import (
     latest_review_decision,
-    matching_decision_event,
     rationale_surface,
     warnings_surface,
     worker_job,
     worker_job_id,
     task_surface,
 )
-from goodteam_os.execution.sandbox import sandbox_surface
+from goodteam_os.execution.sandbox_surface import sandbox_surface
 from goodteam_os.workers import WorkerJobStore
 
 
 class ReviewWorkbenchService:
-    def __init__(self, project_root: Path, *, clock: Clock | None = None):
+    def __init__(self, project_root: Path):
         self.project_root = Path(project_root)
-        self._clock = clock or utc_now
         self.ledger = ExecutionLedger(self.project_root)
         self.worker_store = WorkerJobStore(self.project_root)
-        self.evidence_service = ExecutionEvidenceService(self.project_root, clock=clock)
 
     def get_review(self, execution_id: str) -> dict[str, Any]:
-        evidence = self.evidence_service.get_evidence(execution_id)
         replay = self.ledger.replay(execution_id)
+        evidence = build_evidence_manifest(self.project_root, replay)
         events = replay["events"]
         run = replay["run"]
         job = worker_job(self.worker_store, worker_job_id(run, events))
@@ -84,118 +72,3 @@ class ReviewWorkbenchService:
             "sandbox": sandbox_surface(self.project_root, execution_id, events, worker_job=job),
         }
         return json_ready(workbench)
-
-    def record_decision(
-        self,
-        execution_id: str,
-        decision: str,
-        reviewer: str,
-        reason: str = "",
-    ) -> dict[str, Any]:
-        normalized_decision = _normalize_decision(decision)
-        normalized_reviewer = reviewer.strip()
-        if not normalized_reviewer:
-            raise ValueError("Review decision reviewer is required")
-        normalized_reason = reason.strip()
-        if normalized_decision in ("request_changes", "reject") and not normalized_reason:
-            raise ValueError(f"Review decision reason is required for {normalized_decision}")
-        replay = self.ledger.replay(execution_id)
-        if replay["run"] is None and not replay["events"]:
-            raise ValueError(f"Execution not found: {execution_id}")
-
-        evidence = self.evidence_service.get_evidence(execution_id)
-        decision_fields = dict(decision=normalized_decision, reviewer=normalized_reviewer, reason=normalized_reason)
-        evidence_hash = _decision_evidence_hash(evidence)
-        with self.ledger.event_lock(execution_id):
-            existing = matching_decision_event(self.ledger.read_events(execution_id), **decision_fields,
-                                               decision_evidence_hash=evidence_hash)
-            if existing is not None:
-                return {"status": "deduped", "event": json_ready(existing)}
-            reviewed_at = self._clock()
-            event, _ = self.ledger.record_event(
-                execution_id, str(evidence.get("task_id") or execution_id),
-                event_type=LedgerEventType.REVIEW_RECORDED, actor=ExecutionActor.SYSTEM,
-                payload=_decision_payload(execution_id, **decision_fields, reviewed_at=reviewed_at,
-                                          evidence=evidence, decision_evidence_hash=evidence_hash),
-                created_at=reviewed_at,
-            )
-        return {"status": "recorded", "event": json_ready(event)}
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m goodteam_os.execution.review_workbench")
-    parser.add_argument("execution_id")
-    parser.add_argument("--project-root", type=Path, default=Path("."))
-    parser.add_argument("--json", action="store_true")
-    args = parser.parse_args(argv)
-    review = ReviewWorkbenchService(args.project_root).get_review(args.execution_id)
-    if args.json:
-        print(json.dumps(review, indent=2))
-    else:
-        print(render_review_workbench(review), end="")
-    return 0
-
-
-def _decision_payload(
-    execution_id: str,
-    *,
-    decision: str,
-    reviewer: str,
-    reason: str,
-    reviewed_at: str,
-    evidence: dict[str, Any],
-    decision_evidence_hash: str,
-) -> dict[str, Any]:
-    return {
-        "transition": REVIEW_DECISION_TRANSITION,
-        "execution_id": execution_id,
-        "decision": decision,
-        "reviewer": reviewer,
-        "actor": reviewer,
-        "reason": reason,
-        "reviewer_note": reason,
-        "source": "review_workbench",
-        "decision_origin": "review_workbench",
-        "review_mode": "dashboard",
-        "evidence_ref": f"evidence/{execution_id}.json",
-        "evidence_schema_version": str(evidence.get("schema_version", "")),
-        "evidence_hash": stable_hash(evidence),
-        "decision_evidence_hash": decision_evidence_hash,
-        "reviewed_at": reviewed_at,
-    }
-
-
-def _decision_evidence_hash(evidence: dict[str, Any]) -> str:
-    stable_evidence = dict(evidence)
-    stable_evidence.pop("execution_replay_graph", None)
-    events = stable_evidence.get("ledger_events")
-    if isinstance(events, list):
-        stable_evidence["ledger_events"] = [
-            event
-            for event in events
-            if not _is_workbench_decision_event(event)
-        ]
-    return stable_hash(stable_evidence)
-
-
-def _is_workbench_decision_event(event: Any) -> bool:
-    if not isinstance(event, dict):
-        return False
-    payload = event.get("payload")
-    return (
-        isinstance(payload, dict)
-        and payload.get("transition") == REVIEW_DECISION_TRANSITION
-        and payload.get("source") == "review_workbench"
-    )
-
-
-def _normalize_decision(decision: str) -> str:
-    normalized = decision.strip().lower()
-    if normalized not in ALLOWED_REVIEW_DECISIONS:
-        allowed = ", ".join(ALLOWED_REVIEW_DECISIONS)
-        raise ValueError(f"Review decision must be one of: {allowed}")
-    return normalized
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

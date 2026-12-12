@@ -337,9 +337,6 @@ class GoalStore:
                 "next_before": selected[-1]["id"] if len(rows) > limit else "",
             }
 
-    def list_work(self, goal_id: str) -> list[dict[str, Any]]:
-        return self.get_goal(goal_id)["work_units"]
-
     def list_events(self, goal_id: str) -> list[dict[str, Any]]:
         with self._transaction() as db:
             self._snapshot(db, goal_id)
@@ -643,12 +640,6 @@ class GoalStore:
             db.execute("UPDATE outbox SET delivered=1 WHERE goal_id=? AND revision<=?",
                        (goal_id, goal["revision"]))
             return projected
-
-    def pending_outbox(self) -> list[dict[str, Any]]:
-        with self._transaction() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT o.* FROM outbox o JOIN goals g ON g.id=o.goal_id WHERE o.delivered=0 AND (?='' OR g.project_key=?) ORDER BY o.rowid",
-                (self.project_key, self.project_key))]
 
     def _mutate(self, goal_id, kind, revision, operation_key, payload, change):
         operation_key = _text(operation_key, "idempotency_key")

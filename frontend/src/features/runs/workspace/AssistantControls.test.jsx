@@ -1,27 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { en } from '../../../i18n/locales/en';
 import AssistantControls from './AssistantControls';
 
 const t = (key) => en[key] || key;
-const runtime = { provider: 'codex', model: 'gpt-example', reasoning_depth: 'high', status: 'unverified' };
 function mount(props = {}) {
-  return render(<MemoryRouter><AssistantControls projectKey="DEMO" runtime={runtime} t={t} {...props} /></MemoryRouter>);
+  return render(<AssistantControls t={t} {...props} />);
 }
 
 describe('Assistant recovery and confirmation', () => {
-  it('requires cost consent and submits a read-only runtime check', () => {
-    const onAction = vi.fn();
-    mount({ onAction });
-    const check = screen.getByRole('button', { name: 'Check connection' });
-    expect(check).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox'));
-    fireEvent.click(check);
-    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ action: 'check_runtime', confirmed: true }));
-    expect(screen.getByRole('link', { name: 'Configure runtime' })).toHaveAttribute('href', '/projects/DEMO/team');
-  });
-
   it('retries the original request by identity and attempt, without resending text', () => {
     const onAction = vi.fn();
     mount({ onAction, requests: { m1: { text: 'Original', attempt: 2, status: 'failed', error: { code: 'model_unavailable' } } } });
@@ -49,12 +36,8 @@ describe('Assistant recovery and confirmation', () => {
       expect(onAction).toHaveBeenCalledWith({ action: 'dismiss_team_decision', proposal_id: 'p1' });
     });
 
-  it('never offers retry for interrupted work or mutation controls for history', () => {
-    const props = { requests: { m1: { text: 'Original', status: 'interrupted', error: { code: 'interrupted' } } } };
-    const view = mount(props);
+  it('never offers retry for interrupted work', () => {
+    mount({ requests: { m1: { text: 'Original', status: 'interrupted', error: { code: 'interrupted' } } } });
     expect(screen.queryByRole('button', { name: 'Retry request' })).not.toBeInTheDocument();
-    view.unmount();
-    mount({ ...props, readOnly: true });
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 });

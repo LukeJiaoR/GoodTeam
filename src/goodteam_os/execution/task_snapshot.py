@@ -118,19 +118,6 @@ class TaskExecutionSnapshot:
             raise TaskInputError("task_input_invalid")
 
     @classmethod
-    def capture(cls, task: ExecutionTask, *, scope: str, role: str, adapter: str) -> TaskExecutionSnapshot:
-        if task.task_contract is None:
-            raise TaskInputError("task_input_contract_missing")
-        execution_id = execution_id_from_task(task.task_id)
-        return cls(canonical_bytes({
-            "schema_version": SNAPSHOT_SCHEMA, "scope": scope, "execution_id": execution_id,
-            "contract_revision": 1, "operation_id": "issue-input:" + execution_id,
-            "context_policy": CONTEXT_POLICY, "source_trust": "captured_external_source",
-            "source_revision": str(task.task_contract.source_intent.get("source_revision") or "unknown"),
-            "role": role, "adapter": adapter, "task": task.to_dict(),
-        }))
-
-    @classmethod
     def capture_batch(cls, task: ExecutionTask, *, scope: str, role: str, adapter: str) -> TaskExecutionSnapshot:
         return cls(canonical_bytes({
             "schema_version": SNAPSHOT_SCHEMA, "scope": scope, "execution_id": task.task_id,

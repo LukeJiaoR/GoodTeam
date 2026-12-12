@@ -15,7 +15,7 @@ ConversationChoiceForm.jsx: 将助手的选择题合并为一条用户回复。
 ConversationComposer.jsx: 会话输入、附件与发送操作。
 ConversationTimeline.jsx: 会话时间线、消息和 Manager 的说话人名称。
 ConversationTimeline.test.jsx: 会话时间线展示检查。
-CurrentWorkContext.jsx: 当前任务上下文与刷新入口。
+CurrentWorkContext.jsx: 结合团队执行状态和项目助手状态显示当前任务与刷新入口。
 GoalContinuationPanel.jsx: Goal 持续执行的控制面板。
 GoalHistory.test.jsx: Goal 历史展示检查。
 GoalRetryConsent.test.jsx: Goal 重试授权检查。
@@ -29,17 +29,14 @@ ProjectIterationSuggestion.jsx: 展示项目下一轮建议，提供立即执行
 ProjectIterationSuggestion.test.jsx: 迭代建议展示检查。
 ProjectQuestionBoard.jsx: 项目问题与回答入口。
 ProjectQuestionBoard.test.jsx: 项目问题板检查。
-ProjectUnderstandingReply.jsx: 项目初步检查结果与覆盖范围。
 TaskAttention.jsx: 任务准备输入与确认。
 TaskDelegationSummary.jsx: 任务委派范围与验收摘要。
 TaskDraftControls.jsx: 任务草稿操作。
 TaskDraftControls.test.jsx: 任务草稿操作检查。
 TaskNavigation.jsx: 选择及编辑待确认的任务队列。
 TaskNavigation.test.jsx: 任务导航检查。
-TaskSearchConfiguration.jsx: 任务搜索配置与授权入口。
-TaskSearchConfiguration.test.jsx: 任务搜索配置检查。
 TeamDecisionPreview.jsx: 待确认团队变更预览。
-TeamWorkspace.jsx: 排列项目会话、Worker 状态与 Goal 记录。两个侧栏共用桌面标签栏，Worker 展开行显示原作业的 Provider、Skill、确认权限与启动参数。
+TeamWorkspace.jsx: 从项目助手读取会话，从团队工作台读取执行状态，并排列 Goal 记录。两个侧栏共用桌面标签栏，Worker 展开行显示原作业的 Provider、Skill、确认权限与启动参数。
 WorkWorkspaceShell.jsx: 工作台路由与外层布局。
 WorkWorkspaceShell.test.jsx: 工作台外层布局检查。
 assistantControls.css: 助手操作与请求恢复样式。

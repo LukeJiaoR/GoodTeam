@@ -117,3 +117,16 @@ def test_facade_projection_preserves_overridden_identity_call_seam(tmp_path):
     assert store._active_events(events) == [events[1]]
     assert store._retrieval_result(1.0, events[1])["id"] == "custom:NEW"
     assert store._browse_result(events[1], active_ids={"custom:NEW"})["id"] == "custom:NEW"
+
+
+def test_frozen_pickup_retains_legacy_embedding_provenance(tmp_path):
+    store = facade.RoleMemoryStore(tmp_path)
+    event = store.append_memory_event("architect", horizon="long-term", text="Verify migration before release.", source="test")
+    packet = store.build_pickup_packet("architect", query="migration")
+    packet["provenance"]["retrieval"] = {"protocol": "embeddings", "provider_id": "historical-provider",
+                                        "provider_revision": 1, "configuration_revision": 3, "model": "historical-model"}
+    packet["relevant_events"][0]["score"] = 0.9
+    packet["provenance"]["content_sha256"] = context._pickup_content_digest(packet)
+
+    assert store.validate_pickup_packet(packet) == packet
+    assert packet["relevant_events"][0]["id"] == store._event_id(event)

@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from shutil import which
-from typing import Any, Protocol
+from typing import Any
 from uuid import uuid4
 
 from goodteam_os._local_json import replace_json
@@ -72,20 +72,6 @@ class SessionRuntimeSpec:
     label: str
     runtime_kind: str
     capabilities: SessionRuntimeCapabilities
-
-
-class SessionRuntime(Protocol):
-    def start_or_resume(self) -> dict[str, Any]: ...
-    def send_prompt(self, message: str) -> dict[str, Any]: ...
-    def send_resume_prompt(self, message: str) -> dict[str, Any]: ...
-    def steer(self, message: str) -> dict[str, Any]: ...
-    def follow_up(self, message: str) -> dict[str, Any]: ...
-    def abort(self) -> dict[str, Any]: ...
-    def get_state(self) -> dict[str, Any]: ...
-    def get_entries(self) -> dict[str, Any]: ...
-    def get_last_assistant_text(self) -> str | None: ...
-    def wait_until_settled(self, timeout: float, tick: Callable[[], None] | None = None) -> None: ...
-    def close(self) -> None: ...
 
 
 PI_RUNTIME_SPEC = SessionRuntimeSpec(
@@ -330,7 +316,6 @@ class PiSessionRuntime:
         self.readonly_policy = None
         self.tool_policy = None
         self.tool_contract_key = ""
-        self.web_search = None
         self._entries_pending = threading.Event()
         self._provider_directory = None
 
@@ -341,6 +326,8 @@ class PiSessionRuntime:
         # Keep the check at the actual start/resume boundary too: callers must
         # not bypass Worker preflight by constructing this Runtime directly.
         reject_unverified_runtime_entry(self.job_root, self.job, method_input=self.method_input)
+        if self.job.get("web_search") is not None:
+            raise PiSessionMismatch("Web Search has been retired. This original Pi job cannot start or resume.")
         if self.method_input is not None and self.job.get("adapter") not in SESSION_BACKENDS:
             raise PiSessionMismatch("Role method input belongs to another runtime.")
         if self.job.get("role") == "orchestrator" or (
@@ -387,8 +374,7 @@ class PiSessionRuntime:
             self.tool_contract_key = "readonly_tool_contract"
             saved_contract = (source or {}).get(self.tool_contract_key)
             legacy = isinstance(saved_contract, dict) and saved_contract.get("version") == PiReadOnlyTools.legacy_version
-            self.readonly_policy = PiReadOnlyTools(methods=True, authorized_search=self.job.get("web_search") is not None,
-                                                  legacy=legacy)
+            self.readonly_policy = PiReadOnlyTools(methods=True, legacy=legacy)
             self.tool_policy = self.readonly_policy
             contract = {"version": self.tool_policy.version, "tools": list(self.tool_policy.tools),
                         "guarantee": "tool-level; not an OS sandbox"}
@@ -419,16 +405,6 @@ class PiSessionRuntime:
                 # ready bit across same-process switch_session.
                 command.extend(["--session", str(session_file)])
             environment = {**provider_environment(), **self.tool_policy.environment()}
-        if self.job.get("web_search") is not None:
-            from goodteam_os.web_search import JobWebSearch
-            if self.job["id"].startswith(("job-skill-", "job-input-", "job-correction-")) and self.method_input is None:
-                raise ValueError("Protected runtime search requires its own explicit capability contract")
-            self.web_search = JobWebSearch(self.job_root, self.job,
-                active=lambda: self.metadata.get("status") == "running" and not self.aborted
-                    and not self._abort_in_flight and not self._closing_abort
-                    and (self.method_input is None or self.method_input.search_authorized(self.job_root, self.job)))
-            environment = {**(environment or provider_environment()), **self.web_search.start()}
-            command.extend(["--extension", str(Path(__file__).with_name("pi_web_search.mjs"))])
         if self.method_input is not None:
             self.method_resources = self.method_input.resource_channel(active=lambda: not self.aborted
                 and not self._abort_in_flight and not self._closing_abort
@@ -560,8 +536,6 @@ class PiSessionRuntime:
                 raise PiRpcError("Pi abort was acknowledged but clearing queued messages was not confirmed")
             return {"type": "response", "command": "abort", "success": True, "idempotent": True}
         self._abort_in_flight = True
-        if self.web_search:
-            self.web_search.stop()
         if self.method_resources:
             self.method_resources.stop()
         queue_error = None
@@ -690,8 +664,6 @@ class PiSessionRuntime:
         data = response.get("data") if isinstance(response.get("data"), dict) else {}
         text = data.get("text")
         text = text if isinstance(text, str) and text.strip() else ""
-        if self.web_search:
-            text += self.web_search.evidence_text()
         return text or None
 
     def get_session_stats(self) -> dict[str, Any]:
@@ -745,8 +717,6 @@ class PiSessionRuntime:
             self.tool_policy.invalidate()
         if self.method_resources:
             self.method_resources.close()
-        if self.web_search:
-            self.web_search.close()
         try:
             if self.rpc is not None:
                 abort = self.metadata.get("status") == "running"
@@ -850,8 +820,6 @@ class PiSessionRuntime:
             # Runtime-side cancellation is real even when it was not initiated
             # by our local abort(). Never promote a cancelled turn to success.
             self.aborted = True
-            if self.web_search:
-                self.web_search.stop()
             if self.method_resources:
                 self.method_resources.stop()
             with self._metadata_lock:
@@ -897,5 +865,3 @@ def _now() -> str:
 
 def capabilities_dict() -> dict[str, bool]:
     return asdict(PI_RUNTIME_SPEC.capabilities)
-
-

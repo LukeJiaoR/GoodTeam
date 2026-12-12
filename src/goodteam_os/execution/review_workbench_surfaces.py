@@ -181,31 +181,6 @@ def latest_review_decision(events: list[LedgerEvent]) -> dict[str, Any]:
     }
 
 
-def matching_decision_event(
-    events: list[LedgerEvent],
-    *,
-    decision: str,
-    reviewer: str,
-    reason: str,
-    decision_evidence_hash: str,
-) -> LedgerEvent | None:
-    for event in reversed(events):
-        payload = event.payload
-        if payload.get("transition") != REVIEW_DECISION_TRANSITION:
-            continue
-        if payload.get("source") != "review_workbench":
-            return None
-        if (
-            payload.get("decision") == decision
-            and payload.get("reviewer") == reviewer
-            and payload.get("reason", "") == reason
-            and payload.get("decision_evidence_hash", "") == decision_evidence_hash
-        ):
-            return event
-        return None
-    return None
-
-
 def worker_job(worker_store: WorkerJobStore, worker_job_id: str) -> dict[str, Any] | None:
     if not worker_job_id:
         return None

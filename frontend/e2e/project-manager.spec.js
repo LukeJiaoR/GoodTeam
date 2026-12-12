@@ -1,4 +1,4 @@
-import { test, expect, importProject } from './fixtures.js';
+import { test, expect, expectNoWorkerJobs, importProject } from './fixtures.js';
 import { sendTask, workState } from './business-loop-helpers.js';
 
 test('project import waits for the user and research uses ordinary task intake', async ({ page, fixture }) => {
@@ -22,7 +22,7 @@ test('project import waits for the user and research uses ordinary task intake',
   expect(after.project_assistant.proposed_task.id).toBe(proposal.id);
   expect(after.project_assistant.timeline.some(item => item.event?.startsWith('project_understanding')
     || item.event === 'project_inspection_started')).toBe(false);
-  expect(after.worker_jobs).toEqual([]);
+  expectNoWorkerJobs(fixture.root);
   expect(Object.keys(after.task_assistant_session.project_task_batches || {})).toEqual([]);
   expect(automaticWork).toEqual([`/api/projects/${fixture.key}/task-assistant/messages`]);
 });

@@ -1,9 +1,10 @@
 import json
 from pathlib import Path
 
+from goodteam_os.cli import main
 from goodteam_os.models import _parse_simple_yaml, load_model_profile
 from goodteam_os.project_registry import ProjectRegistry
-from goodteam_os.projects import build_project_config, init_project, write_project_config
+from goodteam_os.projects import build_project_config, write_project_config
 
 
 def test_build_project_config_round_trips_through_parser(tmp_path):
@@ -75,16 +76,6 @@ def test_build_project_config_defaults_repo_to_cwd_placeholder():
     assert "app:\n" not in text  # never emit a dangling empty key
 
 
-def test_build_project_config_documents_optional_reviewer_profile_opt_in():
-    text = build_project_config(key="GTO", name="GoodTeam")
-    active_lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
-
-    assert "# Optional reviewer profile opt-in." in text
-    assert "# reviewer_profiles:" in text
-    assert "#     - correctness-security" in text
-    assert not any(line.startswith("reviewer_profiles:") for line in active_lines)
-
-
 def test_write_project_config_creates_local_yaml_and_refuses_overwrite(tmp_path):
     path = write_project_config(tmp_path, key="MyApp", name="My App")
 
@@ -103,14 +94,14 @@ def test_write_project_config_creates_local_yaml_and_refuses_overwrite(tmp_path)
     assert "Renamed" in forced.read_text(encoding="utf-8")
 
 
-def test_init_project_writes_config_and_returns_doctor_report(tmp_path):
-    result = init_project(
-        projects_dir=tmp_path,
-        key="MYAPP",
-        name="My App",
-        repo_path=str(tmp_path),
-        worker_mode="fake",
-    )
+def test_init_project_writes_config_and_returns_doctor_report(tmp_path, capsys):
+    status = main(["init", "--key", "MYAPP", "--name", "My App", "--repo", str(tmp_path),
+                   "--projects-dir", str(tmp_path), "--worker-mode", "fake"])
+    stdout, stderr = capsys.readouterr()
+    assert status == 0
+    result = json.loads(stdout)
+    assert "goodteam restart" in stderr and "/projects" in stderr
+    assert "goodteam-os start " not in stderr
 
     assert result["config_path"] == str(tmp_path / "myapp.local.yaml")
     assert (tmp_path / "myapp.local.yaml").is_file()

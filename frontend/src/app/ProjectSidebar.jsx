@@ -6,8 +6,6 @@
  */
 import { BookOpen, ChevronRight, Folder, FolderKanban, MessageSquare, Moon, Search, Settings2, Sun, Users, Workflow } from 'lucide-react';
 import { Link, NavLink } from 'react-router-dom';
-import { projectApi } from '../features/projects/projectApi';
-import useProjectsSnapshot from '../features/projects/useProjectsSnapshot';
 import { routes } from '../lib/routing/routes';
 
 const PAGES = [
@@ -16,9 +14,9 @@ const PAGES = [
   ['knowledge', BookOpen, 'product.workNavigation.knowledge'],
 ];
 
-export default function ProjectSidebar({ projectKey, workRoute, destinations, settingsDestination, preferences, navigationHost, setNavigationHost, query, setQuery, toggle, onNavigate, onEscape }) {
+export default function ProjectSidebar({ projectKey, workRoute, destinations, settingsDestination, projectsSnapshot, preferences, navigationHost, setNavigationHost, query, setQuery, toggle, onNavigate, onEscape }) {
   const { darkMode, setDarkMode, languagePreference, setLanguagePreference, t } = preferences;
-  const { projects, status, refresh } = useProjectsSnapshot(projectApi);
+  const { projects, status, refresh } = projectsSnapshot;
   const items = projects.map(item => item.project);
   if (projectKey && !items.some(item => item.project_key === projectKey)) items.unshift({ project_key: projectKey, display_name: projectKey });
   return (
